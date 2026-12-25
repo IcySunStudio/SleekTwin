@@ -100,3 +100,32 @@ fn the_cache_is_used_unless_refused() {
     let (_, text) = check(&phone, &photos, &["--no-cache"]);
     assert!(text.contains("Read       10 bytes\n"), "{text}");
 }
+
+#[test]
+fn the_answer_says_what_was_ignored() {
+    let disk = tempfile::tempdir().unwrap();
+    let (phone, photos) = (disk.path().join("phone"), disk.path().join("photos"));
+    for folder in [&phone, &photos] {
+        fs::create_dir(folder).unwrap();
+        fs::write(folder.join("a.jpg"), "photo").unwrap();
+    }
+    fs::write(phone.join("Thumbs.db"), "thumbnails").unwrap();
+    fs::write(phone.join("b.tmp"), "draft").unwrap();
+    let (code, _) = check(&phone, &photos, &[]);
+    assert_eq!(code, 1);
+
+    let (code, text) = check(&phone, &photos, &["--ignore", "*.tmp", "--ignore", "typo"]);
+    assert_eq!(code, 0);
+    for line in [
+        "Safe to delete, except for 2 ignored files (not checked).\n",
+        "Cleanup    1 file, 5 bytes, and 2 ignored\n",
+        "  Thumbs.db  (1 file, 10 bytes, made by Windows)\n",
+        "  *.tmp  (1 file, 5 bytes)\n",
+        "  typo  (0 files, 0 bytes)\n",
+    ] {
+        assert!(text.contains(line), "{line}{text}");
+    }
+
+    let (code, _) = check(&phone, &photos, &["--ignore", "*"]);
+    assert_eq!(code, 2);
+}

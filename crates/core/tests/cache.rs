@@ -36,6 +36,7 @@ impl Disk {
         Options {
             cleanup: vec![self.path("cleanup")],
             reference: vec![self.path("reference")],
+            ignore: Vec::new(),
             threads: 4,
             cache: Some(self.path("cache")),
         }

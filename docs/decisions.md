@@ -126,7 +126,12 @@ Deletion is written last and tested the most.
 | **System leftovers**: `Thumbs.db`, `desktop.ini`, `.DS_Store` | Never counted as missing | Yes |
 | **Added by you** | Both modes | Yes |
 
-- In Missing files, Cleanup is always checked entirely.
+- In Missing files, Cleanup is always checked entirely, except for system leftovers and what you add.
+- Ignored files were not checked. When a folder is safe to delete, the answer says how many ignored files
+  are inside.
+- An ignored file in Reference does not count as a copy.
+- System leftovers are only files. A folder named `Thumbs.db` is checked. Upper and lower case are the
+  same for them, even on Linux.
 - Protected paths come from the system in use. The `Windows` folder of an old computer's backup, or a
   photo folder with that name, is not protected.
 - A folder added by hand is always scanned, whatever the rules say.
@@ -139,11 +144,14 @@ One field adds a rule:
 |---|---|
 | `node_modules` | That name, anywhere |
 | `photos/export` | That path, anywhere |
-| `E:\Old` | Only that folder |
+| `E:\Old`, or `/home/you/old` on Linux | Only that folder |
 | `*.tmp` | Everything that matches. `*` and `?` are accepted |
 
 `/` and `\` both work. Upper and lower case are the same on Windows and different on Linux. A rule
-that would ignore everything is refused.
+that would ignore everything is refused, such as `*` or a whole drive.
+
+On the command line, a rule that matches nothing is shown with `0 files`, because it is probably a typing
+mistake.
 
 ## Where data is stored
 
