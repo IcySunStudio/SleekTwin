@@ -1,0 +1,91 @@
+{
+  "v": 3,
+  "attachments": {},
+  "boards": {
+    "CompareFiles.dc.html": {
+      "h": 860,
+      "is_interactive": true,
+      "title": "2. Missing files, list",
+      "w": 1360,
+      "x": 1440,
+      "y": 0
+    },
+    "Confirm.dc.html": {
+      "h": 860,
+      "is_interactive": true,
+      "title": "4. Before deleting",
+      "w": 1360,
+      "x": 1440,
+      "y": 980
+    },
+    "Dark.dc.html": {
+      "h": 860,
+      "is_interactive": true,
+      "title": "5. Dark mode, right-click menu",
+      "w": 1360,
+      "x": 0,
+      "y": 1960
+    },
+    "DarkDuplicates.dc.html": {
+      "h": 860,
+      "is_interactive": true,
+      "title": "6. Dark mode, Duplicates",
+      "w": 1360,
+      "x": 1440,
+      "y": 1960
+    },
+    "Duplicates.dc.html": {
+      "h": 860,
+      "is_interactive": true,
+      "title": "3. Duplicates",
+      "w": 1360,
+      "x": 0,
+      "y": 952
+    },
+    "Main.dc.html": {
+      "h": 860,
+      "is_interactive": true,
+      "title": "1. Missing files, tree",
+      "w": 1360,
+      "x": 0,
+      "y": 0
+    },
+    "Checking.dc.html": {
+      "x": 0,
+      "y": 2940,
+      "w": 1360,
+      "h": 860,
+      "title": "7. While checking",
+      "is_interactive": true
+    },
+    "Ignored.dc.html": {
+      "x": 1440,
+      "y": 2940,
+      "w": 1360,
+      "h": 860,
+      "title": "8. Ignored folders and files",
+      "is_interactive": true
+    }
+  },
+  "createdOnFiles": {
+    "at": "2026-12-24T20:25:00Z",
+    "v": 1
+  },
+  "designSystems": [],
+  "launch": {
+    "view": "canvas"
+  },
+  "notes": {},
+  "order": [
+    "Main.dc.html",
+    "CompareFiles.dc.html",
+    "Duplicates.dc.html",
+    "Confirm.dc.html",
+    "Dark.dc.html",
+    "DarkDuplicates.dc.html",
+    "Checking.dc.html",
+    "Ignored.dc.html"
+  ],
+  "pages": [],
+  "title": "SleekTwin mockup"
+}
