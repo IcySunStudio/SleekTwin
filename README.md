@@ -65,6 +65,9 @@ It lists the folders that are safe to delete, then the files that exist nowhere 
 files, and never changes or deletes one. `--reference` can be repeated, and `--help` shows the other
 options.
 
+The next check is much faster, because files that have not changed are not read again. `--no-cache`
+reads everything again.
+
 ## Documentation
 
 - [Decisions](docs/decisions.md): how SleekTwin should behave, and why.

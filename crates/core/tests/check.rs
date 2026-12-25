@@ -46,6 +46,7 @@ fn run(cleanup: Vec<PathBuf>, reference: Vec<PathBuf>) -> Result<Report, Error> 
         cleanup,
         reference,
         threads: 4,
+        cache: None,
     };
     check(&options, &Progress::default())
 }
@@ -279,6 +280,7 @@ fn a_cancelled_check_gives_no_result() {
         cleanup: vec![disk.path("cleanup")],
         reference: vec![disk.path("reference")],
         threads: 1,
+        cache: None,
     };
     let progress = Progress::default();
     progress.cancel();

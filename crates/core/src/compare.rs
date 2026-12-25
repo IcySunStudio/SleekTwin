@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash as Key;
 use std::path::{Path, PathBuf};
 
+use crate::cache::Cache;
 use crate::identity::is_same_place;
 use crate::list::{Found, Listing, Problem, Side, list};
 use crate::read::{Content, Hash, Part, read_all};
@@ -28,7 +29,13 @@ pub fn check(options: &Options, progress: &Progress) -> Result<Report, Error> {
     let ours = list(&cleanup, Side::Cleanup, progress)?;
     let theirs = list(&reference, Side::Reference { cleanup: &cleanup }, progress)?;
     let reference_files = theirs.files.len();
-    let search = Search::new(&ours.files, theirs, options.threads, progress)?;
+    let mut cache = Cache::open(options.cache.as_deref());
+    let there = ours.files.iter().chain(&theirs.files);
+    cache.forget_all_but(
+        there.map(|file| file.path.as_path()),
+        &[&cleanup[..], &reference].concat(),
+    );
+    let search = Search::new(&ours.files, theirs, options.threads, &mut cache, progress)?;
 
     let mut files: Vec<FileResult> = Vec::with_capacity(ours.files.len() + ours.problems.len());
     files.extend(ours.files.iter().enumerate().map(|(i, file)| FileResult {
@@ -48,6 +55,9 @@ pub fn check(options: &Options, progress: &Progress) -> Result<Report, Error> {
         files,
         reference_files,
         reference_problems: search.problems,
+        bytes_read: search.bytes_read,
+        bytes_cached: search.bytes_cached,
+        cache_problem: cache.problem,
     })
 }
 
@@ -78,6 +88,8 @@ struct Search {
     /// Reference files that could not be read, by size.
     unread: HashMap<u64, PathBuf>,
     problems: Vec<Problem>,
+    bytes_read: u64,
+    bytes_cached: u64,
 }
 
 impl Search {
@@ -85,6 +97,7 @@ impl Search {
         ours: &[Found],
         theirs: Listing,
         threads: usize,
+        cache: &mut Cache,
         progress: &Progress,
     ) -> Result<Search, Error> {
         let mut search = Search {
@@ -92,6 +105,8 @@ impl Search {
             copies: HashMap::new(),
             unread: HashMap::new(),
             problems: theirs.problems,
+            bytes_read: 0,
+            bytes_cached: 0,
         };
         let theirs = &theirs.files;
 
@@ -106,7 +121,15 @@ impl Search {
         for part in [Part::Ends, Part::Whole] {
             let files = left.iter().map(|&i| &ours[i]);
             let files: Vec<&Found> = files.chain(right.iter().map(|&i| &theirs[i])).collect();
-            let mut contents = read_all(&files, part, threads, progress)?.into_iter();
+            let contents = read_all(&files, part, threads, cache, progress)?;
+            for content in contents.iter().flatten() {
+                let bytes = part.bytes(content.identity.stamp.size);
+                match content.cached {
+                    true => search.bytes_cached += bytes,
+                    false => search.bytes_read += bytes,
+                }
+            }
+            let mut contents = contents.into_iter();
 
             let mut our_keys = Vec::new();
             for (&i, content) in left.iter().zip(contents.by_ref()) {

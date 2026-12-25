@@ -5,7 +5,7 @@ use crate::list::Problem;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Status {
-    /// The same content is here in Reference. Both files were read in full.
+    /// The same content is here in Reference. Both files were read in full, now or in an earlier check.
     Safe(PathBuf),
     /// Zero bytes: there is no content to lose.
     Empty,
@@ -77,6 +77,12 @@ pub struct Report {
     pub reference_files: usize,
     /// What could not be read in Reference. It can only make a file look missing, never safe.
     pub reference_problems: Vec<Problem>,
+    /// Read during this check, on both sides.
+    pub bytes_read: u64,
+    /// Not read again, because the files have not changed since an earlier check.
+    pub bytes_cached: u64,
+    /// Why the cache could not be used. The answers are right all the same.
+    pub cache_problem: Option<String>,
 }
 
 impl Report {
