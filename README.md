@@ -2,22 +2,22 @@
 
 **Can I delete this folder?**
 
-SleekTwin will answer that question. Give it a folder you would like to delete, such as an old phone
-backup, and the folders where your files are sorted. It checks that every file already exists there,
-by content, whatever its name or location.
+You sorted the photos of an old phone backup, and renamed some of them. Is everything really there?
+SleekTwin compares the content of the files, then tells you what is safe to delete and what exists
+nowhere else.
 
-**The answer comes by folder, not file by file.** When everything inside a folder exists elsewhere,
-the whole folder is safe to delete, even if its files are now scattered across many places. You decide
-once instead of reviewing thousands of files.
+**It answers for whole folders, then for each file.** One "safe to delete" can settle a folder of 2,000
+photos, even if they are now spread over ten others.
 
-It will also find duplicates: files and folders that exist more than once.
+It also finds duplicates: files and folders that exist more than once.
 
 > [!NOTE]
 > SleekTwin is at the very beginning: the app opens an empty window, and there is no release yet.
 
 ## What the first version will do
 
-- **Missing files**: tell you, folder by folder, what is safe to delete and what exists nowhere else.
+- **Missing files**: tell you, for each folder and each file, what is safe to delete and what exists
+  nowhere else.
 - **Duplicates**: show every copy of a file, always keep at least one, and show identical folders as a
   single result.
 - **Several folders at once** on each side, on any drive your computer can see.
@@ -34,7 +34,7 @@ we know, none of these does:
 
 | Tool | Systems | Open source | Why it was not enough |
 |---|---|---|---|
-| [FallenDupes](https://github.com/Fallemo/FallenDupes) | Windows, macOS | No | The closest: shows what is only in A, only in B, or in both, whatever the names. One folder on each side, and no answer by folder |
+| [FallenDupes](https://github.com/Fallemo/FallenDupes) | Windows, macOS | No | The closest: compares two folders by content and shows what is missing on each side. But its code is not public, so nobody can check how it compares files or what it does with them. That is hard to trust for a tool that decides what can be deleted |
 | [Twinsweep](https://github.com/AARROWdev/twinsweep) | Windows | Yes | Finds the files of a folder that exist elsewhere, and deletes carefully. One folder at a time, and does not list the files that have no copy |
 | [KeepOne](https://github.com/selvent12/KeepOne) | Windows | Yes | Protects chosen folders. Shows what exists twice, not what is missing |
 | [dupeGuru](https://github.com/arsenetar/dupeguru) | Windows, Linux, macOS | Yes | Finds identical folders. Shows what exists twice, not what is missing |

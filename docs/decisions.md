@@ -26,12 +26,12 @@ finder, even though it finds duplicates.
 
 ## Answers by folder
 
-The answer is given for the largest possible folder, not for each file. It is what makes the result
-quick to read and to act on.
+The answer is given for the largest possible folder first. It is what makes the result quick to read
+and to act on. Each file also has its own answer, visible by opening the folder or in the list.
 
 - Missing files: a folder is safe to delete when everything inside it is, wherever the copies are.
 - Duplicates: identical folders are one result. The files inside them are not listed again.
-- When a folder is only partly safe, its subfolders and files each get their own answer.
+- When a folder is only partly safe, the answers of its subfolders and files show where to look.
 
 ## Two modes
 
