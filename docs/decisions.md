@@ -73,7 +73,9 @@ Names and dates never prove that two files are identical. Only the content does.
   background and turns `Checking…` into `Safe to delete`, starting with the ticked items. It can be
   paused.
 - There is no choice between a quick and a full check.
-- Results are kept in a cache. A file is read again if its path, size or dates changed.
+- Results are kept in a cache. A file is read again if its path, size or dates changed. The disk
+  also keeps its own date of the last change, so an edit is seen even if a program puts the old date back.
+- The cache only saves time. If it is damaged or cannot be written, files are read again.
 - Links are never followed. A link in Cleanup is `Can't tell`: its target could be anything.
 - Empty files have no content to lose. They never prevent a folder from being safe.
 - A copy in a recycle bin does not count, because it is about to disappear. This includes the bins of
@@ -153,7 +155,12 @@ that would ignore everything is refused.
 - The cache holds the path, size, dates and fingerprint of each file. It never holds their content.
 - The cache can be deleted at any time: files are simply read again. The settings show its size and
   offer to clear it.
-- Files that no longer exist are removed from the cache.
+- Files that no longer exist are removed from the cache the next time their folder is checked.
+- A file changed less than three seconds before it is read is not kept, because another change could have
+  the same date.
+- Known limit: memory cards and USB sticks (FAT and exFAT) only have the date that programs can put back.
+  An edit that keeps the same size and the same date is not seen there. This is one more reason to read
+  files again before deleting them.
 - SleekTwin writes nothing in the folders it scans, except when you copy or move files there.
 
 ## Hidden files
