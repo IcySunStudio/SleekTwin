@@ -20,7 +20,8 @@ impl Disk {
     }
 
     fn path(&self, name: &str) -> PathBuf {
-        self.0.path().join(name)
+        // One part at a time, for the Windows commands that refuse `/`.
+        self.0.path().join(name.split('/').collect::<PathBuf>())
     }
 
     fn write(&self, name: &str, content: impl AsRef<[u8]>) -> PathBuf {
@@ -407,7 +408,7 @@ mod windows {
     #[test]
     fn very_long_paths_are_read() {
         let disk = Disk::new();
-        let long = vec!["a long folder name to go over the limit"; 10].join(r"\");
+        let long = ["a long folder name to go over the limit"; 10].join(r"\");
         for side in ["cleanup", "reference"] {
             let folder = disk.path(side).canonicalize().unwrap().join(&long);
             fs::create_dir_all(&folder).unwrap();

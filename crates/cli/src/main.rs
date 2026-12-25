@@ -1,4 +1,4 @@
-use std::io::{IsTerminal, Write};
+use std::io::{self, BufWriter, ErrorKind, IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::Ordering::Relaxed;
@@ -58,7 +58,15 @@ fn main() -> ExitCode {
     };
     match with_progress(|progress| check(&options, progress)) {
         Ok(report) => {
-            print(&report, args.all);
+            let mut out = BufWriter::new(io::stdout().lock());
+            match print(&mut out, &report, args.all).and_then(|()| out.flush()) {
+                // The reader has seen enough, for example `head`: the exit code still gives the answer.
+                Err(error) if error.kind() != ErrorKind::BrokenPipe => {
+                    eprintln!("Error: {error}");
+                    return ExitCode::from(2);
+                }
+                _ => {}
+            }
             ExitCode::from(match report.totals().answer() {
                 Answer::Safe => 0,
                 Answer::Keep => 1,
@@ -77,14 +85,14 @@ fn with_progress<T>(work: impl FnOnce(&Progress) -> T) -> T {
     let progress = Progress::default();
     std::thread::scope(|scope| {
         let (done, finished) = mpsc::channel::<()>();
-        if std::io::stderr().is_terminal() {
+        if io::stderr().is_terminal() {
             let progress = &progress;
             scope.spawn(move || {
                 let wait = Duration::from_millis(100);
                 while finished.recv_timeout(wait) == Err(mpsc::RecvTimeoutError::Timeout) {
                     // Spaces erase the previous line: older Windows consoles know no other way.
                     eprint!("\r{:<78}", progress_line(progress));
-                    let _ = std::io::stderr().flush();
+                    let _ = io::stderr().flush();
                 }
                 eprint!("\r{:<78}\r", "");
             });
@@ -115,31 +123,34 @@ fn progress_line(progress: &Progress) -> String {
     )
 }
 
-fn print(report: &Report, all: bool) {
+fn print(out: &mut impl Write, report: &Report, all: bool) -> io::Result<()> {
     let totals = report.totals();
     match totals.answer() {
-        Answer::Safe => println!("Safe to delete: every file also exists in Reference."),
-        Answer::Keep => println!("Keep: {} missing.", files(totals.missing)),
-        Answer::CantTell => println!(
+        Answer::Safe => writeln!(out, "Safe to delete: every file also exists in Reference."),
+        Answer::Keep => writeln!(out, "Keep: {} missing.", files(totals.missing)),
+        Answer::CantTell => writeln!(
+            out,
             "Can't tell: {} could not be compared.",
             files(totals.cant_tell)
         ),
-        Answer::Nothing => println!("Nothing to check: there is no file in Cleanup."),
-    }
-    println!();
-    println!("Cleanup    {}", contents(&totals));
-    println!("Reference  {}", files(report.reference_files));
+        Answer::Nothing => writeln!(out, "Nothing to check: there is no file in Cleanup."),
+    }?;
+    writeln!(out)?;
+    writeln!(out, "Cleanup    {}", contents(&totals))?;
+    writeln!(out, "Reference  {}", files(report.reference_files))?;
 
     // When everything is safe, the first line already says it.
     if totals.answer() != Answer::Safe {
         let folders = report.safe_folders().into_iter();
         section(
+            out,
             "Safe to delete",
             folders.map(|(path, t)| format!("{}  ({})", display_path(path), contents(&t))),
             all,
-        );
+        )?;
     }
     section(
+        out,
         "Missing",
         report.files.iter().filter_map(|file| {
             let path = display_path(&file.path);
@@ -153,40 +164,52 @@ fn print(report: &Report, all: bool) {
             }
         }),
         all,
-    );
+    )?;
     section(
+        out,
         "Can't tell",
         report.files.iter().filter_map(|file| match &file.status {
             Status::CantTell(why) => Some(format!("{}  ({why})", display_path(&file.path))),
             _ => None,
         }),
         all,
-    );
+    )?;
     section(
+        out,
         "Not read in Reference",
         report
             .reference_problems
             .iter()
             .map(|p| format!("{}  ({})", display_path(&p.path), p.reason)),
         all,
-    );
+    )
 }
 
-fn section(title: &str, lines: impl Iterator<Item = String>, all: bool) {
+fn section(
+    out: &mut impl Write,
+    title: &str,
+    lines: impl Iterator<Item = String>,
+    all: bool,
+) -> io::Result<()> {
     const SHOWN: usize = 20;
     let mut count = 0;
     for line in lines {
         if count == 0 {
-            println!("\n{title}");
+            writeln!(out, "\n{title}")?;
         }
         count += 1;
         if all || count <= SHOWN {
-            println!("  {line}");
+            writeln!(out, "  {line}")?;
         }
     }
     if !all && count > SHOWN {
-        println!("  and {} more, shown with --all", count - SHOWN);
+        writeln!(
+            out,
+            "  and {} more, shown with --all",
+            number((count - SHOWN) as u64)
+        )?;
     }
+    Ok(())
 }
 
 fn contents(totals: &Totals) -> String {
