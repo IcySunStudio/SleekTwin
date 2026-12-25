@@ -117,8 +117,8 @@ fn the_answer_says_what_was_ignored() {
     let (code, text) = check(&phone, &photos, &["--ignore", "*.tmp", "--ignore", "typo"]);
     assert_eq!(code, 0);
     for line in [
-        "Safe to delete, except for 2 ignored files (not checked).\n",
-        "Cleanup    1 file, 5 bytes, and 2 ignored\n",
+        "Safe to delete, except for 1 ignored file (not checked).\n",
+        "Cleanup    1 file, 5 bytes, 1 ignored, 1 system leftover\n",
         "  Thumbs.db  (1 file, 10 bytes, made by Windows)\n",
         "  *.tmp  (1 file, 5 bytes)\n",
         "  typo  (0 files, 0 bytes)\n",

@@ -294,13 +294,27 @@ fn system_leftovers_are_never_missing() {
     disk.write("cleanup/trip/Thumbs.db", "thumbnails");
     disk.write("cleanup/trip/Desktop.ini", "icon");
     disk.write("reference/a.jpg", "photo");
-    let report = disk.check();
-    assert_eq!(report.totals().answer(), Answer::Safe);
-    assert_eq!((report.totals().files, report.totals().ignored), (1, 2));
+    let totals = disk.check().totals();
+    assert_eq!(totals.answer(), Answer::Safe);
+    assert_eq!((totals.files, totals.leftovers, totals.ignored), (1, 2, 0));
 
     // A folder with such a name can hold anything.
     disk.write("cleanup/thumbs.db/b.jpg", "only here");
     assert_eq!(status(&disk.check(), "b.jpg"), &Status::Missing);
+}
+
+#[test]
+fn a_folder_with_only_system_leftovers_is_safe() {
+    let disk = Disk::new();
+    disk.write("cleanup/old/Thumbs.db", "thumbnails");
+    assert_eq!(disk.check().totals().answer(), Answer::Safe);
+
+    // Not with something that the user chose to ignore: nobody checked it.
+    disk.write("cleanup/old/film.mov", "only here");
+    let report = disk.check_without(&["*.mov"]);
+    assert_eq!(report.totals().answer(), Answer::Nothing);
+    assert!(safe_folders(&report).is_empty());
+    assert_eq!(disk.check().totals().answer(), Answer::Keep);
 }
 
 #[test]
