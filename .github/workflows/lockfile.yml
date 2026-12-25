@@ -1,0 +1,38 @@
+# Cargo.lock pins the exact version of every dependency, and CI refuses to build with anything else.
+# This job updates it on a branch when a Cargo.toml changes. It never runs on main.
+name: Update Cargo.lock
+
+on:
+  push:
+    branches-ignore: [main]
+    paths: ["**/Cargo.toml"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: lockfile-${{ github.ref }}
+
+jobs:
+  update:
+    name: Update Cargo.lock
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust
+        run: rustup toolchain install
+      # Only adds or removes what the Cargo.toml files ask for, and runs no code from the project.
+      - name: Update
+        run: cargo update --workspace
+      - name: Commit
+        run: |
+          if [ -z "$(git status --porcelain Cargo.lock)" ]; then
+            echo "Cargo.lock is already up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Cargo.lock
+          git commit -m "chore: update Cargo.lock"
+          git push
