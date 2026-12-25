@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/app"]
+members = ["crates/app", "crates/cli", "crates/core"]
 
 [workspace.package]
 version = "0.1.0"
@@ -11,9 +11,15 @@ repository = "https://github.com/IcySunStudio/SleekTwin"
 publish = false
 
 [workspace.dependencies]
+blake3 = "1"
+clap = { version = "4", features = ["derive"] }
 gpui-kit = "1.1.0"
 ico = "0.5"
 resvg = { version = "0.49", default-features = false } # Same version as GPUI, to compile it once.
+sleektwin-core = { path = "crates/core" }
+tempfile = "3"
+walkdir = "2"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 winresource = "0.1.34"
 
 [workspace.lints.rust]

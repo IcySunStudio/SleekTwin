@@ -45,6 +45,9 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Tests
         run: cargo test --workspace --locked
+      - name: Tests on a virtual memory card
+        if: runner.os == 'Windows'
+        run: cargo test --package sleektwin-core --locked -- --ignored
 
   build:
     name: Build (${{ matrix.name }})
@@ -54,8 +57,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: Windows, os: windows-latest, file: sleektwin.exe }
-          - { name: Linux, os: ubuntu-latest, file: sleektwin }
+          - { name: Windows, os: windows-latest, exe: .exe }
+          - { name: Linux, os: ubuntu-latest, exe: "" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -83,7 +86,14 @@ jobs:
       - name: Attach the app to this run
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          path: target/release/${{ matrix.file }}
+          path: target/release/sleektwin${{ matrix.exe }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
+      - name: Attach the command line to this run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: target/release/sleektwin-cli${{ matrix.exe }}
           archive: false
           if-no-files-found: error
           retention-days: 30

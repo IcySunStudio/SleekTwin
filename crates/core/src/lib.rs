@@ -1,0 +1,115 @@
+//! The engine of SleekTwin. It answers one question: does every file of the Cleanup folders already
+//! exist, with the same content, somewhere in the Reference folders?
+//!
+//! Names and folders are ignored, only the content counts. This crate never changes or deletes a file.
+//! In doubt (unreadable file, link, file that changes during the check), the answer is "can't tell",
+//! never "safe to delete".
+
+mod compare;
+mod identity;
+mod list;
+mod read;
+mod report;
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering::Relaxed};
+
+pub use compare::check;
+pub use list::Problem;
+pub use report::{Answer, FileResult, Report, Status, Totals};
+
+pub struct Options {
+    /// The folders you would like to empty.
+    pub cleanup: Vec<PathBuf>,
+    /// The folders where the files should already be.
+    pub reference: Vec<PathBuf>,
+    /// How many files are read at the same time. 1 is best for a hard disk.
+    pub threads: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    /// Listing the folders.
+    Listing,
+    /// Reading the start and end of the files that have the same size.
+    Comparing,
+    /// Reading in full the files that still look identical.
+    Confirming,
+}
+
+/// Shared with the caller, which can read it to show the progress, and cancel from another thread.
+#[derive(Default)]
+pub struct Progress {
+    phase: AtomicU8,
+    cancelled: AtomicBool,
+    pub files_found: AtomicU64,
+    /// Of the current phase, like the three below.
+    pub files_done: AtomicU64,
+    pub files_total: AtomicU64,
+    pub bytes_done: AtomicU64,
+    pub bytes_total: AtomicU64,
+}
+
+impl Progress {
+    pub fn phase(&self) -> Phase {
+        match self.phase.load(Relaxed) {
+            0 => Phase::Listing,
+            1 => Phase::Comparing,
+            _ => Phase::Confirming,
+        }
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Relaxed);
+    }
+
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Relaxed)
+    }
+
+    pub(crate) fn stop_if_cancelled(&self) -> Result<(), Error> {
+        if self.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn start(&self, phase: Phase, files: u64, bytes: u64) {
+        self.files_done.store(0, Relaxed);
+        self.bytes_done.store(0, Relaxed);
+        self.files_total.store(files, Relaxed);
+        self.bytes_total.store(bytes, Relaxed);
+        self.phase.store(phase as u8, Relaxed);
+    }
+}
+
+#[derive(Debug)]
+pub enum Error {
+    /// A folder chosen by the user cannot be used, and why.
+    Folder(PathBuf, String),
+    Cancelled,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Error::Folder(path, why) => write!(f, "{}: {why}", display_path(path)),
+            Error::Cancelled => write!(f, "cancelled"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// The path as the user knows it, without the `\\?\` that Windows needs for long paths.
+pub fn display_path(path: &Path) -> String {
+    let text = path.display().to_string();
+    if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{share}")
+    } else if let Some(local) = text.strip_prefix(r"\\?\") {
+        local.to_string()
+    } else {
+        text
+    }
+}

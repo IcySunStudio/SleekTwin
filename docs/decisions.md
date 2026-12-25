@@ -74,16 +74,26 @@ Names and dates never prove that two files are identical. Only the content does.
   paused.
 - There is no choice between a quick and a full check.
 - Results are kept in a cache. A file is read again if its path, size or dates changed.
-- Links to other folders are never followed.
-- Files that only exist online are never downloaded without asking.
+- Links are never followed. A link in Cleanup is `Can't tell`: its target could be anything.
+- Empty files have no content to lose. They never prevent a folder from being safe.
+- A copy in a recycle bin does not count, because it is about to disappear. This includes the bins of
+  a NAS and the photos that Android has marked as deleted.
+- If a Reference file cannot be read, the Cleanup files of the same size are `Can't tell`, not
+  `Missing`.
+- Files that only exist online are never downloaded without asking. If one has to be read, the answer is
+  `Can't tell`.
 
 ### Two paths, one file
 
 The same file can be reached through two paths, for example a network drive and a local folder. That
-is not a copy, and deleting one would delete both. SleekTwin compares the identity of the file on its
-disk (volume and file number), or the real path when a network drive gives no identity.
+is not a copy, and deleting one would delete both. SleekTwin compares the real paths, then the identity
+of the file on its disk (volume and file number).
 
-Hard links are detected the same way. Deleting one of them loses nothing, but frees no space.
+Known limit: some online drives give no identity. SleekTwin then cannot see that such a drive shows a
+folder of this computer.
+
+A hard link is a second name for the same content, in another place. Deleting one of them loses
+nothing, but frees no space.
 
 ## Deletion
 

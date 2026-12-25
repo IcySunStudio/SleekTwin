@@ -17,7 +17,8 @@ photos, even if they are now spread over ten others.
 It also finds duplicates: files and folders that exist more than once.
 
 > [!NOTE]
-> SleekTwin is at the very beginning: the app opens an empty window, and there is no release yet.
+> SleekTwin is at the very beginning. The window is still empty, but the check already works on the
+> [command line](#command-line). There is no release yet.
 
 ## What the first version will do
 
@@ -54,6 +55,16 @@ we know, none of these does:
 *Checked on December 25, 2026, from the documentation of each tool. If something is wrong or has
 changed, please open an issue.*
 
+## Command line
+
+```sh
+sleektwin-cli check "Phone backup" --reference "Photos"
+```
+
+It lists the folders that are safe to delete, then the files that exist nowhere else. It only reads
+files, and never changes or deletes one. `--reference` can be repeated, and `--help` shows the other
+options.
+
 ## Documentation
 
 - [Decisions](docs/decisions.md): how SleekTwin should behave, and why.
@@ -73,7 +84,8 @@ sudo apt install build-essential pkg-config libfontconfig-dev libwayland-dev lib
 Then:
 
 ```sh
-cargo run --release
+cargo run --release --bin sleektwin        # the app
+cargo run --release --bin sleektwin-cli -- --help
 ```
 
 ## License
