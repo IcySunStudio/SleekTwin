@@ -16,6 +16,8 @@ when opened directly in a browser.
 | 7. While checking | `Checking.dc.html` |
 | 8. Ignored folders and files | `Ignored.dc.html` |
 | 9. Dropping a subfolder | `Dropping.dc.html` |
+| 10. Going through missing files | `Triage.dc.html` |
+| 11. After Start over, and at first launch | `Empty.dc.html` |
 
 `Main.dc.html` holds the whole interface: layout, colors, texts and behavior. The other boards show
 it in another state. `canvas.json` places the boards on the canvas.

@@ -21,20 +21,20 @@ finder, even though it finds duplicates.
 
 - Each side accepts several folders.
 - Nothing is ever deleted in Reference. It may only receive copies of missing files.
-- A Reference folder placed inside a Cleanup folder is refused, unless it is left out of Cleanup.
-- The app reopens the last folders used. There are no saved checks.
+- A Reference folder placed inside a Cleanup folder is refused, unless it is ignored there. The answer
+  then says to keep it.
+- A chosen folder that another chosen folder ignores is refused, because it would not be checked.
+- The app reopens the last folders used, with what was ignored in them. There are no saved checks.
 
 ### Choosing folders
 
 - Folders are added with a button, or by dropping them on Cleanup or Reference.
-- A subfolder can be left out of a chosen folder, on that side only: `Phone`, except `WhatsApp`. The app
-  remembers it with the folder.
-- Dropping a subfolder of a folder that is already there leaves it out, because adding it would change
-  nothing. The app says so before the drop.
-- Dropping a subfolder of Cleanup on Reference adds it there and leaves it out of Cleanup. For example, to
+- A subfolder is ignored with a button on the card of its folder. Dropping it where its folder already is
+  does the same, because adding it would change nothing. The app says so before the drop.
+- Dropping a subfolder of Cleanup on Reference adds it there and ignores it in Cleanup. For example, to
   empty `D:\` and keep `D:\Photos`.
-- What is left out counts as ignored by you: it is not checked, it is never deleted, and it is not a copy
-  when it is in Reference.
+- `Start over` empties both lists. No file is touched, and the rules that always apply stay. It asks for
+  no confirmation, but `Undo` stays on screen until a folder is added.
 - Files cannot be dragged from the window to the file explorer. `Show in folder` is enough, and moving a
   file that way would skip every check.
 
@@ -67,10 +67,11 @@ and to act on. Each file also has its own answer, visible by opening the folder 
 | Where | Status | Meaning |
 |---|---|---|
 | Missing files | `Safe to delete` | Every file exists in Reference, and was compared in full |
+| | `Safe, N ignored` | The same, but the files you ignore stay |
 | | `Missing`, `Keep: N missing` | At least one file exists nowhere in Reference |
 | | `Checking…` | Looks identical so far, not compared in full yet |
 | | `Can't tell` | A file could not be read |
-| | `Ignored by you` | Not checked, may be your only copy |
+| | `Ignored by you` | Left out by you, may be your only copy |
 | | `System leftover` | Not checked, nothing to lose |
 | Duplicates | `Always kept` | In Reference |
 | | `Last copy, kept` | No other copy would remain |
@@ -145,7 +146,7 @@ Deletion is written last and tested the most.
 - In Missing files, Cleanup is always checked entirely, except for these two lists: system leftovers, and
   what you add.
 - They are always shown apart, in the window and on the command line. A system leftover has nothing to
-  lose. A file you ignore may be your only copy, and SleekTwin has not looked for it.
+  lose. A file you ignore may be your only copy.
 
 | Example | Answer |
 |---|---|
@@ -158,11 +159,24 @@ Deletion is written last and tested the most.
   same for them, even on Linux.
 - Protected paths come from the system in use. The `Windows` folder of an old computer's backup, or a
   photo folder with that name, is not protected.
-- A folder added by hand is always scanned, whatever the rules say.
+- A folder added by hand is always scanned, even if its own name matches a rule.
 - Files you ignore are counted, can be listed, and are never moved.
 - Each default rule shows its reason in one sentence, with the number of files it ignored.
 
-One field adds a rule:
+There are two ways to ignore something:
+
+| | `Ignore for now` | `Always ignore` |
+|---|---|---|
+| What | This folder or this file, on this side | A name, a path or a pattern, everywhere |
+| Until | Its Cleanup or Reference folder is removed from the list | The rule is removed |
+
+- `Ignore for now` is also the way to go through a long list of missing files. The file leaves the list,
+  the next one is shown, and `Undo` brings it back.
+- A folder that contains files you ignore is orange. Green always means that the whole folder can go.
+- A folder that is no longer ignored is checked before it gets an answer.
+- On the command line, `--ignore "E:\Phone\WhatsApp"` ignores only that folder.
+
+One field adds a rule that always applies:
 
 | You type | It ignores |
 |---|---|
