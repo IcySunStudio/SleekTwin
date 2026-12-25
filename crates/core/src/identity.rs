@@ -28,6 +28,9 @@ struct FileId {
     file: u128,
     /// The volume number is made up by the system, so one network folder can have several.
     virtual_volume: bool,
+    /// The numbers are the older, shorter ones: the start of the volume number (32 bits) and of the file
+    /// number (64 bits).
+    short: bool,
 }
 
 impl Identity {
@@ -35,6 +38,9 @@ impl Identity {
         let (Some(a), Some(b)) = (self.id, other.id) else {
             return false;
         };
+        if a.short || b.short {
+            return a.file as u64 == b.file as u64 && a.volume as u32 == b.volume as u32;
+        }
         a.file == b.file
             && (a.volume == b.volume
                 || (a.virtual_volume && b.virtual_volume && self.stamp == other.stamp))
@@ -93,6 +99,7 @@ pub fn identify(file: &File) -> io::Result<Identity> {
             volume,
             file: metadata.ino().into(),
             virtual_volume: major == 0,
+            short: false,
         }),
     })
 }
@@ -104,13 +111,16 @@ pub fn identify(file: &File) -> io::Result<Identity> {
     };
     let times: FILE_BASIC_INFO = information(file, FileBasicInfo)?;
     let id = information::<FILE_ID_INFO>(file, FileIdInfo)
-        .ok()
         .map(|id| FileId {
             volume: id.VolumeSerialNumber,
             file: u128::from_le_bytes(id.FileId.Identifier),
             virtual_volume: false,
+            short: false,
         })
-        .filter(|id| id.file != 0 && id.file != u128::MAX);
+        // Memory cards and USB sticks (FAT and exFAT) only have the older numbers.
+        .or_else(|_| short_id(file))
+        .ok()
+        .filter(|id| ![0, u64::MAX.into(), u128::MAX].contains(&id.file));
     Ok(Identity {
         stamp: Stamp {
             size: file.metadata()?.len(),
@@ -118,6 +128,26 @@ pub fn identify(file: &File) -> io::Result<Identity> {
             changed: times.ChangeTime,
         },
         id,
+    })
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)] // The standard library does not give this information.
+fn short_id(file: &File) -> io::Result<FileId> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+    let mut out = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the handle is open as long as `file`, and `out` is the structure this call fills.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut out) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(FileId {
+        volume: out.dwVolumeSerialNumber.into(),
+        file: (u128::from(out.nFileIndexHigh) << 32) | u128::from(out.nFileIndexLow),
+        virtual_volume: false,
+        short: true,
     })
 }
 
@@ -158,6 +188,7 @@ mod tests {
                 volume,
                 file,
                 virtual_volume,
+                short: false,
             }),
         }
     }
@@ -168,6 +199,16 @@ mod tests {
         assert!(file.is_same(&identity(1, 42, false, 5)));
         assert!(!file.is_same(&identity(1, 43, false, 5)));
         assert!(!file.is_same(&identity(2, 42, false, 5)), "a cloned disk");
+    }
+
+    #[test]
+    fn short_and_long_numbers_of_one_file_match() {
+        let long = identity(0x1234_5678_9abc_def0, 42, false, 5);
+        let mut short = identity(0x9abc_def0, 42, false, 5);
+        short.id.as_mut().unwrap().short = true;
+        assert!(long.is_same(&short) && short.is_same(&long));
+        assert!(!short.is_same(&identity(0x1234_5678_9abc_def0, 43, false, 5)));
+        assert!(!short.is_same(&identity(0x1234_5678_9abc_def1, 42, false, 5)));
     }
 
     #[test]

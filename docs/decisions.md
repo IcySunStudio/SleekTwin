@@ -86,9 +86,11 @@ Names and dates never prove that two files are identical. Only the content does.
 ### Two paths, one file
 
 The same file can be reached through two paths, for example a network drive and a local folder. That
-is not a copy, and deleting one would delete both. SleekTwin compares the identity of the file on its
-disk (volume and file number), or the real path when a network drive gives no identity. In doubt, it is
-not a copy.
+is not a copy, and deleting one would delete both. SleekTwin compares the real paths, then the identity
+of the file on its disk (volume and file number).
+
+Known limit: some online drives give no identity. SleekTwin then cannot see that such a drive shows a
+folder of this computer.
 
 A hard link is a second name for the same content, in another place. Deleting one of them loses
 nothing, but frees no space.
