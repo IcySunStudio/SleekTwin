@@ -21,8 +21,22 @@ finder, even though it finds duplicates.
 
 - Each side accepts several folders.
 - Nothing is ever deleted in Reference. It may only receive copies of missing files.
-- A Reference folder placed inside a Cleanup folder is refused.
+- A Reference folder placed inside a Cleanup folder is refused, unless it is left out of Cleanup.
 - The app reopens the last folders used. There are no saved checks.
+
+### Choosing folders
+
+- Folders are added with a button, or by dropping them on Cleanup or Reference.
+- A subfolder can be left out of a chosen folder, on that side only: `Phone`, except `WhatsApp`. The app
+  remembers it with the folder.
+- Dropping a subfolder of a folder that is already there leaves it out, because adding it would change
+  nothing. The app says so before the drop.
+- Dropping a subfolder of Cleanup on Reference adds it there and leaves it out of Cleanup. For example, to
+  empty `D:\` and keep `D:\Photos`.
+- What is left out counts as ignored by you: it is not checked, it is never deleted, and it is not a copy
+  when it is in Reference.
+- Files cannot be dragged from the window to the file explorer. `Show in folder` is enough, and moving a
+  file that way would skip every check.
 
 ## Answers by folder
 
@@ -56,7 +70,8 @@ and to act on. Each file also has its own answer, visible by opening the folder 
 | | `Missing`, `Keep: N missing` | At least one file exists nowhere in Reference |
 | | `Checking…` | Looks identical so far, not compared in full yet |
 | | `Can't tell` | A file could not be read |
-| | `Ignored` | Left out by a rule |
+| | `Ignored by you` | Not checked, may be your only copy |
+| | `System leftover` | Not checked, nothing to lose |
 | Duplicates | `Always kept` | In Reference |
 | | `Last copy, kept` | No other copy would remain |
 | | `To Recycle Bin` | Selected for deletion |
@@ -105,6 +120,7 @@ Deletion is written last and tested the most.
 - Just before deleting, SleekTwin checks that both files are still there with the same size and date.
   If the result comes from the cache, both are read again.
 - The last copy of a file can never be deleted from Duplicates.
+- System leftovers go with their folder. Files you ignore stay where they are.
 - Files go to the Recycle Bin.
 - Some drives have no Recycle Bin, such as most network drives and USB sticks. The confirmation says so
   before anything happens, and shows where the files will be moved instead: a `To delete` folder next
@@ -130,7 +146,7 @@ Deletion is written last and tested the most.
 - Protected paths come from the system in use. The `Windows` folder of an old computer's backup, or a
   photo folder with that name, is not protected.
 - A folder added by hand is always scanned, whatever the rules say.
-- Ignored files are counted, can be listed, and are never moved.
+- Files you ignore are counted, can be listed, and are never moved.
 - Each default rule shows its reason in one sentence, with the number of files it ignored.
 
 One field adds a rule:

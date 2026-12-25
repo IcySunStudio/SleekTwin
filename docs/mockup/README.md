@@ -15,6 +15,7 @@ when opened directly in a browser.
 | 6. Dark mode, Duplicates | `DarkDuplicates.dc.html` |
 | 7. While checking | `Checking.dc.html` |
 | 8. Ignored folders and files | `Ignored.dc.html` |
+| 9. Dropping a subfolder | `Dropping.dc.html` |
 
 `Main.dc.html` holds the whole interface: layout, colors, texts and behavior. The other boards show
 it in another state. `canvas.json` places the boards on the canvas.

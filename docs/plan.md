@@ -7,8 +7,8 @@ Each step is made of small pull requests. The order puts the engine first, and d
 | Step | Pull requests |
 |---|---|
 | 0. Project | Documentation, empty window, automatic checks |
-| 1. Engine, with a command line | Comparison, then the cache, then ignored files. Nothing can be deleted |
-| 2. Missing files window | Results, then preview and right-click menu, then background checking |
+| 1. Engine, with a command line | Comparison, cache, ignored files, then subfolders left out on one side. Nothing can be deleted |
+| 2. Missing files window | Choosing folders and results, then preview and right-click menu, then background checking |
 | 3. Duplicates | Duplicates window, then the window for ignored folders and files |
 | 4. Actions | CSV export and copy of missing files, then deletion |
 | 5. First release | Portable app, installer, icon in the Linux menu, screenshots |
