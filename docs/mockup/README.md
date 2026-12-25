@@ -19,4 +19,5 @@ when opened directly in a browser.
 `Main.dc.html` holds the whole interface: layout, colors, texts and behavior. The other boards show
 it in another state. `canvas.json` places the boards on the canvas.
 
-Not drawn: the warning for synced folders, keyboard shortcuts, and the settings page.
+Not drawn: the warning for synced folders, the message for drives without a Recycle Bin, keyboard
+shortcuts, and the settings page.

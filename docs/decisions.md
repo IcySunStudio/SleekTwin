@@ -24,6 +24,15 @@ finder, even though it finds duplicates.
 - A Reference folder placed inside a Cleanup folder is refused.
 - The app reopens the last folders used. There are no saved checks.
 
+## Answers by folder
+
+The answer is given for the largest possible folder, not for each file. It is what makes the result
+quick to read and to act on.
+
+- Missing files: a folder is safe to delete when everything inside it is, wherever the copies are.
+- Duplicates: identical folders are one result. The files inside them are not listed again.
+- When a folder is only partly safe, its subfolders and files each get their own answer.
+
 ## Two modes
 
 **Missing files**: "Is everything already in Reference?"
@@ -84,7 +93,12 @@ Deletion is written last and tested the most.
 - Just before deleting, SleekTwin checks that both files are still there with the same size and date.
   If the result comes from the cache, both are read again.
 - The last copy of a file can never be deleted from Duplicates.
-- Files go to the Recycle Bin. Where there is none, they are moved to a `To delete` folder.
+- Files go to the Recycle Bin.
+- Some drives have no Recycle Bin, such as most network drives and USB sticks. The confirmation says so
+  before anything happens, and shows where the files will be moved instead: a `To delete` folder next
+  to the Cleanup folder, on the same drive. It also says that space is only freed once that folder is
+  deleted by hand. Nothing is ever deleted permanently by SleekTwin.
+- The same applies to a file that the Recycle Bin refuses, for example because it is too large.
 - The confirmation says how many hidden files are included.
 - `Delete only copy…` is the one way to delete a missing file. It has its own confirmation and always
   uses the Recycle Bin.
@@ -118,6 +132,19 @@ One field adds a rule:
 
 `/` and `\` both work. Upper and lower case are the same on Windows and different on Linux. A rule
 that would ignore everything is refused.
+
+## Where data is stored
+
+| | Windows | Linux |
+|---|---|---|
+| Settings, last folders, ignored rules | `%APPDATA%\SleekTwin` | `~/.config/sleektwin` |
+| Cache | `%LOCALAPPDATA%\SleekTwin` | `~/.cache/sleektwin` |
+
+- The cache holds the path, size, dates and fingerprint of each file. It never holds their content.
+- The cache can be deleted at any time: files are simply read again. The settings show its size and
+  offer to clear it.
+- Files that no longer exist are removed from the cache.
+- SleekTwin writes nothing in the folders it scans, except when you copy or move files there.
 
 ## Hidden files
 

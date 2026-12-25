@@ -68,6 +68,18 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build
         run: cargo build --release --locked
+      # Nobody opens the app by hand for every change, so check that its window really appears.
+      - name: Open and close the app
+        if: runner.os == 'Windows'
+        run: .github/scripts/open-app.ps1 target/release/sleektwin.exe window.png
+      - name: Attach a picture of the window
+        if: runner.os == 'Windows' && !cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: window.png
+          archive: false
+          if-no-files-found: warn
+          retention-days: 30
       - name: Attach the app to this run
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

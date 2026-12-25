@@ -6,6 +6,10 @@ SleekTwin will answer that question. Give it a folder you would like to delete, 
 backup, and the folders where your files are sorted. It checks that every file already exists there,
 by content, whatever its name or location.
 
+**The answer comes by folder, not file by file.** When everything inside a folder exists elsewhere,
+the whole folder is safe to delete, even if its files are now scattered across many places. You decide
+once instead of reviewing thousands of files.
+
 It will also find duplicates: files and folders that exist more than once.
 
 > [!NOTE]
@@ -14,12 +18,36 @@ It will also find duplicates: files and folders that exist more than once.
 ## What the first version will do
 
 - **Missing files**: tell you, folder by folder, what is safe to delete and what exists nowhere else.
-- **Duplicates**: show every copy of a file or folder, and always keep at least one.
+- **Duplicates**: show every copy of a file, always keep at least one, and show identical folders as a
+  single result.
 - **Several folders at once** on each side, on any drive your computer can see.
 - **No guessing**: a file is only called safe to delete once its whole content has been compared.
 - **Careful deletion**: files go to the Recycle Bin, after a last check.
 
 It runs on Windows and Linux.
+
+## Why another one?
+
+There are many good tools for duplicates and for comparing folders. We looked for one that says "this
+folder is safe to delete" when its files were renamed, or sorted into several other folders. As far as
+we know, none of these does:
+
+| Tool | Systems | Open source | Why it was not enough |
+|---|---|---|---|
+| [FallenDupes](https://github.com/Fallemo/FallenDupes) | Windows, macOS | No | The closest: shows what is only in A, only in B, or in both, whatever the names. One folder on each side, and no answer by folder |
+| [Twinsweep](https://github.com/AARROWdev/twinsweep) | Windows | Yes | Finds the files of a folder that exist elsewhere, and deletes carefully. One folder at a time, and does not list the files that have no copy |
+| [KeepOne](https://github.com/selvent12/KeepOne) | Windows | Yes | Protects chosen folders. Shows what exists twice, not what is missing |
+| [dupeGuru](https://github.com/arsenetar/dupeguru) | Windows, Linux, macOS | Yes | Finds identical folders. Shows what exists twice, not what is missing |
+| [Krokiet / Czkawka](https://github.com/qarmin/czkawka) | Windows, Linux, macOS | Yes | Protects reference folders. Shows what exists twice, not what is missing |
+| [AllDup](https://alldup.de/en/) | Windows | No | Can list the files that have no duplicate, but the results are files, not folders |
+| [TreeSize](https://www.jam-software.com/treesize) | Windows | No | Finds identical folders and files without duplicates, in separate searches. A folder whose files are scattered is not recognized |
+| [Beyond Compare](https://www.scootersoftware.com) | Windows, Linux, macOS | No | Can ignore the folder structure, but then pairs files by name: a renamed file is not found |
+| [Double Commander](https://doublecmd.sourceforge.io) | Windows, Linux, macOS | Yes | A file manager. Its search for duplicates gives groups of files, not folders |
+| [rmlint](https://github.com/sahib/rmlint) | Linux, macOS | Yes | Finds identical folders, whatever the file names, and unique files. Command line only |
+| [hashdeep](https://github.com/jessek/hashdeep) | Windows, Linux, macOS | Yes | Can list the files that are missing from a known set. Command line only, and no answer by folder |
+
+*Checked on December 25, 2026, from the documentation of each tool. If something is wrong or has
+changed, please open an issue.*
 
 ## Documentation
 
