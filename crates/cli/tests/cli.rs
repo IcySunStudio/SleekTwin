@@ -129,3 +129,23 @@ fn the_answer_says_what_was_ignored() {
     let (code, _) = check(&phone, &photos, &["--ignore", "*"]);
     assert_eq!(code, 2);
 }
+
+#[test]
+fn the_answer_says_to_keep_a_reference_inside_cleanup() {
+    let disk = tempfile::tempdir().unwrap();
+    let (drive, photos) = (disk.path().join("drive"), disk.path().join("drive/photos"));
+    fs::create_dir_all(&photos).unwrap();
+    fs::write(drive.join("a.jpg"), "photo").unwrap();
+    fs::write(photos.join("a.jpg"), "photo").unwrap();
+    let (code, _) = check(&drive, &photos, &[]);
+    assert_eq!(code, 2);
+
+    let (code, text) = check(&drive, &photos, &["--ignore", "photos"]);
+    assert_eq!(code, 0);
+    let start = "Safe to delete, except for 1 ignored file (not checked).\nKeep ";
+    assert!(text.starts_with(start), "{text}");
+    assert!(text.contains("photos: it is your Reference.\n"), "{text}");
+
+    let (_, text) = check(&photos, &drive, &[]);
+    assert!(!text.contains("your Reference"), "{text}");
+}

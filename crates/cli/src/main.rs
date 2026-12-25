@@ -172,6 +172,9 @@ fn print(out: &mut impl Write, report: &Report, all: bool) -> io::Result<()> {
         }
         Answer::Nothing => writeln!(out, "Nothing to check: there is no file in Cleanup."),
     }?;
+    for folder in report.reference_in_cleanup() {
+        writeln!(out, "Keep {}: it is your Reference.", display_path(folder))?;
+    }
     writeln!(out)?;
     writeln!(out, "Cleanup    {}", contents(&totals))?;
     writeln!(out, "Reference  {}", files(report.reference_files))?;
