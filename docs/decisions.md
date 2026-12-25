@@ -166,7 +166,8 @@ The [mockup](mockup) is the model.
 - Rust, with [GPUI](https://crates.io/crates/gpui) and [GPUI Kit](https://crates.io/crates/gpui-kit)
   for the interface.
 - The look is inspired by [Arke](https://github.com/Koimsurai/Arke). Ideas only: no code is copied.
-- License: GPL-3.0.
+- License: GPL-3.0. Modified versions must use another name and logo, so that nobody mistakes them for
+  SleekTwin.
 
 ## Versions
 

@@ -73,4 +73,7 @@ cargo run --release
 
 ## License
 
-[GPL-3.0](LICENSE)
+**In short:** you can use, change and share SleekTwin. If you share a modified version, publish its
+source code under the same license, and give it another name and logo.
+
+Full text: [GPL-3.0](LICENSE).
