@@ -16,8 +16,10 @@ pub enum Status {
     SameFile(PathBuf),
     /// It could not be compared, and why.
     CantTell(String),
-    /// It was not checked, because of this rule of the report.
+    /// It was not checked, because of this rule of the user, in the report.
     Ignored(usize),
+    /// The system made it, so there is nothing to lose. Says which rule of the report found it.
+    Leftover(usize),
 }
 
 #[derive(Clone, Debug)]
@@ -34,7 +36,7 @@ pub enum Answer {
     Keep,
     /// Nothing is known to be missing, but something could not be compared.
     CantTell,
-    /// There is no file at all, or they are all ignored.
+    /// There is no file at all, or nothing was checked.
     Nothing,
 }
 
@@ -49,18 +51,21 @@ pub struct Totals {
     pub cant_tell: usize,
     /// Files that were not checked. Deleting the folder would delete them too.
     pub ignored: usize,
+    /// Files made by the system, which nobody would miss.
+    pub leftovers: usize,
 }
 
 impl Totals {
     fn add(&mut self, file: &FileResult) {
-        if let Status::Ignored(_) = file.status {
-            self.ignored += 1;
-            return;
+        match file.status {
+            Status::Ignored(_) => return self.ignored += 1,
+            Status::Leftover(_) => return self.leftovers += 1,
+            _ => {}
         }
         self.files += 1;
         self.bytes += file.size;
         match file.status {
-            Status::Safe(_) | Status::Empty | Status::Ignored(_) => {}
+            Status::Safe(_) | Status::Empty | Status::Ignored(_) | Status::Leftover(_) => {}
             Status::Missing | Status::SameFile(_) => self.missing += 1,
             Status::CantTell(_) => self.cant_tell += 1,
         }
@@ -71,7 +76,7 @@ impl Totals {
             Answer::Keep
         } else if self.cant_tell > 0 {
             Answer::CantTell
-        } else if self.files == 0 {
+        } else if self.files == 0 && (self.ignored > 0 || self.leftovers == 0) {
             Answer::Nothing
         } else {
             Answer::Safe
@@ -108,7 +113,7 @@ impl Report {
     pub fn ignored(&self) -> Vec<(&Rule, usize, u64)> {
         let mut ignored: Vec<_> = self.rules.iter().map(|rule| (rule, 0, 0)).collect();
         for file in &self.files {
-            if let Status::Ignored(rule) = file.status {
+            if let Status::Ignored(rule) | Status::Leftover(rule) = file.status {
                 ignored[rule].1 += 1;
                 ignored[rule].2 += file.size;
             }

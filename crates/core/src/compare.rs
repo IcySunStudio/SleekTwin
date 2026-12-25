@@ -53,7 +53,10 @@ pub fn check(options: &Options, progress: &Progress) -> Result<Report, Error> {
     files.extend(ours.ignored.into_iter().map(|ignored| FileResult {
         path: ignored.path,
         size: ignored.size,
-        status: Status::Ignored(ignored.rule),
+        status: match rules[ignored.rule].made_by() {
+            Some(_) => Status::Leftover(ignored.rule),
+            None => Status::Ignored(ignored.rule),
+        },
     }));
     files.sort_by(|a, b| a.path.cmp(&b.path));
 

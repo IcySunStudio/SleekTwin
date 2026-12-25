@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 use sleektwin_core::{
-    Answer, Options, Phase, Progress, Report, Rule, Status, Totals, cache_folder, check,
-    display_path,
+    Answer, FileResult, Options, Phase, Progress, Report, Rule, Status, Totals, cache_folder,
+    check, display_path,
 };
 
 /// Can I delete this folder?
@@ -149,6 +149,14 @@ fn print(out: &mut impl Write, report: &Report, all: bool) -> io::Result<()> {
             "Safe to delete, except for {} (not checked).",
             several(ignored, "ignored file")
         ),
+        Answer::Safe if totals.files == 0 => {
+            writeln!(out, "Safe to delete: there are only system leftovers.")
+        }
+        Answer::Safe if totals.leftovers > 0 => writeln!(
+            out,
+            "Safe to delete: every file also exists in Reference, apart from {}.",
+            several(totals.leftovers, "system leftover")
+        ),
         Answer::Safe => writeln!(out, "Safe to delete: every file also exists in Reference."),
         Answer::Keep => writeln!(out, "Keep: {} missing.", files(totals.missing)),
         Answer::CantTell => writeln!(
@@ -157,7 +165,10 @@ fn print(out: &mut impl Write, report: &Report, all: bool) -> io::Result<()> {
             files(totals.cant_tell)
         ),
         Answer::Nothing if ignored > 0 => {
-            writeln!(out, "Nothing to check: every file in Cleanup is ignored.")
+            writeln!(
+                out,
+                "Can't tell: you chose to ignore everything in Cleanup."
+            )
         }
         Answer::Nothing => writeln!(out, "Nothing to check: there is no file in Cleanup."),
     }?;
@@ -211,25 +222,40 @@ fn print(out: &mut impl Write, report: &Report, all: bool) -> io::Result<()> {
         all,
     )?;
     if all {
-        let ignored = report.files.iter().filter_map(|file| match file.status {
-            Status::Ignored(rule) => {
-                let rule = report.rules[rule].text();
-                Some(format!("{}  ({rule})", display_path(&file.path)))
-            }
+        let of_rule = |file: &FileResult, rule: usize| {
+            let rule = report.rules[rule].text();
+            format!("{}  ({rule})", display_path(&file.path))
+        };
+        let leftovers = report.files.iter().filter_map(|file| match file.status {
+            Status::Leftover(rule) => Some(of_rule(file, rule)),
             _ => None,
         });
-        return section(out, "Ignored", ignored, all);
+        section(out, LEFTOVERS, leftovers, all)?;
+        let ignored = report.files.iter().filter_map(|file| match file.status {
+            Status::Ignored(rule) => Some(of_rule(file, rule)),
+            _ => None,
+        });
+        return section(out, IGNORED, ignored, all);
     }
-    // A rule of the user that matches nothing is probably a typing mistake, so it is shown too.
     let rules = report.ignored().into_iter();
-    let rules = rules.filter(|(rule, count, _)| *count > 0 || rule.made_by().is_none());
-    let line = |(rule, count, bytes): (&Rule, usize, u64)| {
-        let made_by = rule.made_by().map(|system| format!(", made by {system}"));
-        let (rule, made_by) = (rule.text(), made_by.unwrap_or_default());
-        format!("{rule}  ({}, {}{made_by})", files(count), size(bytes))
-    };
-    section(out, "Ignored", rules.map(line), all)
+    let (leftovers, ignored): (Vec<_>, Vec<_>) =
+        rules.partition(|(rule, ..)| rule.made_by().is_some());
+    let leftovers = leftovers.into_iter().filter(|(_, count, _)| *count > 0);
+    let leftovers = leftovers.map(|(rule, count, bytes)| {
+        let system = rule.made_by().unwrap_or_default();
+        let (rule, count, bytes) = (rule.text(), files(count), size(bytes));
+        format!("{rule}  ({count}, {bytes}, made by {system})")
+    });
+    section(out, LEFTOVERS, leftovers, all)?;
+    // A rule that matches nothing is probably a typing mistake, so it is shown too.
+    let ignored = ignored.into_iter().map(|(rule, count, bytes)| {
+        format!("{}  ({}, {})", rule.text(), files(count), size(bytes))
+    });
+    section(out, IGNORED, ignored, all)
 }
+
+const LEFTOVERS: &str = "System leftovers, nothing to lose";
+const IGNORED: &str = "Ignored by you, not checked";
 
 fn section(
     out: &mut impl Write,
@@ -259,11 +285,18 @@ fn section(
 }
 
 fn contents(totals: &Totals) -> String {
-    let checked = format!("{}, {}", files(totals.files), size(totals.bytes));
-    match totals.ignored {
-        0 => checked,
-        ignored => format!("{checked}, and {} ignored", number(ignored as u64)),
+    let leftovers = several(totals.leftovers, "system leftover");
+    if totals.files == 0 && totals.ignored == 0 && totals.leftovers > 0 {
+        return format!("only {leftovers}");
     }
+    let mut parts = vec![files(totals.files), size(totals.bytes)];
+    if totals.ignored > 0 {
+        parts.push(format!("{} ignored", number(totals.ignored as u64)));
+    }
+    if totals.leftovers > 0 {
+        parts.push(leftovers);
+    }
+    parts.join(", ")
 }
 
 fn read(report: &Report) -> String {
