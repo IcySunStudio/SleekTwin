@@ -1,0 +1,22 @@
+# Mockup
+
+The design of the interface, made as a Claude Design canvas. It contains sample data only.
+
+These files are the source of the canvas. They need Claude Design to be displayed, and do not work
+when opened directly in a browser.
+
+| Board | File |
+|---|---|
+| 1. Missing files, tree | `Main.dc.html` |
+| 2. Missing files, list | `CompareFiles.dc.html` |
+| 3. Duplicates | `Duplicates.dc.html` |
+| 4. Before deleting | `Confirm.dc.html` |
+| 5. Dark mode, right-click menu | `Dark.dc.html` |
+| 6. Dark mode, Duplicates | `DarkDuplicates.dc.html` |
+| 7. While checking | `Checking.dc.html` |
+| 8. Ignored folders and files | `Ignored.dc.html` |
+
+`Main.dc.html` holds the whole interface: layout, colors, texts and behavior. The other boards show
+it in another state. `canvas.json` places the boards on the canvas.
+
+Not drawn: the warning for synced folders, keyboard shortcuts, and the settings page.
