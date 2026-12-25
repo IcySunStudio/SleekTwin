@@ -65,6 +65,14 @@
       "h": 860,
       "title": "8. Ignored folders and files",
       "is_interactive": true
+    },
+    "Dropping.dc.html": {
+      "x": 0,
+      "y": 3920,
+      "w": 1360,
+      "h": 860,
+      "title": "9. Dropping a subfolder",
+      "is_interactive": true
     }
   },
   "createdOnFiles": {
@@ -84,7 +92,8 @@
     "Dark.dc.html",
     "DarkDuplicates.dc.html",
     "Checking.dc.html",
-    "Ignored.dc.html"
+    "Ignored.dc.html",
+    "Dropping.dc.html"
   ],
   "pages": [],
   "title": "SleekTwin mockup"
