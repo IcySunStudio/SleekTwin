@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 use sleektwin_core::{
-    Answer, Options, Phase, Progress, Report, Status, Totals, cache_folder, check, display_path,
+    Answer, FileResult, Options, Phase, Progress, Report, Rule, Status, Totals, cache_folder,
+    check, display_path,
 };
 
 /// Can I delete this folder?
@@ -24,7 +25,7 @@ enum Command {
     ///
     /// Files are compared by content. Nothing is ever changed or deleted.
     #[command(
-        after_help = "Exit codes: 0 = safe to delete, 1 = files are missing, 2 = error, 3 = can't tell"
+        after_help = "Exit codes: 0 = safe to delete, apart from ignored files, 1 = files are missing, 2 = error, 3 = can't tell"
     )]
     Check(CheckArgs),
 }
@@ -38,6 +39,13 @@ struct CheckArgs {
     /// A folder where the files should already be. Can be repeated
     #[arg(short, long, required = true, value_name = "FOLDER")]
     reference: Vec<PathBuf>,
+
+    /// Leave out a name, a path or a pattern. Can be repeated
+    ///
+    /// Put patterns in quotes: --ignore "*.tmp". Thumbs.db, desktop.ini and .DS_Store are always
+    /// ignored.
+    #[arg(short, long, value_name = "RULE", value_parser = Rule::new)]
+    ignore: Vec<Rule>,
 
     /// How many files to read at the same time. Use 1 for a hard disk
     #[arg(short, long, value_name = "N", value_parser = clap::value_parser!(u16).range(1..=256))]
@@ -58,6 +66,7 @@ fn main() -> ExitCode {
     let options = Options {
         cleanup: args.cleanup,
         reference: args.reference,
+        ignore: [Rule::leftovers(), args.ignore].concat(),
         threads: args.threads.map_or(cores.min(16), usize::from),
         cache: cache_folder().filter(|_| !args.no_cache),
     };
@@ -133,7 +142,21 @@ fn progress_line(progress: &Progress) -> String {
 
 fn print(out: &mut impl Write, report: &Report, all: bool) -> io::Result<()> {
     let totals = report.totals();
+    let ignored = totals.ignored;
     match totals.answer() {
+        Answer::Safe if ignored > 0 => writeln!(
+            out,
+            "Safe to delete, except for {} (not checked).",
+            several(ignored, "ignored file")
+        ),
+        Answer::Safe if totals.files == 0 => {
+            writeln!(out, "Safe to delete: there are only system leftovers.")
+        }
+        Answer::Safe if totals.leftovers > 0 => writeln!(
+            out,
+            "Safe to delete: every file also exists in Reference, apart from {}.",
+            several(totals.leftovers, "system leftover")
+        ),
         Answer::Safe => writeln!(out, "Safe to delete: every file also exists in Reference."),
         Answer::Keep => writeln!(out, "Keep: {} missing.", files(totals.missing)),
         Answer::CantTell => writeln!(
@@ -141,6 +164,12 @@ fn print(out: &mut impl Write, report: &Report, all: bool) -> io::Result<()> {
             "Can't tell: {} could not be compared.",
             files(totals.cant_tell)
         ),
+        Answer::Nothing if ignored > 0 => {
+            writeln!(
+                out,
+                "Can't tell: you chose to ignore everything in Cleanup."
+            )
+        }
         Answer::Nothing => writeln!(out, "Nothing to check: there is no file in Cleanup."),
     }?;
     writeln!(out)?;
@@ -191,8 +220,42 @@ fn print(out: &mut impl Write, report: &Report, all: bool) -> io::Result<()> {
             .iter()
             .map(|p| format!("{}  ({})", display_path(&p.path), p.reason)),
         all,
-    )
+    )?;
+    if all {
+        let of_rule = |file: &FileResult, rule: usize| {
+            let rule = report.rules[rule].text();
+            format!("{}  ({rule})", display_path(&file.path))
+        };
+        let leftovers = report.files.iter().filter_map(|file| match file.status {
+            Status::Leftover(rule) => Some(of_rule(file, rule)),
+            _ => None,
+        });
+        section(out, LEFTOVERS, leftovers, all)?;
+        let ignored = report.files.iter().filter_map(|file| match file.status {
+            Status::Ignored(rule) => Some(of_rule(file, rule)),
+            _ => None,
+        });
+        return section(out, IGNORED, ignored, all);
+    }
+    let rules = report.ignored().into_iter();
+    let (leftovers, ignored): (Vec<_>, Vec<_>) =
+        rules.partition(|(rule, ..)| rule.made_by().is_some());
+    let leftovers = leftovers.into_iter().filter(|(_, count, _)| *count > 0);
+    let leftovers = leftovers.map(|(rule, count, bytes)| {
+        let system = rule.made_by().unwrap_or_default();
+        let (rule, count, bytes) = (rule.text(), files(count), size(bytes));
+        format!("{rule}  ({count}, {bytes}, made by {system})")
+    });
+    section(out, LEFTOVERS, leftovers, all)?;
+    // A rule that matches nothing is probably a typing mistake, so it is shown too.
+    let ignored = ignored.into_iter().map(|(rule, count, bytes)| {
+        format!("{}  ({}, {})", rule.text(), files(count), size(bytes))
+    });
+    section(out, IGNORED, ignored, all)
 }
+
+const LEFTOVERS: &str = "System leftovers, nothing to lose";
+const IGNORED: &str = "Ignored by you, not checked";
 
 fn section(
     out: &mut impl Write,
@@ -222,7 +285,18 @@ fn section(
 }
 
 fn contents(totals: &Totals) -> String {
-    format!("{}, {}", files(totals.files), size(totals.bytes))
+    let leftovers = several(totals.leftovers, "system leftover");
+    if totals.files == 0 && totals.ignored == 0 && totals.leftovers > 0 {
+        return format!("only {leftovers}");
+    }
+    let mut parts = vec![files(totals.files), size(totals.bytes)];
+    if totals.ignored > 0 {
+        parts.push(format!("{} ignored", number(totals.ignored as u64)));
+    }
+    if totals.leftovers > 0 {
+        parts.push(leftovers);
+    }
+    parts.join(", ")
 }
 
 fn read(report: &Report) -> String {
@@ -237,8 +311,12 @@ fn read(report: &Report) -> String {
 }
 
 fn files(count: usize) -> String {
+    several(count, "file")
+}
+
+fn several(count: usize, what: &str) -> String {
     let s = if count == 1 { "" } else { "s" };
-    format!("{} file{s}", number(count as u64))
+    format!("{} {what}{s}", number(count as u64))
 }
 
 fn number(n: u64) -> String {

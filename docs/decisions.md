@@ -142,7 +142,20 @@ Deletion is written last and tested the most.
 | **System leftovers**: `Thumbs.db`, `desktop.ini`, `.DS_Store` | Never counted as missing | Yes |
 | **Added by you** | Both modes | Yes |
 
-- In Missing files, Cleanup is always checked entirely.
+- In Missing files, Cleanup is always checked entirely, except for these two lists: system leftovers, and
+  what you add.
+- They are always shown apart, in the window and on the command line. A system leftover has nothing to
+  lose. A file you ignore may be your only copy, and SleekTwin has not looked for it.
+
+| Example | Answer |
+|---|---|
+| `Phone` has a photo found in Reference, and `film.mov` that you ignore | Safe to delete, except for 1 ignored file (not checked) |
+| `Videos` only has `film.mov` | Not safe, because nothing was checked |
+| `Old` only has `Thumbs.db` | Safe to delete |
+| The only copy of a photo is in a Reference folder that you ignore | Missing, because SleekTwin does not look there |
+
+- System leftovers are only files. A folder named `Thumbs.db` is checked. Upper and lower case are the
+  same for them, even on Linux.
 - Protected paths come from the system in use. The `Windows` folder of an old computer's backup, or a
   photo folder with that name, is not protected.
 - A folder added by hand is always scanned, whatever the rules say.
@@ -155,11 +168,14 @@ One field adds a rule:
 |---|---|
 | `node_modules` | That name, anywhere |
 | `photos/export` | That path, anywhere |
-| `E:\Old` | Only that folder |
+| `E:\Old`, or `/home/you/old` on Linux | Only that folder |
 | `*.tmp` | Everything that matches. `*` and `?` are accepted |
 
 `/` and `\` both work. Upper and lower case are the same on Windows and different on Linux. A rule
-that would ignore everything is refused.
+that would ignore everything is refused, such as `*` or a whole drive.
+
+On the command line, a rule that matches nothing is shown with `0 files`, because it is probably a typing
+mistake.
 
 ## Where data is stored
 

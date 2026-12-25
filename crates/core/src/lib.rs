@@ -8,6 +8,7 @@
 mod cache;
 mod compare;
 mod identity;
+mod ignore;
 mod list;
 mod read;
 mod report;
@@ -18,6 +19,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering::Relaxed};
 
 pub use cache::cache_folder;
 pub use compare::check;
+pub use ignore::Rule;
 pub use list::Problem;
 pub use report::{Answer, FileResult, Report, Status, Totals};
 
@@ -26,6 +28,8 @@ pub struct Options {
     pub cleanup: Vec<PathBuf>,
     /// The folders where the files should already be.
     pub reference: Vec<PathBuf>,
+    /// What is left out, on both sides. Usually starts with [`Rule::leftovers`].
+    pub ignore: Vec<Rule>,
     /// How many files are read at the same time. 1 is best for a hard disk.
     pub threads: usize,
     /// The folder of the cache, usually [`cache_folder`]. Without it, every file is read again.
