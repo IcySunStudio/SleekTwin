@@ -66,13 +66,18 @@ fn list_one(
     progress: &Progress,
     listing: &mut Listing,
 ) -> Result<(), Error> {
-    // The ignored folder being listed: its depth, and the rule.
-    let mut inside: Option<(usize, usize)> = None;
+    // The ignored folder being listed, and the rule.
+    let mut inside: Option<(PathBuf, usize)> = None;
     let mut entries = WalkDir::new(folder).follow_links(false).into_iter();
     while let Some(entry) = entries.next() {
         progress.stop_if_cancelled()?;
-        let depth = entry.as_ref().map_or_else(|e| e.depth(), |e| e.depth());
-        inside = inside.filter(|&(outer, _)| depth > outer);
+        // An error may come without a path. It then counts as a problem, never as ignored.
+        let path = entry.as_ref().map_or_else(|e| e.path(), |e| Some(e.path()));
+        if let Some(path) = path {
+            inside = inside.filter(|(folder, _)| path.starts_with(folder));
+        }
+        let ignored_by = inside.as_ref().filter(|_| path.is_some());
+        let ignored_by = ignored_by.map(|&(_, rule)| rule);
         let entry = match entry {
             Ok(entry) => entry,
             Err(error) => {
@@ -81,7 +86,7 @@ fn list_one(
                     None => error.to_string(),
                 };
                 let path = error.path().unwrap_or(folder).to_path_buf();
-                if let Some((_, rule)) = inside {
+                if let Some(rule) = ignored_by {
                     listing.ignored.push(Ignored {
                         path,
                         size: 0,
@@ -96,7 +101,7 @@ fn list_one(
         let kind = entry.file_type();
         // A folder chosen by the user is always listed, even a recycle bin or an ignored one.
         let is_chosen = entry.depth() == 0;
-        let rule = inside.map(|(_, rule)| rule).or_else(|| {
+        let rule = ignored_by.or_else(|| {
             let matches = |rule: &Rule| rule.matches(entry.path(), kind.is_file());
             rules.iter().position(matches).filter(|_| !is_chosen)
         });
@@ -112,7 +117,9 @@ fn list_one(
             continue;
         }
         if kind.is_dir() {
-            inside = inside.or(rule.map(|rule| (depth, rule)));
+            if ignored_by.is_none() {
+                inside = rule.map(|rule| (entry.into_path(), rule));
+            }
             continue;
         }
         if let Some(rule) = rule {

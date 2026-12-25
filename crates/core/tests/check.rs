@@ -440,11 +440,16 @@ mod unix {
         let report = disk.check_without(&["private"]);
         assert_eq!(report.totals().answer(), Answer::Safe);
         assert_eq!(report.totals().ignored, 1);
-        fs::set_permissions(
-            disk.path("cleanup/private"),
-            fs::Permissions::from_mode(0o700),
-        )
-        .unwrap();
+        // Another folder that cannot be read stays a problem, whatever comes first.
+        for i in 0..5 {
+            disk.write(&format!("cleanup/{i}/b.jpg"), "only here");
+            block(&disk.path(&format!("cleanup/{i}")));
+        }
+        assert_eq!(disk.check_without(&["private"]).totals().cant_tell, 5);
+        for name in ["private", "0", "1", "2", "3", "4"] {
+            let folder = disk.path("cleanup").join(name);
+            fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
+        }
     }
 
     #[test]
