@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering::Relaxed;
 
 use walkdir::WalkDir;
 
-use crate::{Error, Progress};
+use crate::{Error, Progress, Rule};
 
 #[derive(Debug)]
 pub struct Found {
@@ -24,23 +24,37 @@ pub struct Problem {
     pub reason: String,
 }
 
+/// A file left out by a rule, and which one.
+pub struct Ignored {
+    pub path: PathBuf,
+    pub size: u64,
+    pub rule: usize,
+}
+
 #[derive(Default)]
 pub struct Listing {
     pub files: Vec<Found>,
+    /// Only for Cleanup.
+    pub ignored: Vec<Ignored>,
     pub problems: Vec<Problem>,
 }
 
 pub enum Side<'a> {
-    /// Everything is listed.
+    /// Everything is listed, even what is ignored.
     Cleanup,
-    /// Recycle bins and the Cleanup folders are left out.
+    /// Recycle bins, the Cleanup folders and what is ignored are left out.
     Reference { cleanup: &'a [PathBuf] },
 }
 
-pub fn list(folders: &[PathBuf], side: Side, progress: &Progress) -> Result<Listing, Error> {
+pub fn list(
+    folders: &[PathBuf],
+    side: Side,
+    rules: &[Rule],
+    progress: &Progress,
+) -> Result<Listing, Error> {
     let mut listing = Listing::default();
     for folder in folders {
-        list_one(folder, &side, progress, &mut listing)?;
+        list_one(folder, &side, rules, progress, &mut listing)?;
     }
     Ok(listing)
 }
@@ -48,12 +62,22 @@ pub fn list(folders: &[PathBuf], side: Side, progress: &Progress) -> Result<List
 fn list_one(
     folder: &Path,
     side: &Side,
+    rules: &[Rule],
     progress: &Progress,
     listing: &mut Listing,
 ) -> Result<(), Error> {
+    // The ignored folder being listed, and the rule.
+    let mut inside: Option<(PathBuf, usize)> = None;
     let mut entries = WalkDir::new(folder).follow_links(false).into_iter();
     while let Some(entry) = entries.next() {
         progress.stop_if_cancelled()?;
+        // An error may come without a path. It then counts as a problem, never as ignored.
+        let path = entry.as_ref().map_or_else(|e| e.path(), |e| Some(e.path()));
+        if let Some(path) = path {
+            inside = inside.filter(|(folder, _)| path.starts_with(folder));
+        }
+        let ignored_by = inside.as_ref().filter(|_| path.is_some());
+        let ignored_by = ignored_by.map(|&(_, rule)| rule);
         let entry = match entry {
             Ok(entry) => entry,
             Err(error) => {
@@ -62,15 +86,30 @@ fn list_one(
                     None => error.to_string(),
                 };
                 let path = error.path().unwrap_or(folder).to_path_buf();
+                if let Some(rule) = ignored_by {
+                    listing.ignored.push(Ignored {
+                        path,
+                        size: 0,
+                        rule,
+                    });
+                    continue;
+                }
                 listing.problems.push(Problem { path, reason });
                 continue;
             }
         };
         let kind = entry.file_type();
-        // A folder chosen by the user is always listed, even inside a recycle bin.
+        // A folder chosen by the user is always listed, even a recycle bin or an ignored one.
+        let is_chosen = entry.depth() == 0;
+        let rule = ignored_by.or_else(|| {
+            let matches = |rule: &Rule| rule.matches(entry.path(), kind.is_file());
+            rules.iter().position(matches).filter(|_| !is_chosen)
+        });
         if let Side::Reference { cleanup } = side
-            && entry.depth() > 0
-            && (is_recycle_bin(entry.path()) || cleanup.iter().any(|c| c == entry.path()))
+            && !is_chosen
+            && (rule.is_some()
+                || is_recycle_bin(entry.path())
+                || cleanup.iter().any(|c| c == entry.path()))
         {
             if kind.is_dir() {
                 entries.skip_current_dir();
@@ -78,6 +117,17 @@ fn list_one(
             continue;
         }
         if kind.is_dir() {
+            if ignored_by.is_none() {
+                inside = rule.map(|rule| (entry.into_path(), rule));
+            }
+            continue;
+        }
+        if let Some(rule) = rule {
+            listing.ignored.push(Ignored {
+                size: entry.metadata().map_or(0, |m| m.len()),
+                path: entry.into_path(),
+                rule,
+            });
             continue;
         }
         let problem = if kind.is_symlink() {

@@ -1,0 +1,265 @@
+//! Rules for the files that should not be checked.
+//!
+//! An ignored file counts nowhere: it is not missing in Cleanup, and it is not a copy in Reference.
+
+use std::path::{MAIN_SEPARATOR, MAIN_SEPARATOR_STR, Path};
+use std::str::Chars;
+
+use crate::display_path;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rule {
+    text: String,
+    /// The names of the path, from the outside in. `*` and `?` are accepted.
+    names: Vec<String>,
+    /// Only this very path. Otherwise, any path that ends with these names.
+    exact: bool,
+    /// Made by the system, so it has no content to lose. Says which system.
+    leftover: Option<&'static str>,
+}
+
+impl Rule {
+    /// Reads a rule typed by the user, or says why it is refused.
+    pub fn new(text: &str) -> Result<Rule, String> {
+        let text = text.trim();
+        let is_separator = |c| matches!(c, '/' | '\\');
+        let names: Vec<String> = text
+            .split(is_separator)
+            .filter(|name| !name.is_empty())
+            .map(String::from)
+            .collect();
+        if names.iter().any(|name| name == "." || name == "..") {
+            return Err("write the full path, without . or ..".into());
+        }
+
+        // How many names only say which drive it is.
+        let drive = if !cfg!(windows) {
+            0
+        } else if text.starts_with(r"\\") || text.starts_with("//") {
+            2
+        } else {
+            usize::from(names.first().is_some_and(|name| name.ends_with(':')))
+        };
+        let from_the_top = text.starts_with(is_separator);
+        if cfg!(windows) && from_the_top && drive == 0 {
+            return Err(r"start with the drive, such as E:\Old".into());
+        }
+        if names.iter().skip(drive).all(|name| is_any_name(name)) {
+            return Err("this would ignore everything".into());
+        }
+        Ok(Rule {
+            text: text.to_string(),
+            names,
+            exact: from_the_top || drive > 0,
+            leftover: None,
+        })
+    }
+
+    /// The files that systems leave in folders by themselves.
+    pub fn leftovers() -> Vec<Rule> {
+        let rule = |name: &str, system| Rule {
+            text: name.to_string(),
+            names: vec![name.to_string()],
+            exact: false,
+            leftover: Some(system),
+        };
+        vec![
+            rule("Thumbs.db", "Windows"),
+            rule("desktop.ini", "Windows"),
+            rule(".DS_Store", "macOS"),
+        ]
+    }
+
+    /// As the user typed it.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The system that made these files, when the rule was not added by the user.
+    pub fn made_by(&self) -> Option<&'static str> {
+        self.leftover
+    }
+
+    /// The same rule with the real path, for example when a network drive has a letter.
+    pub(crate) fn resolved(&self) -> Rule {
+        let mut rule = self.clone();
+        if self.exact {
+            // A pattern is not a real path, only what comes before it is.
+            let is_pattern = |name: &String| name.contains(['*', '?']);
+            let fixed = self.names.iter().take_while(|n| !is_pattern(n)).count();
+            let start = match self.text.starts_with(['/', '\\']) {
+                true if cfg!(windows) => r"\\",
+                true => "/",
+                false => "",
+            };
+            let mut path = start.to_string() + &self.names[..fixed].join(MAIN_SEPARATOR_STR);
+            if path.ends_with(':') {
+                path.push(MAIN_SEPARATOR); // `E:` alone is the current folder of that drive.
+            }
+            if let Ok(real) = Path::new(&path).canonicalize() {
+                rule.names.splice(..fixed, names(&real));
+            }
+        }
+        rule
+    }
+
+    pub(crate) fn matches(&self, path: &Path, is_file: bool) -> bool {
+        if self.leftover.is_some() && !is_file {
+            return false;
+        }
+        // They come from Windows and macOS, where the case does not matter.
+        let any_case = cfg!(windows) || self.leftover.is_some();
+        if let [pattern] = &self.names[..]
+            && !self.exact
+        {
+            let name = path.file_name().unwrap_or_default();
+            return fits(pattern, &name.to_string_lossy(), any_case);
+        }
+        let names = names(path);
+        let Some(before) = names.len().checked_sub(self.names.len()) else {
+            return false;
+        };
+        let mut pairs = self.names.iter().zip(&names[before..]);
+        (before == 0 || !self.exact) && pairs.all(|(pattern, name)| fits(pattern, name, any_case))
+    }
+}
+
+fn names(path: &Path) -> Vec<String> {
+    let path = display_path(path);
+    let names = path.split(MAIN_SEPARATOR).filter(|name| !name.is_empty());
+    names.map(String::from).collect()
+}
+
+/// `*` and `*.*`, but not `.*`, which only means the hidden files.
+fn is_any_name(pattern: &str) -> bool {
+    !pattern.starts_with('.') && pattern.chars().all(|c| matches!(c, '*' | '?' | '.'))
+}
+
+/// `*` stands for any number of characters, and `?` for exactly one.
+fn fits(pattern: &str, name: &str, any_case: bool) -> bool {
+    let same = |a: char, b: char| a == b || (any_case && a.to_lowercase().eq(b.to_lowercase()));
+    let (mut pattern, mut name) = (pattern.chars(), name.chars());
+    // What follows the last `*`, and where it was tried last.
+    let mut star: Option<(Chars, Chars)> = None;
+    loop {
+        match (pattern.clone().next(), name.clone().next()) {
+            (None, None) => return true,
+            (Some('*'), _) => {
+                pattern.next();
+                star = Some((pattern.clone(), name.clone()));
+            }
+            (Some(a), Some(b)) if a == '?' || same(a, b) => {
+                pattern.next();
+                name.next();
+            }
+            _ => {
+                // Let the last `*` take one more character.
+                let Some((after, from)) = &mut star else {
+                    return false;
+                };
+                if from.next().is_none() {
+                    return false;
+                }
+                (pattern, name) = (after.clone(), from.clone());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ignores(rule: &str, path: &str) -> bool {
+        let path = path.replace('/', MAIN_SEPARATOR_STR);
+        Rule::new(rule).unwrap().matches(Path::new(&path), true)
+    }
+
+    #[test]
+    fn patterns() {
+        for (pattern, name) in [
+            ("*.tmp", "a.tmp"),
+            ("*.tmp", ".tmp"),
+            ("*.tmp", "a.tmp.tmp"),
+            ("IMG_????.jpg", "IMG_0001.jpg"),
+            ("*a*b*", "xaxxbx"),
+            ("été*", "été 2024"),
+            (".*", ".git"),
+        ] {
+            assert!(fits(pattern, name, false), "{pattern} {name}");
+        }
+        for (pattern, name) in [
+            ("*.tmp", "a.tmp.jpg"),
+            ("*.tmp", "tmp"),
+            ("IMG_????.jpg", "IMG_001.jpg"),
+            ("*a*b*", "xbxa"),
+            ("cache", "cache2"),
+            ("cache", "my cache"),
+        ] {
+            assert!(!fits(pattern, name, false), "{pattern} {name}");
+        }
+        assert!(fits("THUMBS.db", "Thumbs.DB", true));
+        assert!(!fits("THUMBS.db", "Thumbs.DB", false));
+    }
+
+    #[test]
+    fn a_name_or_the_end_of_a_path_matches_anywhere() {
+        assert!(ignores("node_modules", "/home/me/app/node_modules"));
+        assert!(ignores("node_modules/", "/home/me/app/node_modules"));
+        assert!(!ignores("node_modules", "/home/me/node_modules/app"));
+        for rule in ["photos/export", r"photos\export", "photos/ex*"] {
+            assert!(ignores(rule, "/home/me/photos/export"), "{rule}");
+            assert!(!ignores(rule, "/home/me/photos/2024/export"), "{rule}");
+            assert!(!ignores(rule, "/home/me/my photos/export"), "{rule}");
+        }
+        assert_eq!(ignores("CACHE", "/home/me/cache"), cfg!(windows));
+    }
+
+    #[test]
+    fn a_full_path_matches_only_there() {
+        let (rule, there, elsewhere) = match cfg!(windows) {
+            true => (r"E:\Old", r"\\?\E:\Old", r"\\?\D:\E\Old"),
+            false => ("/mnt/old", "/mnt/old", "/home/mnt/old"),
+        };
+        assert!(ignores(rule, there));
+        assert!(!ignores(rule, elsewhere));
+        if cfg!(windows) {
+            assert!(ignores("//nas/photos/old", r"\\?\UNC\nas\photos\old"));
+            assert!(!ignores(r"\\nas\photos\old", r"\\?\E:\nas\photos\old"));
+        }
+    }
+
+    #[test]
+    fn leftovers_are_files_with_any_case() {
+        let rules = Rule::leftovers();
+        let ignored =
+            |name: &str, is_file| rules.iter().any(|r| r.matches(Path::new(name), is_file));
+        assert!(ignored("Thumbs.db", true) && ignored("photos/Desktop.ini", true));
+        assert!(!ignored("my Thumbs.db", true) && !ignored("Thumbs.db.jpg", true));
+        assert!(!ignored("Thumbs.db", false), "a folder can hold anything");
+    }
+
+    #[test]
+    fn rules_that_are_refused() {
+        for rule in [
+            "",
+            "  ",
+            "*",
+            "*.*",
+            "/",
+            r"\",
+            "*/*",
+            "/*",
+            "./photos",
+            "../photos",
+        ] {
+            assert!(Rule::new(rule).is_err(), "{rule}");
+        }
+        for rule in ["*.tmp", ".*", "photos/*", "*/cache", ".hidden"] {
+            assert!(Rule::new(rule).is_ok(), "{rule}");
+        }
+        for rule in ["E:", r"E:\", r"E:\*", r"\\nas\photos", "/old"] {
+            assert_eq!(Rule::new(rule).is_err(), cfg!(windows), "{rule}");
+        }
+    }
+}

@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use sleektwin_core::{Answer, Error, Options, Progress, Report, Status, check};
+use sleektwin_core::{Answer, Error, Options, Progress, Report, Rule, Status, check};
 use tempfile::TempDir;
 
 /// Large enough to be compared in three steps.
@@ -35,6 +35,11 @@ impl Disk {
         self.check_folders(&["cleanup"], &["reference"]).unwrap()
     }
 
+    fn check_without(&self, rules: &[&str]) -> Report {
+        let folders = (vec![self.path("cleanup")], vec![self.path("reference")]);
+        run_without(rules, folders.0, folders.1).unwrap()
+    }
+
     fn check_folders(&self, cleanup: &[&str], reference: &[&str]) -> Result<Report, Error> {
         let paths = |names: &[&str]| names.iter().map(|name| self.path(name)).collect();
         run(paths(cleanup), paths(reference))
@@ -42,9 +47,19 @@ impl Disk {
 }
 
 fn run(cleanup: Vec<PathBuf>, reference: Vec<PathBuf>) -> Result<Report, Error> {
+    run_without(&[], cleanup, reference)
+}
+
+fn run_without(
+    rules: &[&str],
+    cleanup: Vec<PathBuf>,
+    reference: Vec<PathBuf>,
+) -> Result<Report, Error> {
+    let added = rules.iter().map(|rule| Rule::new(rule).unwrap());
     let options = Options {
         cleanup,
         reference,
+        ignore: Rule::leftovers().into_iter().chain(added).collect(),
         threads: 4,
         cache: None,
     };
@@ -273,12 +288,129 @@ fn a_second_name_for_the_same_content_is_a_copy() {
 }
 
 #[test]
+fn system_leftovers_are_never_missing() {
+    let disk = Disk::new();
+    disk.write("cleanup/trip/a.jpg", "photo");
+    disk.write("cleanup/trip/Thumbs.db", "thumbnails");
+    disk.write("cleanup/trip/Desktop.ini", "icon");
+    disk.write("reference/a.jpg", "photo");
+    let totals = disk.check().totals();
+    assert_eq!(totals.answer(), Answer::Safe);
+    assert_eq!((totals.files, totals.leftovers, totals.ignored), (1, 2, 0));
+
+    // A folder with such a name can hold anything.
+    disk.write("cleanup/thumbs.db/b.jpg", "only here");
+    assert_eq!(status(&disk.check(), "b.jpg"), &Status::Missing);
+}
+
+#[test]
+fn a_folder_with_only_system_leftovers_is_safe() {
+    let disk = Disk::new();
+    disk.write("cleanup/old/Thumbs.db", "thumbnails");
+    assert_eq!(disk.check().totals().answer(), Answer::Safe);
+
+    // Not with something that the user chose to ignore: nobody checked it.
+    disk.write("cleanup/old/film.mov", "only here");
+    let report = disk.check_without(&["*.mov"]);
+    assert_eq!(report.totals().answer(), Answer::Nothing);
+    assert!(safe_folders(&report).is_empty());
+    assert_eq!(disk.check().totals().answer(), Answer::Keep);
+}
+
+#[test]
+fn ignored_files_are_counted_but_not_checked() {
+    let disk = Disk::new();
+    disk.write("cleanup/camera/a.jpg", "photo");
+    disk.write("cleanup/camera/.thumbnails/deep/1.jpg", "one");
+    disk.write("cleanup/camera/.thumbnails/2.jpg", "two");
+    disk.write("cleanup/notes.tmp", "draft");
+    disk.write("reference/a.jpg", "photo");
+    assert_eq!(disk.check().totals().missing, 3);
+
+    let report = disk.check_without(&[".thumbnails", "*.tmp", "nothing"]);
+    let totals = report.totals();
+    assert_eq!(totals.answer(), Answer::Safe);
+    assert_eq!((totals.files, totals.ignored), (1, 3));
+    let ignored = report.ignored().into_iter().skip(Rule::leftovers().len());
+    let ignored: Vec<_> = ignored.map(|(r, n, size)| (r.text(), n, size)).collect();
+    let expected = [(".thumbnails", 2, 6), ("*.tmp", 1, 5), ("nothing", 0, 0)];
+    assert_eq!(ignored, expected);
+}
+
+#[test]
+fn what_comes_after_an_ignored_folder_is_checked() {
+    let disk = Disk::new();
+    // Several folders, because the disk gives them in any order.
+    for i in 0..5 {
+        disk.write(&format!("cleanup/{i}/cache/deep/ignored.jpg"), "ignored");
+        disk.write(&format!("cleanup/{i}/a.jpg"), "only here");
+    }
+    let totals = disk.check_without(&["cache"]).totals();
+    assert_eq!((totals.missing, totals.ignored), (5, 5));
+}
+
+#[test]
+fn a_missing_file_stays_missing_next_to_ignored_ones() {
+    let disk = Disk::new();
+    disk.write("cleanup/camera/a.jpg", "only here");
+    disk.write("cleanup/camera/b.tmp", "draft");
+    let report = disk.check_without(&["*.tmp"]);
+    assert_eq!(report.totals().answer(), Answer::Keep);
+    assert!(safe_folders(&report).is_empty());
+}
+
+#[test]
+fn a_folder_with_only_ignored_files_is_not_called_safe() {
+    let disk = Disk::new();
+    disk.write("cleanup/drafts/b.tmp", "draft");
+    let report = disk.check_without(&["*.tmp"]);
+    assert_eq!(report.totals().answer(), Answer::Nothing);
+    assert!(safe_folders(&report).is_empty());
+}
+
+#[test]
+fn an_ignored_copy_does_not_count() {
+    let disk = Disk::new();
+    disk.write("cleanup/a.jpg", "photo");
+    disk.write("reference/to sort/a.jpg", "photo");
+    assert!(is_safe(&disk.check(), "a.jpg"));
+    assert_eq!(
+        status(&disk.check_without(&["to sort"]), "a.jpg"),
+        &Status::Missing
+    );
+
+    let there = disk.path("reference/to sort").display().to_string();
+    assert_eq!(
+        status(&disk.check_without(&[&there]), "a.jpg"),
+        &Status::Missing
+    );
+    let elsewhere = disk.path("to sort").display().to_string();
+    assert!(is_safe(&disk.check_without(&[&elsewhere]), "a.jpg"));
+}
+
+#[test]
+fn a_chosen_folder_is_always_checked() {
+    let disk = Disk::new();
+    disk.write("cleanup/a.jpg", "only here");
+    let rules = [
+        "cleanup",
+        "reference",
+        &disk.path("cleanup").display().to_string(),
+    ];
+    assert_eq!(
+        status(&disk.check_without(&rules), "a.jpg"),
+        &Status::Missing
+    );
+}
+
+#[test]
 fn a_cancelled_check_gives_no_result() {
     let disk = Disk::new();
     disk.write("cleanup/a.jpg", "photo");
     let options = Options {
         cleanup: vec![disk.path("cleanup")],
         reference: vec![disk.path("reference")],
+        ignore: Vec::new(),
         threads: 1,
         cache: None,
     };
@@ -296,6 +428,42 @@ mod unix {
         fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
         // The administrator can read everything.
         fs::File::open(path).is_err()
+    }
+
+    #[test]
+    fn a_full_path_can_go_through_a_link() {
+        let disk = Disk::new();
+        disk.write("cleanup/old/a.jpg", "only here");
+        symlink(disk.path("cleanup"), disk.path("shortcut")).unwrap();
+        for rule in ["shortcut/old", "shortcut/old/a.jpg", "shortcut/o*"] {
+            let rule = disk.path(rule).display().to_string();
+            assert_eq!(disk.check_without(&[&rule]).totals().ignored, 1, "{rule}");
+        }
+    }
+
+    #[test]
+    fn an_ignored_folder_that_cannot_be_read_is_ignored() {
+        let disk = Disk::new();
+        disk.write("cleanup/a.jpg", "photo");
+        disk.write("reference/a.jpg", "photo");
+        disk.write("cleanup/private/b.jpg", "only here");
+        if !block(&disk.path("cleanup/private")) {
+            return;
+        }
+        assert_eq!(disk.check().totals().answer(), Answer::CantTell);
+        let report = disk.check_without(&["private"]);
+        assert_eq!(report.totals().answer(), Answer::Safe);
+        assert_eq!(report.totals().ignored, 1);
+        // Another folder that cannot be read stays a problem, whatever comes first.
+        for i in 0..5 {
+            disk.write(&format!("cleanup/{i}/b.jpg"), "only here");
+            block(&disk.path(&format!("cleanup/{i}")));
+        }
+        assert_eq!(disk.check_without(&["private"]).totals().cant_tell, 5);
+        for name in ["private", "0", "1", "2", "3", "4"] {
+            let folder = disk.path("cleanup").join(name);
+            fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
+        }
     }
 
     #[test]
@@ -368,6 +536,30 @@ mod windows {
         assert!(matches!(status(&report, "a.jpg"), Status::SameFile(_)));
         assert!(matches!(status(&report, "large.mp4"), Status::SameFile(_)));
         assert_eq!(report.totals().answer(), Answer::Keep);
+    }
+
+    #[test]
+    fn a_folder_is_ignored_through_the_network() {
+        let disk = Disk::new();
+        disk.write("cleanup/a.jpg", "photo");
+        disk.write("reference/to sort/a.jpg", "photo");
+        let reference = through_the_network(&disk.path("reference"));
+        let rule = reference.join("TO SORT").display().to_string();
+        let report = run_without(&[&rule], vec![disk.path("cleanup")], vec![reference]).unwrap();
+        assert_eq!(status(&report, "a.jpg"), &Status::Missing);
+    }
+
+    #[test]
+    #[ignore = "needs the drive letter Q"]
+    fn a_folder_is_ignored_through_another_drive_letter() {
+        let disk = Disk::new();
+        disk.write("cleanup/old/a.jpg", "only here");
+        let subst = |what: &[&std::ffi::OsStr]| Command::new("subst").args(what).status();
+        let folder = disk.path("cleanup");
+        assert!(subst(&["Q:".as_ref(), folder.as_ref()]).unwrap().success());
+        let report = disk.check_without(&[r"Q:\old"]);
+        subst(&["Q:".as_ref(), "/D".as_ref()]).unwrap();
+        assert_eq!(report.totals().ignored, 1);
     }
 
     /// A small virtual disk, formatted like a memory card or a USB stick.

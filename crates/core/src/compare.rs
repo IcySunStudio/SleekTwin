@@ -7,7 +7,7 @@ use crate::identity::is_same_place;
 use crate::list::{Found, Listing, Problem, Side, list};
 use crate::read::{Content, Hash, Part, read_all};
 use crate::report::{FileResult, Report, Status};
-use crate::{Error, Options, Progress, display_path};
+use crate::{Error, Options, Progress, Rule, display_path};
 
 /// Looks in Reference for every file of Cleanup.
 pub fn check(options: &Options, progress: &Progress) -> Result<Report, Error> {
@@ -26,8 +26,10 @@ pub fn check(options: &Options, progress: &Progress) -> Result<Report, Error> {
         }
     }
 
-    let ours = list(&cleanup, Side::Cleanup, progress)?;
-    let theirs = list(&reference, Side::Reference { cleanup: &cleanup }, progress)?;
+    let rules: Vec<Rule> = options.ignore.iter().map(Rule::resolved).collect();
+    let ours = list(&cleanup, Side::Cleanup, &rules, progress)?;
+    let side = Side::Reference { cleanup: &cleanup };
+    let theirs = list(&reference, side, &rules, progress)?;
     let reference_files = theirs.files.len();
     let mut cache = Cache::open(options.cache.as_deref());
     let there = ours.files.iter().chain(&theirs.files);
@@ -48,11 +50,20 @@ pub fn check(options: &Options, progress: &Progress) -> Result<Report, Error> {
         size: 0,
         status: Status::CantTell(problem.reason),
     }));
+    files.extend(ours.ignored.into_iter().map(|ignored| FileResult {
+        path: ignored.path,
+        size: ignored.size,
+        status: match rules[ignored.rule].made_by() {
+            Some(_) => Status::Leftover(ignored.rule),
+            None => Status::Ignored(ignored.rule),
+        },
+    }));
     files.sort_by(|a, b| a.path.cmp(&b.path));
 
     Ok(Report {
         cleanup,
         files,
+        rules: options.ignore.clone(),
         reference_files,
         reference_problems: search.problems,
         bytes_read: search.bytes_read,

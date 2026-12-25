@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use crate::Rule;
 use crate::list::Problem;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,6 +16,10 @@ pub enum Status {
     SameFile(PathBuf),
     /// It could not be compared, and why.
     CantTell(String),
+    /// It was not checked, because of this rule of the user, in the report.
+    Ignored(usize),
+    /// The system made it, so there is nothing to lose. Says which rule of the report found it.
+    Leftover(usize),
 }
 
 #[derive(Clone, Debug)]
@@ -31,26 +36,36 @@ pub enum Answer {
     Keep,
     /// Nothing is known to be missing, but something could not be compared.
     CantTell,
-    /// There is no file at all.
+    /// There is no file at all, or nothing was checked.
     Nothing,
 }
 
 /// A folder and everything inside it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Totals {
+    /// The files that were checked, without the ignored ones.
     pub files: usize,
     pub bytes: u64,
     /// Files that only exist here.
     pub missing: usize,
     pub cant_tell: usize,
+    /// Files that were not checked. Deleting the folder would delete them too.
+    pub ignored: usize,
+    /// Files made by the system, which nobody would miss.
+    pub leftovers: usize,
 }
 
 impl Totals {
     fn add(&mut self, file: &FileResult) {
+        match file.status {
+            Status::Ignored(_) => return self.ignored += 1,
+            Status::Leftover(_) => return self.leftovers += 1,
+            _ => {}
+        }
         self.files += 1;
         self.bytes += file.size;
         match file.status {
-            Status::Safe(_) | Status::Empty => {}
+            Status::Safe(_) | Status::Empty | Status::Ignored(_) | Status::Leftover(_) => {}
             Status::Missing | Status::SameFile(_) => self.missing += 1,
             Status::CantTell(_) => self.cant_tell += 1,
         }
@@ -61,7 +76,7 @@ impl Totals {
             Answer::Keep
         } else if self.cant_tell > 0 {
             Answer::CantTell
-        } else if self.files == 0 {
+        } else if self.files == 0 && (self.ignored > 0 || self.leftovers == 0) {
             Answer::Nothing
         } else {
             Answer::Safe
@@ -74,6 +89,8 @@ pub struct Report {
     pub cleanup: Vec<PathBuf>,
     /// Everything in Cleanup, sorted by path.
     pub files: Vec<FileResult>,
+    /// The rules that were used, for [`Status::Ignored`].
+    pub rules: Vec<Rule>,
     pub reference_files: usize,
     /// What could not be read in Reference. It can only make a file look missing, never safe.
     pub reference_problems: Vec<Problem>,
@@ -90,6 +107,18 @@ impl Report {
         let mut totals = Totals::default();
         self.files.iter().for_each(|file| totals.add(file));
         totals
+    }
+
+    /// The number and the size of the files of Cleanup that each rule left out.
+    pub fn ignored(&self) -> Vec<(&Rule, usize, u64)> {
+        let mut ignored: Vec<_> = self.rules.iter().map(|rule| (rule, 0, 0)).collect();
+        for file in &self.files {
+            if let Status::Ignored(rule) | Status::Leftover(rule) = file.status {
+                ignored[rule].1 += 1;
+                ignored[rule].2 += file.size;
+            }
+        }
+        ignored
     }
 
     /// The totals of every folder of Cleanup, at every level.
