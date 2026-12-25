@@ -14,5 +14,10 @@ gpui-kit.workspace = true
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }
 
+[target.'cfg(windows)'.build-dependencies]
+ico.workspace = true
+resvg.workspace = true
+winresource.workspace = true
+
 [lints]
 workspace = true

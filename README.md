@@ -1,4 +1,9 @@
-# SleekTwin
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/sleektwin-wordmark-dark.svg">
+    <img src="assets/brand/sleektwin-wordmark-light.svg" alt="SleekTwin" width="320">
+  </picture>
+</h1>
 
 **Can I delete this folder?**
 
