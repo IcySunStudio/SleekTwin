@@ -34,7 +34,7 @@ we know, none of these does:
 
 | Tool | Systems | Open source | Why it was not enough |
 |---|---|---|---|
-| [FallenDupes](https://github.com/Fallemo/FallenDupes) | Windows, macOS | No | The closest: compares two folders by content and shows what is missing on each side. But its code is not public, so nobody can check how it compares files or what it does with them. That is hard to trust for a tool that decides what can be deleted |
+| [FallenDupes](https://github.com/Fallemo/FallenDupes) | Windows, macOS | No | The closest: compares two folders by content. Not open source, so hard to trust when deleting files |
 | [Twinsweep](https://github.com/AARROWdev/twinsweep) | Windows | Yes | Finds the files of a folder that exist elsewhere, and deletes carefully. One folder at a time, and does not list the files that have no copy |
 | [KeepOne](https://github.com/selvent12/KeepOne) | Windows | Yes | Protects chosen folders. Shows what exists twice, not what is missing |
 | [dupeGuru](https://github.com/arsenetar/dupeguru) | Windows, Linux, macOS | Yes | Finds identical folders. Shows what exists twice, not what is missing |
