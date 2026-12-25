@@ -7,7 +7,8 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 use sleektwin_core::{
-    Answer, Options, Phase, Progress, Report, Status, Totals, cache_folder, check, display_path,
+    Answer, Options, Phase, Progress, Report, Rule, Status, Totals, cache_folder, check,
+    display_path,
 };
 
 /// Can I delete this folder?
@@ -24,7 +25,7 @@ enum Command {
     ///
     /// Files are compared by content. Nothing is ever changed or deleted.
     #[command(
-        after_help = "Exit codes: 0 = safe to delete, 1 = files are missing, 2 = error, 3 = can't tell"
+        after_help = "Exit codes: 0 = safe to delete, apart from ignored files, 1 = files are missing, 2 = error, 3 = can't tell"
     )]
     Check(CheckArgs),
 }
@@ -38,6 +39,13 @@ struct CheckArgs {
     /// A folder where the files should already be. Can be repeated
     #[arg(short, long, required = true, value_name = "FOLDER")]
     reference: Vec<PathBuf>,
+
+    /// Leave out a name, a path or a pattern. Can be repeated
+    ///
+    /// Put patterns in quotes: --ignore "*.tmp". Thumbs.db, desktop.ini and .DS_Store are always
+    /// ignored.
+    #[arg(short, long, value_name = "RULE", value_parser = Rule::new)]
+    ignore: Vec<Rule>,
 
     /// How many files to read at the same time. Use 1 for a hard disk
     #[arg(short, long, value_name = "N", value_parser = clap::value_parser!(u16).range(1..=256))]
@@ -58,6 +66,7 @@ fn main() -> ExitCode {
     let options = Options {
         cleanup: args.cleanup,
         reference: args.reference,
+        ignore: [Rule::leftovers(), args.ignore].concat(),
         threads: args.threads.map_or(cores.min(16), usize::from),
         cache: cache_folder().filter(|_| !args.no_cache),
     };
@@ -133,7 +142,13 @@ fn progress_line(progress: &Progress) -> String {
 
 fn print(out: &mut impl Write, report: &Report, all: bool) -> io::Result<()> {
     let totals = report.totals();
+    let ignored = totals.ignored;
     match totals.answer() {
+        Answer::Safe if ignored > 0 => writeln!(
+            out,
+            "Safe to delete, except for {} (not checked).",
+            several(ignored, "ignored file")
+        ),
         Answer::Safe => writeln!(out, "Safe to delete: every file also exists in Reference."),
         Answer::Keep => writeln!(out, "Keep: {} missing.", files(totals.missing)),
         Answer::CantTell => writeln!(
@@ -141,6 +156,9 @@ fn print(out: &mut impl Write, report: &Report, all: bool) -> io::Result<()> {
             "Can't tell: {} could not be compared.",
             files(totals.cant_tell)
         ),
+        Answer::Nothing if ignored > 0 => {
+            writeln!(out, "Nothing to check: every file in Cleanup is ignored.")
+        }
         Answer::Nothing => writeln!(out, "Nothing to check: there is no file in Cleanup."),
     }?;
     writeln!(out)?;
@@ -191,7 +209,26 @@ fn print(out: &mut impl Write, report: &Report, all: bool) -> io::Result<()> {
             .iter()
             .map(|p| format!("{}  ({})", display_path(&p.path), p.reason)),
         all,
-    )
+    )?;
+    if all {
+        let ignored = report.files.iter().filter_map(|file| match file.status {
+            Status::Ignored(rule) => {
+                let rule = report.rules[rule].text();
+                Some(format!("{}  ({rule})", display_path(&file.path)))
+            }
+            _ => None,
+        });
+        return section(out, "Ignored", ignored, all);
+    }
+    // A rule of the user that matches nothing is probably a typing mistake, so it is shown too.
+    let rules = report.ignored().into_iter();
+    let rules = rules.filter(|(rule, count, _)| *count > 0 || rule.made_by().is_none());
+    let line = |(rule, count, bytes): (&Rule, usize, u64)| {
+        let made_by = rule.made_by().map(|system| format!(", made by {system}"));
+        let (rule, made_by) = (rule.text(), made_by.unwrap_or_default());
+        format!("{rule}  ({}, {}{made_by})", files(count), size(bytes))
+    };
+    section(out, "Ignored", rules.map(line), all)
 }
 
 fn section(
@@ -222,7 +259,11 @@ fn section(
 }
 
 fn contents(totals: &Totals) -> String {
-    format!("{}, {}", files(totals.files), size(totals.bytes))
+    let checked = format!("{}, {}", files(totals.files), size(totals.bytes));
+    match totals.ignored {
+        0 => checked,
+        ignored => format!("{checked}, and {} ignored", number(ignored as u64)),
+    }
 }
 
 fn read(report: &Report) -> String {
@@ -237,8 +278,12 @@ fn read(report: &Report) -> String {
 }
 
 fn files(count: usize) -> String {
+    several(count, "file")
+}
+
+fn several(count: usize, what: &str) -> String {
     let s = if count == 1 { "" } else { "s" };
-    format!("{} file{s}", number(count as u64))
+    format!("{} {what}{s}", number(count as u64))
 }
 
 fn number(n: u64) -> String {
