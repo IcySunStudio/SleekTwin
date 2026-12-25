@@ -11,7 +11,7 @@ Each step is made of small pull requests. The order puts the engine first, and d
 | 2. Missing files window | Results, then preview and right-click menu, then background checking |
 | 3. Duplicates | Duplicates window, then the window for ignored folders and files |
 | 4. Actions | CSV export and copy of missing files, then deletion |
-| 5. First release | Portable app, installer, screenshots |
+| 5. First release | Portable app, installer, icon in the Linux menu, screenshots |
 
 ## How changes are made
 
