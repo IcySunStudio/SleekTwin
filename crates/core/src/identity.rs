@@ -4,6 +4,7 @@
 use std::fs::File;
 use std::io;
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// What the system says about an open file, without its content.
 #[derive(Clone, Copy, Debug)]
@@ -18,8 +19,38 @@ pub struct Identity {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stamp {
     pub size: u64,
-    modified: i64,
-    changed: i64,
+    pub modified: i64,
+    pub changed: i64,
+}
+
+impl Stamp {
+    /// Whether the last change is old enough for another one to show in the dates. Memory cards only
+    /// count in steps of two seconds.
+    pub fn is_settled(&self) -> bool {
+        let recent = 0..3 * SECOND;
+        let now = now();
+        let is_recent = |date: i64| recent.contains(&now.saturating_sub(date));
+        !is_recent(self.modified) && !is_recent(self.changed)
+    }
+}
+
+/// The dates are counted in nanoseconds since 1970 on Linux, and in tenths of microseconds since 1601 on
+/// Windows.
+const SECOND: i64 = if cfg!(windows) {
+    10_000_000
+} else {
+    1_000_000_000
+};
+
+fn now() -> i64 {
+    let since_1970 = SystemTime::now().duration_since(UNIX_EPOCH);
+    let nanoseconds = since_1970.map_or(0, |d| d.as_nanos()) as i64;
+    if cfg!(windows) {
+        const FROM_1601_TO_1970: i64 = 11_644_473_600 * 10_000_000;
+        nanoseconds / 100 + FROM_1601_TO_1970
+    } else {
+        nanoseconds
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

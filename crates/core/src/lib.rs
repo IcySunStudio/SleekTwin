@@ -5,6 +5,7 @@
 //! In doubt (unreadable file, link, file that changes during the check), the answer is "can't tell",
 //! never "safe to delete".
 
+mod cache;
 mod compare;
 mod identity;
 mod list;
@@ -15,6 +16,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering::Relaxed};
 
+pub use cache::cache_folder;
 pub use compare::check;
 pub use list::Problem;
 pub use report::{Answer, FileResult, Report, Status, Totals};
@@ -26,6 +28,8 @@ pub struct Options {
     pub reference: Vec<PathBuf>,
     /// How many files are read at the same time. 1 is best for a hard disk.
     pub threads: usize,
+    /// The folder of the cache, usually [`cache_folder`]. Without it, every file is read again.
+    pub cache: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

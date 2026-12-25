@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 use sleektwin_core::{
-    Answer, Options, Phase, Progress, Report, Status, Totals, check, display_path,
+    Answer, Options, Phase, Progress, Report, Status, Totals, cache_folder, check, display_path,
 };
 
 /// Can I delete this folder?
@@ -43,6 +43,10 @@ struct CheckArgs {
     #[arg(short, long, value_name = "N", value_parser = clap::value_parser!(u16).range(1..=256))]
     threads: Option<u16>,
 
+    /// Read every file again, even if it has not changed since the last check
+    #[arg(long)]
+    no_cache: bool,
+
     /// Show the full lists
     #[arg(short, long)]
     all: bool,
@@ -55,9 +59,13 @@ fn main() -> ExitCode {
         cleanup: args.cleanup,
         reference: args.reference,
         threads: args.threads.map_or(cores.min(16), usize::from),
+        cache: cache_folder().filter(|_| !args.no_cache),
     };
     match with_progress(|progress| check(&options, progress)) {
         Ok(report) => {
+            if let Some(why) = &report.cache_problem {
+                eprintln!("Warning: the cache cannot be used, files will be read again: {why}");
+            }
             let mut out = BufWriter::new(io::stdout().lock());
             match print(&mut out, &report, args.all).and_then(|()| out.flush()) {
                 // The reader has seen enough, for example `head`: the exit code still gives the answer.
@@ -138,6 +146,7 @@ fn print(out: &mut impl Write, report: &Report, all: bool) -> io::Result<()> {
     writeln!(out)?;
     writeln!(out, "Cleanup    {}", contents(&totals))?;
     writeln!(out, "Reference  {}", files(report.reference_files))?;
+    writeln!(out, "Read       {}", read(report))?;
 
     // When everything is safe, the first line already says it.
     if totals.answer() != Answer::Safe {
@@ -214,6 +223,17 @@ fn section(
 
 fn contents(totals: &Totals) -> String {
     format!("{}, {}", files(totals.files), size(totals.bytes))
+}
+
+fn read(report: &Report) -> String {
+    let now = size(report.bytes_read);
+    match report.bytes_cached {
+        0 => now,
+        cached => format!(
+            "{now}, and {} already known from an earlier check",
+            size(cached)
+        ),
+    }
 }
 
 fn files(count: usize) -> String {

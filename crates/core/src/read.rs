@@ -3,9 +3,10 @@
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-use std::sync::mpsc;
+use std::sync::mpsc::{self, RecvTimeoutError};
 
-use crate::identity::{Identity, identify};
+use crate::cache::{Cache, SAVE_EVERY};
+use crate::identity::{Identity, Stamp, identify};
 use crate::list::Found;
 use crate::{Error, Phase, Progress};
 
@@ -15,7 +16,7 @@ pub type Hash = [u8; 32];
 const END: u64 = 64 * 1024;
 const BUFFER: usize = 1024 * 1024;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
     /// The start and the end. For a small file, that is everything.
     Ends,
@@ -28,7 +29,7 @@ impl Part {
         self == Part::Whole || size <= 2 * END
     }
 
-    fn bytes(self, size: u64) -> u64 {
+    pub fn bytes(self, size: u64) -> u64 {
         if self.is_whole(size) { size } else { 2 * END }
     }
 }
@@ -37,14 +38,19 @@ impl Part {
 pub struct Content {
     pub hash: Hash,
     pub identity: Identity,
+    /// The hash comes from the cache, the file was not read again.
+    pub cached: bool,
+    /// The dates would show any later change, so the hash can be kept in the cache.
+    pub settled: bool,
 }
 
-/// Reads the files, and returns the results in the same order. A file that cannot be read, or that
-/// changes while it is read, gives the reason instead.
+/// Reads the files that are not in the cache, and returns the results in the same order. A file that
+/// cannot be read, or that changes while it is read, gives the reason instead.
 pub fn read_all(
     files: &[&Found],
     part: Part,
     threads: usize,
+    cache: &mut Cache,
     progress: &Progress,
 ) -> Result<Vec<Result<Content, String>>, Error> {
     let phase = match part {
@@ -53,6 +59,12 @@ pub fn read_all(
     };
     let bytes = files.iter().map(|f| part.bytes(f.size)).sum();
     progress.start(phase, files.len() as u64, bytes);
+
+    let mut known = Vec::with_capacity(files.len());
+    for file in files {
+        progress.stop_if_cancelled()?;
+        known.push(cache.get(&file.path, part));
+    }
 
     // One at a time is for hard disks: follow the folders, so that the disk head moves less. Otherwise
     // start with the largest, so that a long video does not finish alone.
@@ -70,11 +82,11 @@ pub fn read_all(
         .collect();
     std::thread::scope(|scope| {
         for _ in 0..threads.clamp(1, files.len().max(1)) {
-            let (sender, order, next) = (sender.clone(), &order, &next);
+            let (sender, order, next, known) = (sender.clone(), &order, &next, &known);
             scope.spawn(move || {
                 let mut buffer = vec![0; BUFFER];
                 while let Some(&i) = order.get(next.fetch_add(1, Relaxed)) {
-                    let content = read(files[i], part, &mut buffer, progress);
+                    let content = read(files[i], part, known[i], &mut buffer, progress);
                     if progress.is_cancelled() {
                         break;
                     }
@@ -84,15 +96,35 @@ pub fn read_all(
             });
         }
         drop(sender);
-        for (i, content) in receiver {
-            contents[i] = content;
+        loop {
+            match receiver.recv_timeout(SAVE_EVERY) {
+                Ok((i, content)) => {
+                    if let Ok(content) = &content
+                        && !content.cached
+                    {
+                        cache.add(&files[i].path, part, content);
+                    }
+                    contents[i] = content;
+                }
+                // A large file is being read.
+                Err(RecvTimeoutError::Timeout) => cache.save_if_due(),
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
         }
     });
+    // Also after a cancelled check, so that the next one goes on from there.
+    cache.save();
     progress.stop_if_cancelled()?;
     Ok(contents)
 }
 
-fn read(found: &Found, part: Part, buffer: &mut [u8], progress: &Progress) -> io::Result<Content> {
+fn read(
+    found: &Found,
+    part: Part,
+    known: Option<(Stamp, Hash)>,
+    buffer: &mut [u8],
+    progress: &Progress,
+) -> io::Result<Content> {
     let changed = || io::Error::other("changed during the check");
     if found.online_only {
         return Err(io::Error::other("only online, not downloaded"));
@@ -101,6 +133,19 @@ fn read(found: &Found, part: Part, buffer: &mut [u8], progress: &Progress) -> io
     let identity = identify(&file)?;
     if identity.stamp.size != found.size {
         return Err(changed());
+    }
+    let settled = identity.stamp.is_settled();
+    if let Some((stamp, hash)) = known
+        && stamp == identity.stamp
+    {
+        let bytes = part.bytes(found.size);
+        progress.bytes_done.fetch_add(bytes, Relaxed);
+        return Ok(Content {
+            hash,
+            identity,
+            cached: true,
+            settled,
+        });
     }
 
     let mut hasher = blake3::Hasher::new();
@@ -136,5 +181,7 @@ fn read(found: &Found, part: Part, buffer: &mut [u8], progress: &Progress) -> io
     Ok(Content {
         hash: *hasher.finalize().as_bytes(),
         identity,
+        cached: false,
+        settled,
     })
 }

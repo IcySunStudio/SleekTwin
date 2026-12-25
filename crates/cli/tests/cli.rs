@@ -2,13 +2,23 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+/// The command, with a cache that is not the one of the user who runs the tests.
+fn sleektwin(cache: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_sleektwin-cli"));
+    command
+        .env("LOCALAPPDATA", cache)
+        .env("XDG_CACHE_HOME", cache);
+    command
+}
+
 /// Runs a check, and returns the exit code and what was printed.
-fn check(cleanup: &Path, reference: &Path) -> (i32, String) {
-    let output = Command::new(env!("CARGO_BIN_EXE_sleektwin-cli"))
+fn check(cleanup: &Path, reference: &Path, options: &[&str]) -> (i32, String) {
+    let output = sleektwin(&cleanup.with_file_name("cache"))
         .arg("check")
         .arg(cleanup)
         .arg("--reference")
         .arg(reference)
+        .args(options)
         .output()
         .unwrap();
     let text = String::from_utf8(output.stdout).unwrap();
@@ -22,22 +32,22 @@ fn the_exit_code_gives_the_answer() {
     fs::create_dir_all(phone.join("trip")).unwrap();
     fs::create_dir_all(&photos).unwrap();
 
-    let (code, text) = check(&phone, &photos);
+    let (code, text) = check(&phone, &photos, &[]);
     assert_eq!(code, 3, "{text}");
 
     fs::write(phone.join("trip/a.jpg"), "photo A").unwrap();
     fs::write(photos.join("renamed.jpg"), "photo A").unwrap();
-    let (code, text) = check(&phone, &photos);
+    let (code, text) = check(&phone, &photos, &[]);
     assert_eq!(code, 0, "{text}");
     assert!(text.starts_with("Safe to delete"), "{text}");
 
     fs::write(phone.join("b.jpg"), "only here").unwrap();
-    let (code, text) = check(&phone, &photos);
+    let (code, text) = check(&phone, &photos, &[]);
     assert_eq!(code, 1, "{text}");
     assert!(text.starts_with("Keep: 1 file missing"), "{text}");
     assert!(text.contains("b.jpg  (9 bytes)"), "{text}");
 
-    let (code, _) = check(&phone, &disk.path().join("nowhere"));
+    let (code, _) = check(&phone, &disk.path().join("nowhere"), &[]);
     assert_eq!(code, 2);
 }
 
@@ -52,7 +62,7 @@ fn the_answer_survives_when_the_output_is_cut() {
     // Closed before anything is printed, as `head` does once it has enough lines.
     let (reader, writer) = std::io::pipe().unwrap();
     drop(reader);
-    let output = Command::new(env!("CARGO_BIN_EXE_sleektwin-cli"))
+    let output = sleektwin(&disk.path().join("cache"))
         .arg("check")
         .arg(&phone)
         .arg("--reference")
@@ -64,4 +74,29 @@ fn the_answer_survives_when_the_output_is_cut() {
     let errors = String::from_utf8(output.stderr).unwrap();
     assert_eq!(output.status.code(), Some(1), "{errors}");
     assert_eq!(errors, "");
+}
+
+#[test]
+fn the_cache_is_used_unless_refused() {
+    let disk = tempfile::tempdir().unwrap();
+    let (phone, photos) = (disk.path().join("phone"), disk.path().join("photos"));
+    for folder in [&phone, &photos] {
+        fs::create_dir(folder).unwrap();
+        fs::write(folder.join("a.jpg"), "photo").unwrap();
+    }
+    // A file that has just changed is never kept in the cache.
+    std::thread::sleep(std::time::Duration::from_millis(3200));
+
+    let (_, text) = check(&phone, &photos, &["--no-cache"]);
+    assert!(text.contains("Read       10 bytes\n"), "{text}");
+    assert!(!disk.path().join("cache").exists());
+
+    check(&phone, &photos, &[]);
+    let (code, text) = check(&phone, &photos, &[]);
+    assert_eq!(code, 0);
+    let known = "Read       0 bytes, and 10 bytes already known from an earlier check\n";
+    assert!(text.contains(known), "{text}");
+
+    let (_, text) = check(&phone, &photos, &["--no-cache"]);
+    assert!(text.contains("Read       10 bytes\n"), "{text}");
 }

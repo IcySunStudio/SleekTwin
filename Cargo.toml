@@ -16,6 +16,7 @@ clap = { version = "4", features = ["derive"] }
 gpui-kit = "1.1.0"
 ico = "0.5"
 resvg = { version = "0.49", default-features = false } # Same version as GPUI, to compile it once.
+rusqlite = { version = "0.44", features = ["bundled"] } # SQLite is compiled in, nothing to install.
 sleektwin-core = { path = "crates/core" }
 tempfile = "3"
 walkdir = "2"
