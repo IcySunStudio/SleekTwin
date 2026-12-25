@@ -27,8 +27,17 @@ for ($x = $x0; $x -lt $x0 + 300; $x++) {
 }
 $middle = $image.GetPixel($x0, $y0).Name
 
+# The taskbar must show the icon of the app: look for the exact orange and blue of the logo.
+$orange = 0; $blue = 0
+for ($y = $screen.Height - 60; $y -lt $screen.Height; $y++) {
+    for ($x = 0; $x -lt $screen.Width; $x++) {
+        switch ($image.GetPixel($x, $y).Name) { 'ffd97706' { $orange++ } 'ff2f7bde' { $blue++ } }
+    }
+}
+
 $null = $process.CloseMainWindow()
 if (-not $process.WaitForExit(10000)) { throw 'The app is still running after its window was closed.' }
 if ($process.ExitCode -ne 0) { throw "The app closed with exit code $($process.ExitCode)." }
 if ($colors.Count -lt 5) { throw "The window seems empty: $($colors.Count) color(s) in the middle, $middle." }
-Write-Output "::notice title=Window::Opened and closed on Windows. Screen $($screen.Width)x$($screen.Height), $($colors.Count) colors in the middle, background $middle."
+if ($orange -lt 10 -or $blue -lt 10) { throw "The taskbar does not show the icon: $orange orange and $blue blue pixels." }
+Write-Output "::notice title=Window::Opened and closed on Windows. Screen $($screen.Width)x$($screen.Height), $($colors.Count) colors in the middle, background $middle. Icon in the taskbar: $orange orange and $blue blue pixels."

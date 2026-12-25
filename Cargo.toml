@@ -12,6 +12,9 @@ publish = false
 
 [workspace.dependencies]
 gpui-kit = "1.1.0"
+ico = "0.5"
+resvg = { version = "0.49", default-features = false } # Same version as GPUI, to compile it once.
+winresource = "0.1.34"
 
 [workspace.lints.rust]
 unsafe_code = "warn"
