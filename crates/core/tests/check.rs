@@ -368,6 +368,64 @@ mod windows {
         assert_eq!(report.totals().answer(), Answer::Keep);
     }
 
+    /// A small virtual disk, formatted like a memory card or a USB stick.
+    struct Card(PathBuf);
+
+    impl Card {
+        const LETTER: char = 'S';
+
+        fn new(folder: &Path, format: &str) -> Card {
+            let card = Card(folder.join(format!("{format}.vhd")));
+            let letter = Card::LETTER;
+            card.diskpart(&format!(
+                "create vdisk file=\"{}\" maximum=64\nselect vdisk file=\"{0}\"\nattach vdisk\n\
+                 create partition primary\nformat fs={format} quick\nassign letter={letter}\n",
+                card.0.display()
+            ));
+            card
+        }
+
+        fn diskpart(&self, commands: &str) {
+            let script = self.0.with_extension("txt");
+            fs::write(&script, commands).unwrap();
+            let done = Command::new("diskpart").arg("/s").arg(&script).output();
+            let done = done.unwrap();
+            let text = String::from_utf8_lossy(&done.stdout);
+            assert!(done.status.success(), "{text}");
+        }
+    }
+
+    impl Drop for Card {
+        fn drop(&mut self) {
+            let file = self.0.display();
+            self.diskpart(&format!("select vdisk file=\"{file}\"\ndetach vdisk\n"));
+        }
+    }
+
+    #[test]
+    #[ignore = "needs an administrator, and the drive letter S"]
+    fn the_same_file_on_a_memory_card_is_not_a_copy() {
+        for format in ["fat32", "exfat"] {
+            let disk = Disk::new();
+            let _card = Card::new(disk.0.path(), format);
+            let photos = PathBuf::from(format!(r"{}:\photos", Card::LETTER));
+            let copies = PathBuf::from(format!(r"{}:\copies", Card::LETTER));
+            for folder in [&photos, &copies] {
+                fs::create_dir(folder).unwrap();
+                fs::write(folder.join("a.jpg"), "photo").unwrap();
+            }
+            let shared = through_the_network(&photos);
+            assert!(shared.is_dir(), "{} is needed", shared.display());
+
+            let report = run(vec![photos.clone()], vec![shared]).unwrap();
+            let found = status(&report, "a.jpg");
+            assert!(matches!(found, Status::SameFile(_)), "{format}: {found:?}");
+
+            let report = run(vec![photos], vec![copies]).unwrap();
+            assert!(is_safe(&report, "a.jpg"), "{format}");
+        }
+    }
+
     #[test]
     fn a_real_copy_through_the_network_counts() {
         let disk = Disk::new();

@@ -45,6 +45,9 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Tests
         run: cargo test --workspace --locked
+      - name: Tests on a virtual memory card
+        if: runner.os == 'Windows'
+        run: cargo test --package sleektwin-core --locked -- --ignored
 
   build:
     name: Build (${{ matrix.name }})
