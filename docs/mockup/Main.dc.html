@@ -26,32 +26,29 @@
 <div style="flex: 1; min-height: 0; display: flex">
 
 <div style="width: 248px; flex-shrink: 0; box-sizing: border-box; padding: 6px 12px 16px 16px; display: flex; flex-direction: column; gap: 8px">
+<sc-for list="{{sides}}" as="d" hint-placeholder-count="2">
+<div style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; border-radius: 8px; outline: {{d.zone}}; outline-offset: 5px">
 <div>
-<div style="display: flex; align-items: center; gap: 8px"><span style="flex: 1; font-size: 15px; font-weight: 600; color: var(--orInk)">Cleanup</span><button type="button" aria-label="Add a folder to Cleanup" style="font: inherit; font-weight: 500; padding: 4px 10px; border: 1px solid var(--ctl); border-radius: 6px; background: var(--card); color: var(--ink)">+ Add</button></div>
-<div style="font-size: 12px; color: var(--mut2)">Folders to empty, e.g. phone backups</div>
+<div style="display: flex; align-items: center; gap: 8px"><span style="flex: 1; font-size: 15px; font-weight: 600; color: {{d.ink}}">{{d.title}}</span><button type="button" aria-label="{{d.addAria}}" style="font: inherit; font-weight: 500; padding: 4px 10px; border: 1px solid var(--ctl); border-radius: 6px; background: var(--card); color: var(--ink)">+ Add</button></div>
+<div style="font-size: 12px; color: var(--mut2)">{{d.hint}}</div>
 </div>
+<sc-for list="{{d.cards}}" as="c" hint-placeholder-count="2">
 <div style="display: flex; gap: 10px; padding: 10px; border-radius: 8px; background: var(--card)">
-<svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="var(--or)" style="flex-shrink: 0; margin-top: 1px"><path d="M1.5 4.5A1.5 1.5 0 0 1 3 3h3.6l1.9 2H15a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 15 15H3a1.5 1.5 0 0 1-1.5-1.5z"></path></svg>
-<div style="flex: 1; min-width: 0"><div style="font-weight: 600">Phone 2026-08</div><div style="font-size: 12px; color: var(--mut)">E:\Backup</div><div style="font-size: 12px; color: var(--mut)">1,020 files, 3.4 GB</div></div>
-<button type="button" aria-label="Remove Phone 2026-08 from Cleanup" title="Remove from the list" style="align-self: flex-start; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; font: inherit; color: var(--mut)">×</button>
+<svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="{{d.color}}" style="flex-shrink: 0; margin-top: 1px"><path d="M1.5 4.5A1.5 1.5 0 0 1 3 3h3.6l1.9 2H15a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 15 15H3a1.5 1.5 0 0 1-1.5-1.5z"></path></svg>
+<div style="flex: 1; min-width: 0">
+<div style="display: flex; gap: 6px"><div style="flex: 1; min-width: 0"><div style="font-weight: 600">{{c.name}}</div><div style="font-size: 12px; color: var(--mut)">{{c.at}}</div><div style="font-size: 12px; color: var(--mut)">{{c.n}}</div></div><button type="button" onClick="{{c.remove}}" aria-label="{{c.removeAria}}" title="Remove from the list" style="width: 22px; height: 22px; flex-shrink: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; font: inherit; color: var(--mut)">×</button></div>
+<sc-for list="{{c.except}}" as="e" hint-placeholder-count="1"><div style="display: flex; align-items: center; gap: 6px; font-size: 12px"><div title="{{e.name}}" style="flex: 1; min-width: 0; overflow-wrap: anywhere"><span style="color: var(--mut)">except</span> <span style="font-weight: 500">{{e.name}}</span></div><button type="button" onClick="{{e.remove}}" aria-label="{{e.aria}}" title="Check it again" style="width: 22px; height: 22px; flex-shrink: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; font: inherit; color: var(--mut)">×</button></div></sc-for>
+<sc-if value="{{c.target}}" hint-placeholder-val="{{ false }}"><button type="button" onClick="{{c.drop}}" style="margin-top: 6px; width: 100%; text-align: left; font: inherit; font-size: 12px; padding: 7px 9px; border: 0; border-radius: 6px; background: var(--dropBg); color: var(--orInk)">Already in this folder. <b style="font-weight: 600">Drop to leave it out.</b></button></sc-if>
+<sc-if value="{{c.idle}}" hint-placeholder-val="{{ true }}"><button type="button" onClick="{{c.leave}}" aria-label="{{c.leaveAria}}" style="font: inherit; font-size: 12px; padding: 3px 0 0; border: 0; background: none; color: var(--blInk)">Leave out a subfolder…</button></sc-if>
 </div>
-<div style="display: flex; gap: 10px; padding: 10px; border-radius: 8px; background: var(--card)">
-<svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="var(--or)" style="flex-shrink: 0; margin-top: 1px"><path d="M1.5 4.5A1.5 1.5 0 0 1 3 3h3.6l1.9 2H15a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 15 15H3a1.5 1.5 0 0 1-1.5-1.5z"></path></svg>
-<div style="flex: 1; min-width: 0"><div style="font-weight: 600">Phone 2026-12</div><div style="font-size: 12px; color: var(--mut)">E:\Backup</div><div style="font-size: 12px; color: var(--mut)">2,360 files, 5.8 GB</div></div>
-<button type="button" aria-label="Remove Phone 2026-12 from Cleanup" title="Remove from the list" style="align-self: flex-start; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; font: inherit; color: var(--mut)">×</button>
 </div>
-
-<div style="margin-top: 16px">
-<div style="display: flex; align-items: center; gap: 8px"><span style="flex: 1; font-size: 15px; font-weight: 600; color: var(--blInk)">Reference</span><button type="button" aria-label="Add a folder to Reference" style="font: inherit; font-weight: 500; padding: 4px 10px; border: 1px solid var(--ctl); border-radius: 6px; background: var(--card); color: var(--ink)">+ Add</button></div>
-<div style="font-size: 12px; color: var(--mut2)">Optional. Nothing is ever deleted here.</div>
+</sc-for>
+<sc-if value="{{d.target}}" hint-placeholder-val="{{ false }}"><button type="button" onClick="{{d.drop}}" style="text-align: left; font: inherit; font-size: 12px; padding: 9px 10px; border: 0; border-radius: 8px; background: var(--keptBg); color: var(--keptInk)"><b style="font-weight: 600">Drop to add it to Reference.</b> It will be left out of Cleanup.</button></sc-if>
 </div>
-<div style="display: flex; gap: 10px; padding: 10px; border-radius: 8px; background: var(--card)">
-<svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="var(--bl)" style="flex-shrink: 0; margin-top: 1px"><path d="M1.5 4.5A1.5 1.5 0 0 1 3 3h3.6l1.9 2H15a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 15 15H3a1.5 1.5 0 0 1-1.5-1.5z"></path></svg>
-<div style="flex: 1; min-width: 0"><div style="font-weight: 600">Photos</div><div style="font-size: 12px; color: var(--mut)">K:\ (network drive)</div><div style="font-size: 12px; color: var(--mut)">41,208 files, 212 GB</div></div>
-<button type="button" aria-label="Remove Photos from Reference" title="Remove from the list" style="align-self: flex-start; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; background: transparent; font: inherit; color: var(--mut)">×</button>
-</div>
+</sc-for>
 <div style="font-size: 12px; color: var(--mut2)">You can also drop folders here.</div>
-<button type="button" onClick="{{openPanel}}" style="align-self: flex-start; margin-top: 8px; font: inherit; font-size: 12px; padding: 4px 0; border: 0; background: none; color: var(--blInk); text-decoration: underline; text-underline-offset: 3px">412 files ignored</button>
+<button type="button" onClick="{{openPanel}}" style="align-self: flex-start; font: inherit; font-size: 12px; padding: 2px 0; border: 0; background: none; color: var(--blInk); text-decoration: underline; text-underline-offset: 3px">{{ignNote}}</button>
+<div style="font-size: 12px; color: var(--mut2)">3 system leftovers, nothing to lose</div>
 <div style="flex: 1"></div>
 <button type="button" onClick="{{rescan}}" style="font: inherit; font-weight: 600; padding: 10px 0; border: 1px solid var(--ctl); border-radius: 8px; background: var(--card); color: var(--ink)">Scan again</button>
 <div style="font-size: 12px; text-align: center; color: var(--mut2)">{{scanNote}}</div>
@@ -228,6 +225,13 @@
 </div>
 </div>
 
+<sc-if value="{{dropping}}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; left: 176px; top: 352px; display: flex; align-items: center; gap: 8px; padding: 7px 12px; border: 1px solid var(--ctl); border-radius: 8px; background: var(--pop); box-shadow: 0 10px 28px rgba(0,0,0,0.28); pointer-events: none">
+<svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="var(--mut)"><path d="M1.5 4.5A1.5 1.5 0 0 1 3 3h3.6l1.9 2H15a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 15 15H3a1.5 1.5 0 0 1-1.5-1.5z"></path></svg><span style="font-weight: 500">WhatsApp Images</span>
+<svg aria-hidden="true" width="18" height="22" viewBox="0 0 18 22" fill="#FFFFFF" stroke="#1B1F24" stroke-width="1.4" stroke-linejoin="round" style="position: absolute; left: -13px; top: -15px"><path d="M2 1.5v15l3.9-3.6 2.7 6 2.8-1.2-2.7-5.9 5.3-.4z"></path></svg>
+</div>
+</sc-if>
+
 <sc-if value="{{menu.on}}" hint-placeholder-val="{{ false }}">
 <button type="button" onClick="{{closeMenu}}" onContextMenu="{{closeMenu}}" aria-label="Close the menu" style="position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; background: transparent"></button>
 <div role="menu" aria-label="{{menu.name}}" style="position: absolute; left: {{menu.x}}; top: {{menu.y}}; width: 232px; box-sizing: border-box; padding: 6px; border: 1px solid var(--ctl); border-radius: 10px; background: var(--pop); box-shadow: 0 10px 28px rgba(0,0,0,0.28); display: flex; flex-direction: column">
@@ -236,7 +240,7 @@
 <button type="button" role="menuitem" onClick="{{closeMenu}}" style="font: inherit; text-align: left; padding: 7px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--ink)">Show in folder</button>
 <button type="button" role="menuitem" onClick="{{closeMenu}}" style="font: inherit; text-align: left; padding: 7px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--ink)">Copy path</button>
 <sc-if value="{{menu.canIgnore}}" hint-placeholder-val="{{ false }}"><div style="height: 1px; margin: 5px 0; background: var(--line)"></div>
-<button type="button" role="menuitem" onClick="{{menu.ignore}}" style="font: inherit; text-align: left; padding: 7px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--ink)">Ignore this folder</button>
+<button type="button" role="menuitem" onClick="{{menu.ignore}}" style="font: inherit; text-align: left; padding: 7px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--ink)">Leave out of Cleanup</button>
 <button type="button" role="menuitem" onClick="{{menu.ignoreName}}" style="font: inherit; text-align: left; padding: 7px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{menu.everyLabel}}</button></sc-if>
 </div>
 </sc-if>
@@ -280,7 +284,8 @@
 <li>{{dlgFree}}</li>
 <li>Each file and the copy you keep are checked again just before.</li>
 <sc-if value="{{dlgHidden}}" hint-placeholder-val="{{ true }}"><li>{{dlgHidden}}</li></sc-if>
-<li>Missing and ignored files stay where they are.</li>
+<li>Missing files and files you ignore stay where they are.</li>
+<li>System leftovers, such as Thumbs.db, go with their folder.</li>
 <li>For most of these files, one copy will remain. That copy is not a backup.</li>
 </ul>
 <div style="display: flex; justify-content: flex-end; gap: 10px">
@@ -292,14 +297,14 @@
 </sc-if>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light"},"startMode":{"editor":"enum","options":["cmp","dup"],"default":"cmp"},"startView":{"editor":"enum","options":["folders","files"],"default":"folders"},"startAsk":{"editor":"boolean","default":false},"startMenu":{"editor":"boolean","default":false},"startCheck":{"editor":"boolean","default":false},"startPanel":{"editor":"boolean","default":false},"$preview":{"width":1360,"height":860}}'>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light"},"startMode":{"editor":"enum","options":["cmp","dup"],"default":"cmp"},"startView":{"editor":"enum","options":["folders","files"],"default":"folders"},"startAsk":{"editor":"boolean","default":false},"startMenu":{"editor":"boolean","default":false},"startCheck":{"editor":"boolean","default":false},"startPanel":{"editor":"boolean","default":false},"startDrop":{"editor":"boolean","default":false},"$preview":{"width":1360,"height":860}}'>
 const CL = 'E:\\Backup\\', RF = 'K:\\Photos\\';
-const LIGHT = { chrome: '#E9ECF0', card: '#FFFFFF', soft: '#F4F6F8', pop: '#FFFFFF', ink: '#1B1F24', mut: '#59626E', mut2: '#4A5260', line: '#DFE4E9', line2: '#EEF1F4', ctl: '#C9D0D8', seg: '#E9ECF0', segOn: '#FFFFFF', focus: '#EDF2F9', ring: '#2F7BDE', or: '#D97706', orInk: '#9A4A05', bl: '#2F7BDE', blInk: '#1D5FBF', okBg: '#DDF3E6', okInk: '#135C36', missBg: '#FBE3E1', missInk: '#98201A', unkBg: '#E4E8ED', unkInk: '#3D4550', keptBg: '#E1ECFB', keptInk: '#184F9E', prim: '#1B1F24', primInk: '#FFFFFF', dang: '#A3201A', dangLine: '#E0A29D', bar: '#1B7F4B', barBg: '#F2C4C0' };
-const DARK = { chrome: '#14171A', card: '#1D2125', soft: '#262B30', pop: '#2A2F35', ink: '#E8EBEE', mut: '#A2ABB5', mut2: '#B4BCC5', line: '#31373D', line2: '#282D33', ctl: '#474F58', seg: '#14171A', segOn: '#363D45', focus: '#28323F', ring: '#6AA5F0', or: '#EF9F4A', orInk: '#F2AE66', bl: '#6AA5F0', blInk: '#8DBCF6', okBg: '#1B3A2A', okInk: '#8EDDB0', missBg: '#47211F', missInk: '#F6ACA6', unkBg: '#343B43', unkInk: '#C8CFD7', keptBg: '#1F3450', keptInk: '#A6CBFA', prim: '#E8EBEE', primInk: '#14171A', dang: '#C2352D', dangLine: '#7D3E39', bar: '#4FBF84', barBg: '#5B302C' };
+const LIGHT = { chrome: '#E9ECF0', card: '#FFFFFF', soft: '#F4F6F8', pop: '#FFFFFF', ink: '#1B1F24', mut: '#59626E', mut2: '#4A5260', line: '#DFE4E9', line2: '#EEF1F4', ctl: '#C9D0D8', seg: '#E9ECF0', segOn: '#FFFFFF', focus: '#EDF2F9', ring: '#2F7BDE', or: '#D97706', orInk: '#9A4A05', bl: '#2F7BDE', blInk: '#1D5FBF', dropBg: '#FBEBD8', okBg: '#DDF3E6', okInk: '#135C36', missBg: '#FBE3E1', missInk: '#98201A', unkBg: '#E4E8ED', unkInk: '#3D4550', keptBg: '#E1ECFB', keptInk: '#184F9E', prim: '#1B1F24', primInk: '#FFFFFF', dang: '#A3201A', dangLine: '#E0A29D', bar: '#1B7F4B', barBg: '#F2C4C0' };
+const DARK = { chrome: '#14171A', card: '#1D2125', soft: '#262B30', pop: '#2A2F35', ink: '#E8EBEE', mut: '#A2ABB5', mut2: '#B4BCC5', line: '#31373D', line2: '#282D33', ctl: '#474F58', seg: '#14171A', segOn: '#363D45', focus: '#28323F', ring: '#6AA5F0', or: '#EF9F4A', orInk: '#F2AE66', bl: '#6AA5F0', blInk: '#8DBCF6', dropBg: '#46331F', okBg: '#1B3A2A', okInk: '#8EDDB0', missBg: '#47211F', missInk: '#F6ACA6', unkBg: '#343B43', unkInk: '#C8CFD7', keptBg: '#1F3450', keptInk: '#A6CBFA', prim: '#E8EBEE', primInk: '#14171A', dang: '#C2352D', dangLine: '#7D3E39', bar: '#4FBF84', barBg: '#5B302C' };
 const css = (t, dark) => 'color-scheme: ' + (dark ? 'dark' : 'light') + '; ' + Object.keys(t).map((k) => '--' + k + ': ' + t[k]).join('; ');
 const LEAF = {
   cam: { name: 'Camera', pre: '', path: CL + 'Phone 2026-12\\Camera', hid: 9, n: 1204, found: 1191, miss: 12, safe: 3790, size: '4.1 GB', ref: 'Photos', refPre: 'K:\\', refNote: '22 folders', diff: 8 },
-  wa: { name: 'WhatsApp Images', pre: '', path: CL + 'Phone 2026-12\\WhatsApp Images', hid: 3, n: 846, found: 846, miss: 0, safe: 620, size: '620 MB', ref: 'Photos', refPre: 'K:\\', refNote: '14 folders', diff: 231 },
+  wa: { name: 'WhatsApp Images', pre: '', path: CL + 'Phone 2026-12\\WhatsApp Images', hid: 3, n: 846, found: 846, miss: 0, ign: 409, safe: 620, size: '620 MB', ref: 'Photos', refPre: 'K:\\', refNote: '14 folders', diff: 231 },
   ski: { name: 'Ski trip', pre: '', path: CL + 'Phone 2026-12\\Ski trip', hid: 2, n: 310, found: 310, miss: 0, safe: 1100, size: '1.1 GB', ref: 'Ski', refPre: '…\\2026\\', refNote: 'same structure', diff: 0 },
   aug: { name: 'Phone 2026-08', pre: CL, path: CL + 'Phone 2026-08', hid: 14, n: 1020, found: 1020, miss: 0, safe: 3400, size: '3.4 GB', ref: 'Photos', refPre: 'K:\\', refNote: '31 folders', diff: 64 }
 };
@@ -329,7 +334,14 @@ const files = (n) => num(n) + (n === 1 ? ' file' : ' files');
 const MUT = 'var(--mut)', WARN = 'var(--orInk)', RED = 'var(--missInk)', BLUE = 'var(--blInk)', CLEAR = 'transparent';
 const TONE = { ok: ['var(--okBg)', 'var(--okInk)'], miss: ['var(--missBg)', RED], unk: ['var(--unkBg)', 'var(--unkInk)'], kept: ['var(--keptBg)', 'var(--keptInk)'], chk: ['var(--soft)', 'var(--mut2)'] };
 const TOTAL = 3367, DONE = { ski: 310, wa: 846, cam: 1191, aug: 1020 };
-const MINE = [{ name: '.thumbnails', n: 409 }];
+const MINE = [];
+// The folders chosen by the user, each with what is left out of it.
+const CHOSEN = [
+  { side: 0, name: 'Phone 2026-08', at: 'E:\\Backup', n: '1,020 files, 3.4 GB', sample: 'WhatsApp Sent', except: [] },
+  { side: 0, name: 'Phone 2026-12', at: 'E:\\Backup', n: '2,360 files, 5.8 GB', sample: 'Camera\\Burst', except: ['WhatsApp Images\\.thumbnails'] },
+  { side: 1, name: 'Photos', at: 'K:\\ (network drive)', n: '41,208 files, 212 GB', sample: 'To sort', except: [] }
+];
+const LEFT = { 'WhatsApp Images\\.thumbnails': 409 };
 const kindOfRule = (v) => /^([a-z]:|[\\/])/i.test(v) ? 'abs' : /[\\/]/.test(v) ? 'rel' : /[*?]/.test(v) ? 'pat' : 'name';
 const RULE = { abs: 'Only this place', rel: 'Wherever this path appears', pat: 'Anywhere, * stands for any characters', name: 'Anywhere, by name' };
 const matcher = (v) => { const c = (x) => x.replace(/\//g, '\\').toLowerCase(), k = kindOfRule(v), body = c(v).replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^\\\\]*').replace(/\?/g, '[^\\\\]'), re = new RegExp((k === 'abs' ? '^' : '(^|\\\\)') + body + '(\\\\|$)'); return (path) => re.test(c(path)); };
@@ -370,12 +382,21 @@ class Component extends DCLogic {
       const px = e.clientX || b.left + 60, py = e.clientY || b.top + 20;
       set({ focus: id, menu: { side, name, path, x: Math.min((px - w.left) / z, 1118), y: Math.min((py - w.top) / z, 700) } });
     };
+    const chosen = s.chosen ?? CHOSEN, dropping = s.dropping ?? P.startDrop ?? false, DRAG = 'WhatsApp Images';
+    const change = (list) => set({ chosen: list, dropping: false, menu: null, stale: true });
+    const leave = (name, sub) => chosen.map((c) => c.name === name && !c.except.includes(sub) ? { ...c, except: [...c.except.filter((x) => !x.startsWith(sub + '\\')), sub] } : c);
+    const back = (name, sub) => change(chosen.map((c) => c.name === name ? { ...c, except: c.except.filter((x) => x !== sub) } : c));
+    const sides = ['Cleanup', 'Reference'].map((title, k) => ({ title, ink: k ? BLUE : WARN, color: k ? 'var(--bl)' : 'var(--or)', addAria: 'Add a folder to ' + title, hint: k ? 'Optional. Nothing is ever deleted here.' : 'Folders to empty, e.g. phone backups',
+      zone: dropping ? '2px dashed ' + (k ? 'var(--bl)' : 'var(--or)') : 'none', target: dropping && !!k, drop: () => change([...leave('Phone 2026-12', DRAG), { side: 1, name: DRAG, at: CL + 'Phone 2026-12', n: '846 files, 620 MB', sample: 'Sent', except: [] }]),
+      cards: chosen.filter((c) => c.side === k).map((c) => ({ ...c, remove: () => change(chosen.filter((x) => x !== c)), removeAria: 'Remove ' + c.name + ' from ' + title, target: dropping && c.name === 'Phone 2026-12', idle: !dropping, drop: () => change(leave(c.name, DRAG)), leave: () => change(leave(c.name, c.sample)), leaveAria: 'Leave out a subfolder of ' + c.name,
+        except: c.except.map((x) => ({ name: x, aria: 'Stop leaving out ' + x, remove: () => back(c.name, x) })) })) }));
+    const leftOut = chosen.flatMap((c) => c.except.map((x) => ({ c, x }))), ignN = leftOut.reduce((a, { x }) => a + (LEFT[x] ?? 0), 0);
     const base = { isFolder: false, isFile: true, hasRef: true, noRef: false, refNoteColor: MUT, noteColor: MUT, dis: false, pre: '', fold: null, foldAria: '', chev: '', fade: 1, tip: '' };
 
     const leafRow = (id, pad) => {
       const l = LEAF[id], on = !!sel[id], out = FILES.filter((f) => f.p === id && ex[f.id]).length;
       return { ...base, id, isFolder: true, isFile: false, kind: l.miss ? 'miss' : 'ok', pad, on, chev: open[id] ? '▾' : '▸', fold: fold(id), foldAria: (open[id] ? 'Collapse ' : 'Expand ') + l.name, toggle: () => togLeaf([id], !on), aria: 'Select ' + l.name, focus: () => set({ focus: id }), menuA: menuAt(id, 'Cleanup', l.name, l.path), menuB: menuAt(id, 'Reference', l.ref),
-        pre: l.pre, name: l.name, deco: on && !l.miss && !out ? 'line-through' : 'none', note: on ? files(l.found - out) + ' to the Recycle Bin' + (l.miss ? ', ' + (l.n - l.found + out) + ' stay' : '') : num(l.found) + ' of ' + num(l.n) + ' found', noteColor: on ? RED : MUT,
+        pre: l.pre, name: l.name, deco: on && !l.miss && !out ? 'line-through' : 'none', note: on ? files(l.found - out) + ' to the Recycle Bin' + (l.miss ? ', ' + (l.n - l.found + out) + ' stay' : l.ign && ignN ? ', ' + l.ign + ' ignored stay' : '') : l.ign && ignN ? 'All found, ' + l.ign + ' ignored' : num(l.found) + ' of ' + num(l.n) + ' found', noteColor: on ? RED : l.ign && ignN ? WARN : MUT,
         size: l.size, date: '', sym: l.miss ? '≠' : l.diff ? '≈' : '=', symColor: l.miss ? RED : 'var(--mut2)', refPre: l.refPre, refName: l.ref, refNote: l.refNote + (l.diff ? ', ' + l.diff + ' names differ' : ' and names'),
         st: l.miss ? '! Keep: 12 missing' : ready(id) ? '✓ Safe to delete' : 'Checking…' + (lp[id] ? ' ' + Math.floor(lp[id] / l.found * 100) + '%' : ''), stBg: TONE[l.miss ? 'miss' : ready(id) ? 'ok' : 'chk'][0], stInk: TONE[l.miss ? 'miss' : ready(id) ? 'ok' : 'chk'][1], bg: bg(id) };
     };
@@ -398,7 +419,7 @@ class Component extends DCLogic {
       if (open.dec) kids.forEach((k) => { rows.push(leafRow(k, '22px'), ...sub(k, '66px')); });
       rows.push(leafRow('aug', '0px'), ...sub('aug', '44px'));
     }
-    if (flt === 'ign') rows = [['.thumbnails', true, '409 files in Camera, ignored by you', '61 MB'], ['Thumbs.db', false, '3 files, made by Windows', '0.2 MB']].map(([name, dir, note, sz], k) => ({ ...base, id: 'x' + k, kind: 'ign', isFolder: dir, isFile: !dir, pad: '0px', on: false, dis: true, toggle: () => {}, aria: name + ' is ignored', fade: 0.45, tip: 'Hidden: ' + name, focus: () => {}, menuA: (e) => e.preventDefault(), menuB: (e) => e.preventDefault(), name, note, deco: 'none', size: sz, date: '', sym: '', symColor: MUT, hasRef: false, noRef: true, refPre: '', refName: '', refNote: 'Not compared', st: 'Ignored', stBg: TONE.unk[0], stInk: TONE.unk[1], bg: 'var(--card)' }));
+    if (flt === 'ign') rows = [...(ignN ? [['.thumbnails', true, '409 files in WhatsApp Images', '61 MB', 'Ignored by you', WARN]] : []), ['Thumbs.db', false, '3 files, made by Windows', '0.2 MB', 'System leftover', MUT]].map(([name, dir, note, sz, st, stNote], k) => ({ ...base, id: 'x' + k, kind: 'ign', isFolder: dir, isFile: !dir, pad: '0px', on: false, dis: true, toggle: () => {}, aria: name + ' is ignored', fade: 0.45, tip: 'Hidden: ' + name, focus: () => {}, menuA: (e) => e.preventDefault(), menuB: (e) => e.preventDefault(), name, note, deco: 'none', size: sz, date: '', sym: '', symColor: MUT, hasRef: false, noRef: true, refPre: '', refName: '', refNote: dir ? 'Not checked, may be your only copy' : 'Not checked, nothing to lose', st, noteColor: stNote, stBg: TONE.unk[0], stInk: TONE.unk[1], bg: 'var(--card)' }));
     else if (flt !== 'all') rows = rows.filter((r) => r.kind === flt);
     if (q) rows = rows.filter((r) => (r.name + r.refName).toLowerCase().includes(q.toLowerCase()));
 
@@ -448,6 +469,7 @@ class Component extends DCLogic {
     const by = (k) => () => set({ sort: k, dir: sort === k ? -dir : 1, view: 'files', sel });
     const on = 'var(--segOn)', off = CLEAR;
     const m = s.menu !== undefined ? s.menu : P.startMenu ? { side: 'Cleanup', name: 'Ski trip', path: LEAF.ski.path, x: 470, y: 520 } : null;
+    const inside = (path) => !!path && path.slice(CL.length).includes('\\');
     const off2 = s.offRules ?? {}, mine = s.mine ?? MINE;
     const lock = (name, why) => ({ name, why, n: '0 files', nInk: MUT, locked: true, canTick: false, mine: false, on: true, aria: name, toggle: null, remove: null });
     const rule = (name, why, n) => ({ ...lock(name, why), n: off2[name] ? 'Off' : files(n), nInk: n ? 'var(--ink)' : MUT, locked: false, canTick: true, on: !off2[name], aria: 'Ignore ' + name, toggle: () => set({ offRules: { ...off2, [name]: !off2[name] } }) });
@@ -456,26 +478,26 @@ class Component extends DCLogic {
     const ignored = [
       { title: 'Protected.', hint: 'Never deleted, in both modes. The paths come from Windows itself.', rows: [lock('C:\\Windows', 'System files'), lock('C:\\Program Files, C:\\Program Files (x86)', 'Each program needs its own copy'), lock('C:\\ProgramData, C:\\Users\\You\\AppData', 'Settings and data of your programs')] },
       { title: 'Skipped in Duplicates.', hint: 'Missing files still checks them all in Cleanup.', rows: [rule('Hidden folders, such as .git', 'Mostly internal files of programs and projects', 0), rule('node_modules', 'npm can download it again', 0), rule('Temp, caches and recycle bins', 'Emptied without warning, on this PC or on a NAS', 0)] },
-      { title: 'System leftovers.', hint: 'Never counted as missing.', rows: [rule('Thumbs.db, desktop.ini, .DS_Store', 'Made by Windows and macOS', 3)] },
-      { title: 'Added by you.', hint: 'These files stay where they are. You can also right-click a folder in the results.', rows: mine.map((m) => ({ ...lock(m.name, ''), why: RULE[kindOfRule(m.name)] + (m.n === null ? ', from the next scan' : ''), n: m.n === null ? '' : files(m.n), nInk: 'var(--ink)', locked: false, mine: true, aria: 'Stop ignoring ' + m.name, remove: () => set({ mine: mine.filter((x) => x !== m) }) })) }
+      { title: 'System leftovers.', hint: 'Nothing to lose: never missing, and they go with their folder.', rows: [rule('Thumbs.db, desktop.ini, .DS_Store', 'Made by Windows and macOS', 3)] },
+      { title: 'Added by you.', hint: 'These files stay where they are. You can also right-click a folder in the results, or drop it on the left.', rows: [...leftOut.map(({ c, x }) => ({ ...lock(x, 'Only in ' + c.name + ', on the ' + (c.side ? 'Reference' : 'Cleanup') + ' side' + (x in LEFT ? '' : ', from the next scan')), n: x in LEFT ? files(LEFT[x]) : '', nInk: 'var(--ink)', locked: false, mine: true, aria: 'Stop leaving out ' + x, remove: () => back(c.name, x) })), ...mine.map((m) => ({ ...lock(m.name, ''), why: RULE[kindOfRule(m.name)] + (m.n === null ? ', from the next scan' : ''), n: m.n === null ? '' : files(m.n), nInk: 'var(--ink)', locked: false, mine: true, aria: 'Stop ignoring ' + m.name, remove: () => set({ mine: mine.filter((x) => x !== m) }) }))] }
     ];
     return {
-      ignored, panel: s.panel ?? P.startPanel ?? false, openPanel: () => set({ panel: true, menu: null }), closePanel: () => set({ panel: false }), restore: () => set({ offRules: {}, mine: MINE }),
+      ignored, panel: s.panel ?? P.startPanel ?? false, openPanel: () => set({ panel: true, menu: null }), closePanel: () => set({ panel: false }), restore: () => set({ offRules: {}, mine: MINE, chosen: undefined }), sides, dropping, ignNote: ignN ? files(ignN) + ' ignored, not checked' : 'Ignored folders and files',
       draft, setDraft: (e) => set({ draft: e.target.value }), draftBad: !dv || broad, draftFade: !dv || broad ? 0.5 : 1, draftInk: broad ? RED : MUT, addDraft: () => { if (dv && !broad) set({ mine: addRule(dv), draft: '' }); },
       draftHelp: broad ? 'Too broad: this would ignore everything.' : dv ? RULE[kindOfRule(dv)] + '. Would ignore ' + hits + ' of the 10 sample files.' : 'node_modules: that name anywhere. Camera\\.thumbnails: that path anywhere. E:\\Old: only there. *.tmp: a pattern.',
       checking, checkPct: Math.floor(read / TOTAL * 100), checkW: (read / TOTAL * 100).toFixed(1) + '%', pauseLabel: s.paused ? 'Resume' : 'Pause', pause: () => { if (s.paused) this.run(); else clearInterval(this.timer); set({ paused: !s.paused, lp }); },
-      rescan: () => { set({ lp: { ski: 0, wa: 0, cam: 0, aug: 0 }, paused: false, sel }); this.run(); }, scanNote: checking ? 'Results are already usable' : 'Last scan today at 21:40',
+      rescan: () => { set({ stale: false, lp: { ski: 0, wa: 0, cam: 0, aug: 0 }, paused: false, sel }); this.run(); }, scanNote: s.stale ? 'Folders changed. Scan again to update.' : checking ? 'Results are already usable' : 'Last scan today at 21:40',
       vars: css(isDark ? DARK : LIGHT, isDark), isDark, isLight: !isDark, flip: () => set({ theme: isDark ? 'light' : 'dark' }), flipLabel: isDark ? 'Switch to light mode' : 'Switch to dark mode',
       isCmp, isDup: !isCmp, isFiles, isFolders: !isFiles, toCmp: () => set({ mode: 'cmp' }), toDup: () => set({ mode: 'dup' }), toFolders: () => set({ view: 'folders', sel }), toFiles: () => set({ view: 'files', sel }),
       cmpBg: isCmp ? on : off, dupBg: isCmp ? off : on, foldersBg: isFiles ? off : on, filesBg: isFiles ? on : off,
       headline: isCmp ? '12 files are not in Reference' : '8.9 GB can be freed', subline: checking ? num(read) + ' of ' + num(TOTAL) + ' matches read in full' + (s.paused ? ', paused' : '. What you tick goes first.') : isCmp ? '3,367 of 3,380 found, 1 could not be read. 8.9 GB can be freed.' : 'One copy of everything always stays.',
-      chips: [['all', 'All', '3,380'], ['ok', 'Safe', num(read)], ['miss', 'Missing', '12'], ['unk', 'Can’t tell', '1'], ['ign', 'Ignored', '412']].map(([k, label, n]) => ({ label, n, on: flt === k, line: flt === k ? 'var(--ink)' : 'var(--line)', pick: () => set({ flt: k }) })),
+      chips: [['all', 'All', '3,380'], ['ok', 'Safe', num(read)], ['miss', 'Missing', '12'], ['unk', 'Can’t tell', '1'], ['ign', 'Not checked', String(ignN + 3)]].map(([k, label, n]) => ({ label, n, on: flt === k, line: flt === k ? 'var(--ink)' : 'var(--line)', pick: () => set({ flt: k }) })),
       rows, groups, p, q, setQ: (e) => set({ q: e.target.value }), rule: s.rule ?? 'none', setRule,
       listNote: 'Files that exist only in Reference are not listed. ' + (isFiles ? 'Sample data, 10 of 3,380 files.' : 'Sample data, 4 files per folder at most.'),
       sortName: by('name'), sortSize: by('size'), sortDate: by('date'), sortStatus: by('status'), mName: mark('name'), mSize: mark('size'), mDate: mark('date'), mStatus: mark('status'),
       act: parts.length ? parts.join(', ') : 'Nothing selected', actNote: wait ? files(wait) + ' still to check. They move only after that.' : parts.length ? 'Nothing is deleted in Reference.' : 'Tick a folder or a file in Cleanup.',
       hasDel: nDel > 0, hasCopy: nCopy > 0, copyLabel: 'Copy ' + num(nCopy) + ' to Reference…', delLabel: 'Move ' + num(nDel) + ' to Recycle Bin…',
-      menu: m ? { on: true, canIgnore: m.side === 'Cleanup' && !!m.path, ignore: () => set({ menu: null, panel: true, mine: addRule(m.path) }), ignoreName: () => set({ menu: null, panel: true, mine: addRule(m.path.split('\\').pop()) }), everyLabel: 'Ignore every “' + (m.path ?? '').split('\\').pop() + '”', side: m.side, name: m.name, ink: m.side === 'Reference' ? BLUE : WARN, x: m.x + 'px', y: m.y + 'px' } : { on: false, canIgnore: false, ignore: null, ignoreName: null, everyLabel: '', side: '', name: '', ink: '', x: '0px', y: '0px' }, closeMenu: (e) => { e.preventDefault(); set({ menu: null }); },
+      menu: m ? { on: true, canIgnore: m.side === 'Cleanup' && inside(m.path), ignore: () => { const [name, ...sub] = m.path.slice(CL.length).split('\\'); change(leave(name, sub.join('\\'))); }, ignoreName: () => set({ menu: null, panel: true, mine: addRule(m.path.split('\\').pop()) }), everyLabel: 'Ignore every “' + (m.path ?? '').split('\\').pop() + '”', side: m.side, name: m.name, ink: m.side === 'Reference' ? BLUE : WARN, x: m.x + 'px', y: m.y + 'px' } : { on: false, canIgnore: false, ignore: null, ignoreName: null, everyLabel: '', side: '', name: '', ink: '', x: '0px', y: '0px' }, closeMenu: (e) => { e.preventDefault(); set({ menu: null }); },
       asking: (s.ask ?? P.startAsk ?? false) && nDel > 0, ask: () => set({ ask: true }), cancel: () => set({ ask: false }),
       dlgHidden: hid ? files(hid).replace(/ (files?)$/, ' hidden $1') + ' included.' : '', dlgTitle: 'Move ' + files(nDel) + ' to the Recycle Bin?', dlgFree: size(mbDel) + ' freed. Every file has an identical copy that stays.'
     };
