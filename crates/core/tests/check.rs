@@ -372,11 +372,8 @@ mod windows {
     struct Card(PathBuf);
 
     impl Card {
-        const LETTER: char = 'S';
-
-        fn new(folder: &Path, format: &str) -> Card {
-            let card = Card(folder.join(format!("{format}.vhd")));
-            let letter = Card::LETTER;
+        fn new(file: PathBuf, format: &str, letter: char) -> Card {
+            let card = Card(file);
             let (done, text) = card.diskpart(&format!(
                 "create vdisk file=\"{}\" maximum=64\nselect vdisk file=\"{0}\"\nattach vdisk\n\
                  create partition primary\nformat fs={format} quick\nassign letter={letter}\n",
@@ -400,22 +397,19 @@ mod windows {
     impl Drop for Card {
         fn drop(&mut self) {
             let file = self.0.display();
-            let (done, text) =
-                self.diskpart(&format!("select vdisk file=\"{file}\"\ndetach vdisk\n"));
-            if !done {
-                eprintln!("{text}"); // A panic here would hide why the test failed.
-            }
+            // A panic here would hide why a test failed.
+            let _ = self.diskpart(&format!("select vdisk file=\"{file}\"\ndetach vdisk\n"));
         }
     }
 
     #[test]
-    #[ignore = "needs an administrator, and the drive letter S"]
+    #[ignore = "needs an administrator, and the drive letters S and T"]
     fn the_same_file_on_a_memory_card_is_not_a_copy() {
-        for format in ["fat32", "exfat"] {
+        for (format, letter) in [("fat32", 'S'), ("exfat", 'T')] {
             let disk = Disk::new();
-            let _card = Card::new(disk.0.path(), format);
-            let photos = PathBuf::from(format!(r"{}:\photos", Card::LETTER));
-            let copies = PathBuf::from(format!(r"{}:\copies", Card::LETTER));
+            let _card = Card::new(disk.path("card.vhd"), format, letter);
+            let photos = PathBuf::from(format!(r"{letter}:\photos"));
+            let copies = PathBuf::from(format!(r"{letter}:\copies"));
             for folder in [&photos, &copies] {
                 fs::create_dir(folder).unwrap();
                 fs::write(folder.join("a.jpg"), "photo").unwrap();
