@@ -377,28 +377,34 @@ mod windows {
         fn new(folder: &Path, format: &str) -> Card {
             let card = Card(folder.join(format!("{format}.vhd")));
             let letter = Card::LETTER;
-            card.diskpart(&format!(
+            let (done, text) = card.diskpart(&format!(
                 "create vdisk file=\"{}\" maximum=64\nselect vdisk file=\"{0}\"\nattach vdisk\n\
                  create partition primary\nformat fs={format} quick\nassign letter={letter}\n",
                 card.0.display()
             ));
+            assert!(done, "{text}");
             card
         }
 
-        fn diskpart(&self, commands: &str) {
+        /// Whether it worked, and what it said.
+        fn diskpart(&self, commands: &str) -> (bool, String) {
             let script = self.0.with_extension("txt");
             fs::write(&script, commands).unwrap();
             let done = Command::new("diskpart").arg("/s").arg(&script).output();
             let done = done.unwrap();
-            let text = String::from_utf8_lossy(&done.stdout);
-            assert!(done.status.success(), "{text}");
+            let text = String::from_utf8_lossy(&done.stdout).into_owned();
+            (done.status.success(), text)
         }
     }
 
     impl Drop for Card {
         fn drop(&mut self) {
             let file = self.0.display();
-            self.diskpart(&format!("select vdisk file=\"{file}\"\ndetach vdisk\n"));
+            let (done, text) =
+                self.diskpart(&format!("select vdisk file=\"{file}\"\ndetach vdisk\n"));
+            if !done {
+                eprintln!("{text}"); // A panic here would hide why the test failed.
+            }
         }
     }
 
