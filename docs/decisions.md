@@ -1,0 +1,177 @@
+# Decisions
+
+What SleekTwin does and how it behaves, as decided before writing the app. The code follows this
+page. If they differ, one of them has to be fixed.
+
+## Purpose
+
+SleekTwin answers one question: **can I delete this folder?** It is not presented as a duplicate
+finder, even though it finds duplicates.
+
+- It works with any folder the system can open. It knows nothing about a particular cloud service.
+- The interface is in English.
+- It runs on Windows and Linux.
+
+## Cleanup and Reference
+
+| Name | Meaning | Color |
+|---|---|---|
+| **Cleanup** | The folders you would like to empty | Orange |
+| **Reference** | The folders where your files are sorted. Optional | Blue |
+
+- Each side accepts several folders.
+- Nothing is ever deleted in Reference. It may only receive copies of missing files.
+- A Reference folder placed inside a Cleanup folder is refused.
+- The app reopens the last folders used. There are no saved checks.
+
+## Answers by folder
+
+The answer is given for the largest possible folder first. It is what makes the result quick to read
+and to act on. Each file also has its own answer, visible by opening the folder or in the list.
+
+- Missing files: a folder is safe to delete when everything inside it is, wherever the copies are.
+- Duplicates: identical folders are one result. The files inside them are not listed again.
+- When a folder is only partly safe, the answers of its subfolders and files show where to look.
+
+## Two modes
+
+**Missing files**: "Is everything already in Reference?"
+
+- `Tree` and `List` show the same results in two ways.
+- Files that only exist in Reference are not listed, and a note says so.
+- Scattered files count: a Cleanup folder is safe to delete even if its files are spread over many
+  Reference folders.
+
+**Duplicates**: "What exists more than once?"
+
+- Results are groups of identical files or folders. Each copy says whether it is in Cleanup or
+  Reference.
+- The preview shows the content once, then every copy with its path and date.
+
+## Statuses
+
+| Where | Status | Meaning |
+|---|---|---|
+| Missing files | `Safe to delete` | Every file exists in Reference, and was compared in full |
+| | `Missing`, `Keep: N missing` | At least one file exists nowhere in Reference |
+| | `Checking…` | Looks identical so far, not compared in full yet |
+| | `Can't tell` | A file could not be read |
+| | `Ignored` | Left out by a rule |
+| Duplicates | `Always kept` | In Reference |
+| | `Last copy, kept` | No other copy would remain |
+| | `To Recycle Bin` | Selected for deletion |
+
+## How files are compared
+
+Names and dates never prove that two files are identical. Only the content does.
+
+1. A file whose size exists nowhere else is unique. It is not opened.
+2. Files of the same size are compared on their first and last 64 KB.
+3. Files that still look identical are read in full (BLAKE3).
+
+- Results appear after step 2, when missing files are already certain. Full reading continues in the
+  background and turns `Checking…` into `Safe to delete`, starting with the ticked items. It can be
+  paused.
+- There is no choice between a quick and a full check.
+- Results are kept in a cache. A file is read again if its path, size or dates changed.
+- Links to other folders are never followed.
+- Files that only exist online are never downloaded without asking.
+
+### Two paths, one file
+
+The same file can be reached through two paths, for example a network drive and a local folder. That
+is not a copy, and deleting one would delete both. SleekTwin compares the identity of the file on its
+disk (volume and file number), or the real path when a network drive gives no identity.
+
+Hard links are detected the same way. Deleting one of them loses nothing, but frees no space.
+
+## Deletion
+
+Deletion is written last and tested the most.
+
+- Nothing is deleted before it has been read in full.
+- Just before deleting, SleekTwin checks that both files are still there with the same size and date.
+  If the result comes from the cache, both are read again.
+- The last copy of a file can never be deleted from Duplicates.
+- Files go to the Recycle Bin.
+- Some drives have no Recycle Bin, such as most network drives and USB sticks. The confirmation says so
+  before anything happens, and shows where the files will be moved instead: a `To delete` folder next
+  to the Cleanup folder, on the same drive. It also says that space is only freed once that folder is
+  deleted by hand. Nothing is ever deleted permanently by SleekTwin.
+- The same applies to a file that the Recycle Bin refuses, for example because it is too large.
+- The confirmation says how many hidden files are included.
+- `Delete only copy…` is the one way to delete a missing file. It has its own confirmation and always
+  uses the Recycle Bin.
+- If Cleanup is inside a synced folder, a warning says that deleting there also deletes online. This
+  relies on what Windows reports, so some services and Linux are not covered.
+
+## Ignored folders and files
+
+| List | Applies to | Can be changed |
+|---|---|---|
+| **Protected**: system and program folders | Never deleted, in both modes | No |
+| **Skipped in Duplicates only**: hidden folders such as `.git`, `node_modules`, caches, recycle bins | Duplicates | Yes |
+| **System leftovers**: `Thumbs.db`, `desktop.ini`, `.DS_Store` | Never counted as missing | Yes |
+| **Added by you** | Both modes | Yes |
+
+- In Missing files, Cleanup is always checked entirely.
+- Protected paths come from the system in use. The `Windows` folder of an old computer's backup, or a
+  photo folder with that name, is not protected.
+- A folder added by hand is always scanned, whatever the rules say.
+- Ignored files are counted, can be listed, and are never moved.
+- Each default rule shows its reason in one sentence, with the number of files it ignored.
+
+One field adds a rule:
+
+| You type | It ignores |
+|---|---|
+| `node_modules` | That name, anywhere |
+| `photos/export` | That path, anywhere |
+| `E:\Old` | Only that folder |
+| `*.tmp` | Everything that matches. `*` and `?` are accepted |
+
+`/` and `\` both work. Upper and lower case are the same on Windows and different on Linux. A rule
+that would ignore everything is refused.
+
+## Where data is stored
+
+| | Windows | Linux |
+|---|---|---|
+| Settings, last folders, ignored rules | `%APPDATA%\SleekTwin` | `~/.config/sleektwin` |
+| Cache | `%LOCALAPPDATA%\SleekTwin` | `~/.cache/sleektwin` |
+
+- The cache holds the path, size, dates and fingerprint of each file. It never holds their content.
+- The cache can be deleted at any time: files are simply read again. The settings show its size and
+  offer to clear it.
+- Files that no longer exist are removed from the cache.
+- SleekTwin writes nothing in the folders it scans, except when you copy or move files there.
+
+## Hidden files
+
+- Missing files: always checked, and shown with a paler icon.
+- Duplicates: hidden folders are skipped by default.
+- A hidden copy in Reference counts, unless it is in a recycle bin.
+
+## Interface
+
+The [mockup](mockup) is the model.
+
+- The right-click menu offers `Open`, `Show in folder` and `Copy path`. On a Cleanup folder it also
+  offers `Ignore this folder` and `Ignore every "name"`.
+- The type of a file is only for display. It comes from the extension, then from the first bytes.
+- Dark mode follows the system and can be forced in the settings.
+
+## Technology
+
+- Rust, with [GPUI](https://crates.io/crates/gpui) and [GPUI Kit](https://crates.io/crates/gpui-kit)
+  for the interface.
+- The look is inspired by [Arke](https://github.com/Koimsurai/Arke). Ideas only: no code is copied.
+- License: GPL-3.0. Modified versions must use another name and logo, so that nobody mistakes them for
+  SleekTwin.
+
+## Versions
+
+- **First version**: both modes, ignored files, CSV export, copy of missing files to Reference, and
+  deletion.
+- **Later**: similar images, and maybe macOS.
+- **Not planned for now**: a mirror or sync mode.

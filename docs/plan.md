@@ -1,0 +1,32 @@
+# Plan
+
+## Steps up to the first version
+
+Each step is made of small pull requests. The order puts the engine first, and deletion last.
+
+| Step | Pull requests |
+|---|---|
+| 0. Project | Documentation, empty window, automatic checks |
+| 1. Engine, with a command line | Comparison, then the cache, then ignored files. Nothing can be deleted |
+| 2. Missing files window | Results, then preview and right-click menu, then background checking |
+| 3. Duplicates | Duplicates window, then the window for ignored folders and files |
+| 4. Actions | CSV export and copy of missing files, then deletion |
+| 5. First release | Portable app, installer, screenshots |
+
+## How changes are made
+
+- One pull request per subject, and one per fix.
+- The title and description are in English and say what it does, how to try it, and what is not
+  included. They must make sense without reading the code.
+- Checks must pass on Windows and Linux before merging. Pull requests are squashed.
+- Every rule in [decisions.md](decisions.md) that protects files comes with tests. Deletion comes
+  last and gets the most.
+- When a decision changes, `decisions.md` changes in the same pull request.
+
+## Dependencies
+
+`Cargo.lock` is not edited by hand. When a `Cargo.toml` changes on a branch, the
+`Update Cargo.lock` job commits the new version to that branch.
+
+GitHub does not start the checks for a commit made by a job, so push the change to `Cargo.toml`
+first, wait for that commit, then push the rest.
