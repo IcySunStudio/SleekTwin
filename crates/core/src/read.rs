@@ -1,0 +1,140 @@
+//! Reads files and computes the fingerprint (BLAKE3) of their content, several at the same time.
+
+use std::fs::File;
+use std::io::{self, Read, Seek, SeekFrom};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::mpsc;
+
+use crate::identity::{Identity, identify};
+use crate::list::Found;
+use crate::{Error, Phase, Progress};
+
+pub type Hash = [u8; 32];
+
+/// Two files that differ usually differ in these first or last bytes.
+const END: u64 = 64 * 1024;
+const BUFFER: usize = 1024 * 1024;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    /// The start and the end. For a small file, that is everything.
+    Ends,
+    Whole,
+}
+
+impl Part {
+    /// Whether reading this part of a file of this size reads all of it.
+    pub fn is_whole(self, size: u64) -> bool {
+        self == Part::Whole || size <= 2 * END
+    }
+
+    fn bytes(self, size: u64) -> u64 {
+        if self.is_whole(size) { size } else { 2 * END }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Content {
+    pub hash: Hash,
+    pub identity: Identity,
+}
+
+/// Reads the files, and returns the results in the same order. A file that cannot be read, or that
+/// changes while it is read, gives the reason instead.
+pub fn read_all(
+    files: &[&Found],
+    part: Part,
+    threads: usize,
+    progress: &Progress,
+) -> Result<Vec<Result<Content, String>>, Error> {
+    let phase = match part {
+        Part::Ends => Phase::Comparing,
+        Part::Whole => Phase::Confirming,
+    };
+    let bytes = files.iter().map(|f| part.bytes(f.size)).sum();
+    progress.start(phase, files.len() as u64, bytes);
+
+    // One at a time is for hard disks: follow the folders, so that the disk head moves less. Otherwise
+    // start with the largest, so that a long video does not finish alone.
+    let mut order: Vec<usize> = (0..files.len()).collect();
+    if threads > 1 {
+        order.sort_by_key(|&i| std::cmp::Reverse(part.bytes(files[i].size)));
+    } else {
+        order.sort_by_key(|&i| &files[i].path);
+    }
+
+    let next = AtomicUsize::new(0);
+    let (sender, receiver) = mpsc::channel();
+    let mut contents: Vec<_> = (0..files.len())
+        .map(|_| Err("not read".to_string()))
+        .collect();
+    std::thread::scope(|scope| {
+        for _ in 0..threads.clamp(1, files.len().max(1)) {
+            let (sender, order, next) = (sender.clone(), &order, &next);
+            scope.spawn(move || {
+                let mut buffer = vec![0; BUFFER];
+                while let Some(&i) = order.get(next.fetch_add(1, Relaxed)) {
+                    let content = read(files[i], part, &mut buffer, progress);
+                    if progress.is_cancelled() {
+                        break;
+                    }
+                    progress.files_done.fetch_add(1, Relaxed);
+                    let _ = sender.send((i, content.map_err(|e| e.to_string())));
+                }
+            });
+        }
+        drop(sender);
+        for (i, content) in receiver {
+            contents[i] = content;
+        }
+    });
+    progress.stop_if_cancelled()?;
+    Ok(contents)
+}
+
+fn read(found: &Found, part: Part, buffer: &mut [u8], progress: &Progress) -> io::Result<Content> {
+    let changed = || io::Error::other("changed during the check");
+    if found.online_only {
+        return Err(io::Error::other("only online, not downloaded"));
+    }
+    let mut file = File::open(&found.path)?;
+    let identity = identify(&file)?;
+    if identity.stamp.size != found.size {
+        return Err(changed());
+    }
+
+    let mut hasher = blake3::Hasher::new();
+    let mut read = 0;
+    let mut feed = |file: &mut File, limit: u64| -> io::Result<()> {
+        let mut file = file.take(limit);
+        loop {
+            if progress.is_cancelled() {
+                return Err(io::Error::other("cancelled"));
+            }
+            let n = match file.read(buffer) {
+                Ok(0) => return Ok(()),
+                Ok(n) => n,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            };
+            hasher.update(&buffer[..n]);
+            read += n as u64;
+            progress.bytes_done.fetch_add(n as u64, Relaxed);
+        }
+    };
+    if part.is_whole(found.size) {
+        feed(&mut file, u64::MAX)?;
+    } else {
+        feed(&mut file, END)?;
+        file.seek(SeekFrom::Start(found.size - END))?;
+        feed(&mut file, END)?;
+    }
+
+    if read != part.bytes(found.size) || identify(&file)?.stamp != identity.stamp {
+        return Err(changed());
+    }
+    Ok(Content {
+        hash: *hasher.finalize().as_bytes(),
+        identity,
+    })
+}

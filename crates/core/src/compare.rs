@@ -1,0 +1,182 @@
+use std::collections::{HashMap, HashSet};
+use std::hash::Hash as Key;
+use std::path::{Path, PathBuf};
+
+use crate::identity::is_same_place;
+use crate::list::{Found, Listing, Problem, Side, list};
+use crate::read::{Content, Hash, Part, read_all};
+use crate::report::{FileResult, Report, Status};
+use crate::{Error, Options, Progress, display_path};
+
+/// Looks in Reference for every file of Cleanup.
+pub fn check(options: &Options, progress: &Progress) -> Result<Report, Error> {
+    let cleanup = resolve(&options.cleanup)?;
+    let reference = resolve(&options.reference)?;
+    // The other way round is fine: a backup kept inside the sorted folders is left out of Reference.
+    for folder in &reference {
+        if let Some(outer) = cleanup.iter().find(|c| folder.starts_with(c)) {
+            let why = if folder == outer {
+                "this folder is in both Cleanup and Reference".to_string()
+            } else {
+                let outer = display_path(outer);
+                format!("this Reference folder is inside {outer}, so it would be deleted with it")
+            };
+            return Err(Error::Folder(folder.clone(), why));
+        }
+    }
+
+    let ours = list(&cleanup, Side::Cleanup, progress)?;
+    let theirs = list(&reference, Side::Reference { cleanup: &cleanup }, progress)?;
+    let reference_files = theirs.files.len();
+    let search = Search::new(&ours.files, theirs, options.threads, progress)?;
+
+    let mut files: Vec<FileResult> = Vec::with_capacity(ours.files.len() + ours.problems.len());
+    files.extend(ours.files.iter().enumerate().map(|(i, file)| FileResult {
+        path: file.path.clone(),
+        size: file.size,
+        status: search.status(i, file),
+    }));
+    files.extend(ours.problems.into_iter().map(|problem| FileResult {
+        path: problem.path,
+        size: 0,
+        status: Status::CantTell(problem.reason),
+    }));
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+
+    Ok(Report {
+        cleanup,
+        files,
+        reference_files,
+        reference_problems: search.problems,
+    })
+}
+
+/// The real paths, without the folders that are inside another one of the list.
+fn resolve(folders: &[PathBuf]) -> Result<Vec<PathBuf>, Error> {
+    let mut paths = Vec::new();
+    for folder in folders {
+        let path = folder
+            .canonicalize()
+            .map_err(|e| Error::Folder(folder.clone(), e.to_string()))?;
+        if !path.is_dir() {
+            return Err(Error::Folder(path, "this is not a folder".into()));
+        }
+        paths.push(path);
+    }
+    paths.sort();
+    paths.dedup();
+    let all = paths.clone();
+    paths.retain(|p| !all.iter().any(|other| p != other && p.starts_with(other)));
+    Ok(paths)
+}
+
+struct Search {
+    /// What was read of each Cleanup file, up to the point where the answer is known.
+    ours: HashMap<usize, Result<Content, String>>,
+    /// The Reference files read in full, by content.
+    copies: HashMap<(u64, Hash), Vec<(PathBuf, Content)>>,
+    /// Reference files that could not be read, by size.
+    unread: HashMap<u64, PathBuf>,
+    problems: Vec<Problem>,
+}
+
+impl Search {
+    fn new(
+        ours: &[Found],
+        theirs: Listing,
+        threads: usize,
+        progress: &Progress,
+    ) -> Result<Search, Error> {
+        let mut search = Search {
+            ours: HashMap::new(),
+            copies: HashMap::new(),
+            unread: HashMap::new(),
+            problems: theirs.problems,
+        };
+        let theirs = &theirs.files;
+
+        // Only files of the same size can be identical.
+        let sizes = |files: &[Found]| {
+            let files = files.iter().enumerate().filter(|(_, f)| f.size > 0);
+            files.map(|(i, f)| (f.size, i)).collect()
+        };
+        let (mut left, mut right) = in_both(sizes(ours), sizes(theirs));
+
+        // Then compare the start and the end, and read in full only what still looks identical.
+        for part in [Part::Ends, Part::Whole] {
+            let files = left.iter().map(|&i| &ours[i]);
+            let files: Vec<&Found> = files.chain(right.iter().map(|&i| &theirs[i])).collect();
+            let mut contents = read_all(&files, part, threads, progress)?.into_iter();
+
+            let mut our_keys = Vec::new();
+            for (&i, content) in left.iter().zip(contents.by_ref()) {
+                if let Ok(content) = &content
+                    && !part.is_whole(ours[i].size)
+                {
+                    our_keys.push(((ours[i].size, content.hash), i));
+                }
+                search.ours.insert(i, content);
+            }
+            let mut their_keys = Vec::new();
+            for (&i, content) in right.iter().zip(contents) {
+                let file = &theirs[i];
+                match content {
+                    Ok(content) if part.is_whole(file.size) => {
+                        let copies = search.copies.entry((file.size, content.hash));
+                        copies.or_default().push((file.path.clone(), content));
+                    }
+                    Ok(content) => their_keys.push(((file.size, content.hash), i)),
+                    Err(reason) => {
+                        search.unread.insert(file.size, file.path.clone());
+                        let path = file.path.clone();
+                        search.problems.push(Problem { path, reason });
+                    }
+                }
+            }
+            (left, right) = in_both(our_keys, their_keys);
+        }
+        Ok(search)
+    }
+
+    fn status(&self, i: usize, file: &Found) -> Status {
+        if file.size == 0 {
+            return Status::Empty;
+        }
+        let content = match self.ours.get(&i) {
+            Some(Ok(content)) => content,
+            Some(Err(reason)) => return Status::CantTell(reason.clone()),
+            None => return Status::Missing,
+        };
+        let same = |path: &Path, theirs: &Content| {
+            is_same_place((&file.path, &content.identity), (path, &theirs.identity))
+        };
+        let copies = self.copies.get(&(file.size, content.hash));
+        let copies = copies.map_or(&[][..], Vec::as_slice);
+        if let Some((path, _)) = copies.iter().find(|(path, theirs)| !same(path, theirs)) {
+            return Status::Safe(path.clone());
+        }
+        if let Some((path, _)) = copies.first() {
+            return Status::SameFile(path.clone());
+        }
+        if let Some(path) = self.unread.get(&file.size) {
+            let path = display_path(path);
+            return Status::CantTell(format!(
+                "it could be this one, which cannot be read: {path}"
+            ));
+        }
+        Status::Missing
+    }
+}
+
+/// Keeps the files whose key exists on both sides.
+fn in_both<K: Key + Eq + Copy>(
+    left: Vec<(K, usize)>,
+    right: Vec<(K, usize)>,
+) -> (Vec<usize>, Vec<usize>) {
+    let keep = |files: &[(K, usize)], other: &[(K, usize)]| {
+        let keys: HashSet<K> = other.iter().map(|&(key, _)| key).collect();
+        let files = files.iter().filter(|(key, _)| keys.contains(key));
+        files.map(|&(_, i)| i).collect()
+    };
+    (keep(&left, &right), keep(&right, &left))
+}
