@@ -4,7 +4,7 @@ mod details;
 mod folders;
 mod picture;
 mod rows;
-mod scan;
+pub mod scan;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable, TitleBar};
@@ -13,6 +13,7 @@ use gpui_kit::*;
 
 use crate::colors::{Colors, START_OVER};
 use crate::panels::Panel;
+use crate::results::Results;
 use crate::session::Side;
 use crate::window::{MainWindow, Toast};
 
@@ -171,13 +172,18 @@ impl MainWindow {
             }
             (None, None, None) if self.last_scan.is_some() => (
                 "The folders have changed".into(),
-                "Scan again to see what is safe to delete. Files already read are not read again."
-                    .into(),
+                "Scan to see what is safe to delete. Files already read are not read again.".into(),
             ),
             (None, None, None) => (
                 "Ready to scan".into(),
                 "Nothing is changed or deleted by a scan.".into(),
             ),
+        };
+        let paused_at = self.results.as_ref().and_then(Results::paused_at);
+        let band = match &self.scan {
+            Some(scan) if scan.has_results => Some((scan.share_done(), colors.ring)),
+            Some(_) => paused_at.map(|done| (done, colors.ring)),
+            None => paused_at.map(|done| (done, colors.control_line)),
         };
         div()
             .flex_shrink_0()
@@ -214,10 +220,7 @@ impl MainWindow {
                     .h(px(1.))
                     .bg(colors.line)
                     // Over the space above, so that nothing moves when it goes away.
-                    .when_some(self.scan.as_ref(), |this, scan| {
-                        let band = self.results.as_ref().map(|_| scan::band(scan, colors));
-                        this.children(band)
-                    }),
+                    .children(band.map(|(done, color)| scan::band(done, color))),
             )
     }
 

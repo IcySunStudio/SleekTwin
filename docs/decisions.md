@@ -250,8 +250,21 @@ The [mockup](mockup) is the model.
   for both.
 - Files are read folder after folder, so that the answers of the folders come one after the other. The rows
   stay in the same order until the end of the scan. Only their answers change.
-- `Stop` takes the place of `Scan`. What is already known stays, and the rest is `Not checked`. The next
-  scan does not read again what was read.
+- One button starts and stops the scan. It is always at the same place, and its name follows what is on
+  screen:
+
+  | On screen | Button |
+  |---|---|
+  | No results | `Scan` |
+  | A scan, without results yet | `Stop` |
+  | A scan, with results | `Pause` |
+  | A paused scan | `Resume` |
+  | A finished scan | `Scan again` |
+
+- After `Pause`, what is already known stays, and the rest is `Not checked`.
+- `Resume` first looks for what has changed in the folders. The results stay on screen in the meantime.
+  Files already read are not read again, even if the app was closed since.
+- A file ignored during the pause is not read.
 
 | Key | Action |
 |---|---|
