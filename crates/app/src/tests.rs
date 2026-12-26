@@ -7,8 +7,8 @@ use gpui_kit::component::ActiveTheme;
 use gpui_kit::test::TestWindowExt;
 // Named imports: a glob would bring in GPUI's `test`, which hides the standard one it expands to.
 use gpui_kit::{
-    ElementId, Entity, ExternalPaths, FileDropEvent, PlatformInput, TestAppContext,
-    VisualTestContext,
+    ElementId, Entity, ExternalPaths, FileDropEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, PlatformInput, Point, TestAppContext, VisualTestContext, point, px, size,
 };
 use tempfile::TempDir;
 
@@ -111,6 +111,46 @@ impl App<'_> {
             .cx
             .update(|window, _| window.find(id).bounds().center());
         self.send(FileDropEvent::Submit { position });
+    }
+
+    fn mouse(&mut self, event: PlatformInput) {
+        self.cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.dispatch_event(event, cx);
+            window.render_frame(cx);
+        });
+        self.cx.run_until_parked();
+    }
+
+    /// Takes the edge of a side with the mouse, and leaves it further.
+    fn pull(&mut self, from: Point<Pixels>, by: f32, click_count: usize) {
+        self.mouse(PlatformInput::MouseDown(MouseDownEvent {
+            button: MouseButton::Left,
+            position: from,
+            click_count,
+            ..MouseDownEvent::default()
+        }));
+        let to = from + point(px(by), px(0.));
+        self.mouse(PlatformInput::MouseMove(MouseMoveEvent {
+            position: to,
+            pressed_button: Some(MouseButton::Left),
+            ..MouseMoveEvent::default()
+        }));
+        self.mouse(PlatformInput::MouseUp(MouseUpEvent {
+            button: MouseButton::Left,
+            position: to,
+            click_count,
+            ..MouseUpEvent::default()
+        }));
+    }
+
+    /// The widths of the two sides.
+    fn sides(&mut self) -> (f32, Option<f32>) {
+        let window = self.window.clone();
+        self.cx.update(|w, cx| {
+            let layout = window.read(cx).layout(w);
+            (layout.left, layout.right)
+        })
     }
 
     fn shows(&mut self, id: impl Into<ElementId>) -> bool {
@@ -398,4 +438,49 @@ fn light_and_dark(cx: &mut TestAppContext) {
     assert_ne!(is_dark(&mut app), before);
     app.click("colors");
     assert_eq!(is_dark(&mut app), before);
+}
+
+#[gpui_kit::test]
+fn the_other_copies_of_a_file(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.cx.simulate_resize(size(px(1440.), px(860.)));
+    for i in 0..6 {
+        fs::write(app.path("Photos").join(format!("copy {i}.jpg")), "sorted").unwrap();
+    }
+    app.drop_on("cleanup", &["Phone"]);
+    app.drop_on("reference", &["Photos"]);
+    app.click("scan");
+    app.click("as-list");
+    assert!(!app.shows("other-copies"), "a missing file has no copy");
+
+    app.press("end");
+    assert_eq!(app.selected(), "d.jpg");
+    // One copy is above the list, and three are in it.
+    assert!(app.shows(("show-copy", 2_usize)) && !app.shows(("show-copy", 3_usize)));
+    app.click("show-all-copies");
+    assert!(app.shows(("show-copy", 5_usize)) && !app.shows(("show-copy", 6_usize)));
+    assert!(!app.shows("show-all-copies"));
+    // Only for this file.
+    app.press("up");
+    assert!(app.shows("show-all-copies"));
+}
+
+#[gpui_kit::test]
+fn the_sides_can_be_resized(cx: &mut TestAppContext) {
+    let mut app = App::with_results(cx);
+    app.cx.simulate_resize(size(px(1440.), px(860.)));
+    assert_eq!(app.sides(), (280., Some(320.)));
+    let (left, right) = (point(px(280.), px(400.)), point(px(1120.), px(400.)));
+    app.pull(left, 30., 1);
+    app.pull(right, -50., 1);
+    assert_eq!(app.sides(), (310., Some(370.)));
+    // The mouse is free again.
+    app.mouse(PlatformInput::MouseMove(MouseMoveEvent {
+        position: left,
+        ..MouseMoveEvent::default()
+    }));
+    assert_eq!(app.sides(), (310., Some(370.)));
+    // A double click goes back to the usual width.
+    app.pull(point(px(310.), px(400.)), 0., 2);
+    assert_eq!(app.sides(), (280., Some(370.)));
 }

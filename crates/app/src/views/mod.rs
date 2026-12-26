@@ -14,15 +14,14 @@ use sleektwin_core::Phase;
 use sleektwin_core::text::{files, number, size};
 
 use crate::colors::{Colors, START_OVER};
+use crate::panels::Panel;
 use crate::session::Side;
 use crate::window::{MainWindow, Scan, Toast};
-
-const LEFT: Pixels = px(248.);
 
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = Colors::of(cx);
-        let width = window.viewport_size().width;
+        let layout = self.layout(window);
         div()
             .id("main")
             .test_support()
@@ -37,13 +36,20 @@ impl Render for MainWindow {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.press(&event.keystroke, window, cx);
             }))
-            .child(self.title_bar(&colors, cx))
+            // Here, because the mouse can go faster than the side it moves.
+            .on_mouse_move(cx.listener(|this, event, window, cx| this.resize(event, window, cx)))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.stop_resizing(cx)),
+            )
+            .child(self.title_bar(layout.left, &colors, cx))
             .child(
                 div()
                     .flex_1()
                     .min_h_0()
+                    .relative()
                     .flex()
-                    .child(self.folders(&colors, cx))
+                    .child(self.folders(layout.left, &colors, cx))
                     .child(
                         div()
                             .flex_1()
@@ -56,17 +62,50 @@ impl Render for MainWindow {
                             .child(self.headline(&colors, cx))
                             .child(match (&self.scan, &self.results) {
                                 (Some(scan), _) => steps(scan_steps(scan), &colors),
-                                (None, Some(_)) => self.results(width, &colors, cx),
+                                (None, Some(_)) => self.results(layout, &colors, cx),
                                 (None, None) => self.start(&colors),
                             })
                             .children(self.toast.as_ref().map(|t| toast(t, &colors, cx))),
+                    )
+                    .child(
+                        self.edge(Panel::Left, &colors, cx)
+                            .left(px(layout.left - 4.)),
                     ),
             )
     }
 }
 
 impl MainWindow {
-    fn title_bar(&self, colors: &Colors, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Where the mouse can take a side to change its width.
+    fn edge(&self, panel: Panel, colors: &Colors, cx: &mut Context<Self>) -> Stateful<Div> {
+        let id = match panel {
+            Panel::Left => "resize-left",
+            Panel::Right => "resize-right",
+        };
+        let is_moving = self.resizing.is_some_and(|moving| moving.panel == panel);
+        let line = div().w(px(2.)).h_full().mx_auto();
+        div()
+            .id(id)
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .w(px(8.))
+            .occlude()
+            .cursor_col_resize()
+            .group(id)
+            .child(match is_moving {
+                true => line.bg(colors.ring),
+                false => line.group_hover(id, |line| line.bg(colors.control_line)),
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event, window, cx| {
+                    this.start_resizing(panel, event, window, cx);
+                }),
+            )
+    }
+
+    fn title_bar(&self, left: f32, colors: &Colors, cx: &mut Context<Self>) -> impl IntoElement {
         let (icon, hint) = match cx.theme().is_dark() {
             true => (IconName::Sun, "Light colors"),
             false => (IconName::Moon, "Dark colors"),
@@ -78,7 +117,7 @@ impl MainWindow {
             .border_color(colors.chrome)
             .child(
                 div()
-                    .w(LEFT - px(24.))
+                    .w(px(left - 24.))
                     .flex()
                     .items_center()
                     .justify_between()

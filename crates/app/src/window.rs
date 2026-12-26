@@ -14,6 +14,7 @@ use jiff::ZonedDateTime;
 use sleektwin_core::{Error, Options, Progress, Rule, check};
 
 use crate::colors;
+use crate::panels::{Layout, Panel, Widths};
 use crate::results::{Filter, Item, Results, Row, Sort, View};
 use crate::session::{Effect, How, Place, Session, Side, name};
 use crate::store::{Settings, Store};
@@ -40,6 +41,10 @@ pub struct MainWindow {
     /// The window itself, for the keyboard.
     pub focus: FocusHandle,
     pub list: UniformListScrollHandle,
+    /// The file with the whole list of its copies on screen.
+    pub all_copies_of: Option<Item>,
+    pub widths: Widths,
+    pub resizing: Option<Resizing>,
     /// The folders opened without any filter, while there is one.
     opened: HashMap<usize, bool>,
     undo: Vec<Undo>,
@@ -68,6 +73,14 @@ pub struct Toast {
     _hide: Option<Task<()>>,
 }
 
+/// The side that the mouse is making larger or smaller.
+#[derive(Clone, Copy)]
+pub struct Resizing {
+    pub panel: Panel,
+    mouse: Pixels,
+    width: f32,
+}
+
 pub struct Dropping {
     pub side: Side,
     pub paths: ExternalPaths,
@@ -76,7 +89,11 @@ pub struct Dropping {
 
 impl MainWindow {
     pub fn new(store: Store, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let Settings { dark, session } = store.load();
+        let Settings {
+            dark,
+            widths,
+            session,
+        } = store.load();
         colors::apply(dark, window, cx);
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("Filter by name"));
         let focus = cx.focus_handle();
@@ -108,6 +125,9 @@ impl MainWindow {
             name,
             focus,
             list: UniformListScrollHandle::new(),
+            all_copies_of: None,
+            widths,
+            resizing: None,
             opened: HashMap::new(),
             undo: Vec::new(),
             dark,
@@ -634,6 +654,60 @@ impl MainWindow {
         }
     }
 
+    // The two sides.
+
+    pub fn layout(&self, window: &Window) -> Layout {
+        self.widths.layout(inner_width(window))
+    }
+
+    pub fn start_resizing(
+        &mut self,
+        panel: Panel,
+        event: &MouseDownEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.click_count == 2 {
+            self.widths.reset(panel);
+            self.save(cx);
+            return cx.notify();
+        }
+        let layout = self.layout(window);
+        self.resizing = Some(Resizing {
+            panel,
+            mouse: event.position.x,
+            width: match panel {
+                Panel::Left => layout.left,
+                Panel::Right => layout.right.unwrap_or_default(),
+            },
+        });
+        cx.notify();
+    }
+
+    pub fn resize(&mut self, event: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
+        let Some(from) = self.resizing else {
+            return;
+        };
+        if event.pressed_button != Some(MouseButton::Left) {
+            // The button was released outside the window.
+            return self.stop_resizing(cx);
+        }
+        let moved = f32::from(event.position.x - from.mouse);
+        let width = match from.panel {
+            Panel::Left => from.width + moved,
+            Panel::Right => from.width - moved,
+        };
+        self.widths.resize(from.panel, width, inner_width(window));
+        cx.notify();
+    }
+
+    pub fn stop_resizing(&mut self, cx: &mut Context<Self>) {
+        if self.resizing.take().is_some() {
+            self.save(cx);
+            cx.notify();
+        }
+    }
+
     // The rest.
 
     fn show_toast(
@@ -680,6 +754,7 @@ impl MainWindow {
     fn save(&mut self, cx: &mut Context<Self>) {
         let settings = Settings {
             dark: self.dark,
+            widths: self.widths,
             session: self.session.clone(),
         };
         if let Err(error) = self.store.save(&settings) {
@@ -711,9 +786,19 @@ fn scan(
     Ok((session, results))
 }
 
+/// Without the shadow that the app draws around itself on Linux.
+fn inner_width(window: &Window) -> f32 {
+    let is_alone = !window.is_maximized() && !window.is_fullscreen();
+    let shadow = match window.window_decorations() {
+        Decorations::Client { .. } if is_alone => window.client_inset().unwrap_or_default(),
+        _ => px(0.),
+    };
+    f32::from(window.viewport_size().width - shadow * 2.)
+}
+
 fn options(cx: &App) -> WindowOptions {
     WindowOptions {
-        window_bounds: Some(WindowBounds::centered(None, size(px(1360.), px(860.)), cx)),
+        window_bounds: Some(WindowBounds::centered(None, size(px(1440.), px(860.)), cx)),
         window_min_size: Some(size(px(960.), px(600.))),
         titlebar: Some(TitlebarOptions {
             title: Some(TITLE.into()),
