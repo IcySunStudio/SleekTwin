@@ -162,6 +162,9 @@ fn font(cx: &App) -> Option<SharedString> {
 /// The icons of the components, and a few of our own.
 pub struct Icons;
 
+// These are not used by the components.
+gpui_kit::assets::icon_assets!(MoreIcons, [Archive, Film, Image, Music]);
+
 pub const FOLDER: &str = "app/folder.svg";
 pub const START_OVER: &str = "app/start-over.svg";
 pub const TREE: &str = "app/tree.svg";
@@ -172,7 +175,10 @@ impl AssetSource for Icons {
             FOLDER => Ok(Some(include_bytes!("../assets/folder.svg").into())),
             START_OVER => Ok(Some(include_bytes!("../assets/start-over.svg").into())),
             TREE => Ok(Some(include_bytes!("../assets/tree.svg").into())),
-            _ => gpui_kit::assets::Assets.load(path),
+            _ => match MoreIcons.load(path)? {
+                Some(icon) => Ok(Some(icon)),
+                None => gpui_kit::assets::Assets.load(path),
+            },
         }
     }
 

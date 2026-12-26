@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering::Relaxed};
 pub use compare::check;
 pub use folders::{cache_folder, create_private, settings_folder};
 pub use ignore::Rule;
-pub use list::Problem;
+pub use list::{Problem, is_online_only};
 pub use report::{Answer, Copies, FileResult, Report, Status, Totals};
 
 pub struct Options {
