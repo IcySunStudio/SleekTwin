@@ -249,7 +249,7 @@ The [mockup](mockup) is the model.
 - The filter `Checking` takes the place of `Can't tell` during the scan, because a small window has no room
   for both.
 - Files are read folder after folder, so that the answers of the folders come one after the other. The rows
-  stay in the same order until the end of the scan. Only their answers change.
+  stay in the same order until the scan ends or is paused. Only their answers change.
 - One button starts and stops the scan. It is always at the same place, and its name follows what is on
   screen:
 
