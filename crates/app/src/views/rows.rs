@@ -1,6 +1,7 @@
 //! The results: the filters, the columns and the rows.
 
 use std::ops::Range;
+use std::path::Path;
 use std::slice::from_ref;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -17,8 +18,9 @@ use sleektwin_core::text::{number, several, size};
 use super::button;
 use super::folders::{icon, small};
 use crate::colors::{Colors, FOLDER, TREE};
+use crate::kind::Kind;
 use crate::panels::{Layout, Panel};
-use crate::results::{Filter, Item, Row, Sort, before, place};
+use crate::results::{Filter, Item, Row, Sort, Tone, before, place};
 use crate::session::{Side, name};
 use crate::window::MainWindow;
 
@@ -26,7 +28,13 @@ use crate::window::MainWindow;
 const ROW: Pixels = px(48.);
 
 impl MainWindow {
-    pub fn results(&self, layout: Layout, colors: &Colors, cx: &mut Context<Self>) -> AnyElement {
+    pub fn results(
+        &self,
+        layout: Layout,
+        window: &Window,
+        colors: &Colors,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let with_date = layout.with_dates;
         div()
             .flex_1()
@@ -47,7 +55,7 @@ impl MainWindow {
             )
             .when_some(layout.right, |this, width| {
                 let edge = self.edge(Panel::Right, colors, cx);
-                this.child(self.details(width, colors, cx))
+                this.child(self.details(width, window, colors, cx))
                     .child(edge.right(px(width - 4.)))
             })
             .into_any_element()
@@ -254,7 +262,6 @@ impl MainWindow {
             }
         };
         let is_hidden = name(path).starts_with('.');
-        let (ink, soft) = colors.tone(tone);
         let arrow = match (item, is_open) {
             (Item::File(_), _) => None,
             (Item::Folder(_), true) => Some(IconName::ChevronDown),
@@ -295,7 +302,7 @@ impl MainWindow {
                     .when(is_hidden, |this| this.opacity(0.45))
                     .child(match item {
                         Item::Folder(_) => icon(FOLDER, colors.orange).into_any_element(),
-                        Item::File(_) => file_icon(colors).into_any_element(),
+                        Item::File(_) => file_icon(path, colors).into_any_element(),
                     }),
             )
             .child(two_lines(
@@ -339,17 +346,7 @@ impl MainWindow {
                 .into_any_element()
             }
         };
-        let pill = div().flex().child(
-            div()
-                .px(px(8.))
-                .py(px(2.))
-                .rounded(px(6.))
-                .bg(soft)
-                .text_color(ink)
-                .font_weight(FontWeight::MEDIUM)
-                .whitespace_nowrap()
-                .child(answer),
-        );
+        let pill = div().flex().child(pill(answer, tone, colors));
         let window = cx.entity();
         Some(
             div()
@@ -557,10 +554,25 @@ fn two_lines(
         })
 }
 
-pub fn file_icon(colors: &Colors) -> Icon {
-    Icon::new(IconName::File)
+pub fn file_icon(path: &Path, colors: &Colors) -> Icon {
+    Icon::empty()
+        .path(Kind::of(path).icon())
         .size(px(17.))
         .text_color(colors.gray_ink)
+}
+
+/// The answer for a file or a folder.
+pub fn pill(answer: String, tone: Tone, colors: &Colors) -> Div {
+    let (ink, soft) = colors.tone(tone);
+    div()
+        .px(px(8.))
+        .py(px(2.))
+        .rounded(px(6.))
+        .bg(soft)
+        .text_color(ink)
+        .font_weight(FontWeight::MEDIUM)
+        .whitespace_nowrap()
+        .child(answer)
 }
 
 /// In the time zone of the computer.
