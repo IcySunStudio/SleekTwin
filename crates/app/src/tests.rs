@@ -21,7 +21,7 @@ use crate::preview::Preview;
 use crate::results::{Filter, Item, Results};
 use crate::session::{Side, name};
 use crate::store::Store;
-use crate::window::{MainWindow, Message};
+use crate::window::{MainWindow, Message, ScanAction};
 
 struct App<'a> {
     disk: TempDir,
@@ -543,7 +543,7 @@ fn slow_scan(app: &mut App) -> (Sender<Message>, Results, Vec<(usize, Status)>) 
         threads: 1,
         cache: None,
     };
-    let session = app.read(|w| w.session.clone());
+    let session = app.read(|w| w.folders_to_scan().clone());
     let (mut first, mut after) = (None, Vec::new());
     let end = watch(&options, &Progress::default(), |news| match news {
         News::First(report) => first = Some(Results::first(session.clone(), report)),
@@ -563,11 +563,17 @@ fn slow_scan(app: &mut App) -> (Sender<Message>, Results, Vec<(usize, Status)>) 
 
 /// With a video that has to be read in full. Everything else is known at once.
 fn app_with_video(cx: &mut TestAppContext) -> App<'_> {
+    app_with_videos(cx, &["v.mp4"])
+}
+
+fn app_with_videos<'a>(cx: &'a mut TestAppContext, videos: &[&str]) -> App<'a> {
     let mut app = App::open(cx);
-    for path in ["Phone/Videos/v.mp4", "Photos/2026/v.mp4"] {
-        let path = app.path(path);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, vec![7; 300_000]).unwrap();
+    for (i, video) in videos.iter().enumerate() {
+        for folder in ["Phone/Videos", "Photos/2026"] {
+            let folder = app.path(folder);
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join(video), vec![i as u8; 300_000]).unwrap();
+        }
     }
     app.drop_on("cleanup", &["Phone"]);
     app.drop_on("reference", &["Photos"]);
@@ -576,10 +582,22 @@ fn app_with_video(cx: &mut TestAppContext) -> App<'_> {
 
 impl App<'_> {
     fn begins(&mut self, tell: &Sender<Message>, results: Results) {
-        let session = self.read(|w| w.session.clone());
+        let session = self.read(|w| w.folders_to_scan().clone());
         let first = Message::First(Box::new((session, results)));
         tell.send(first).unwrap();
         self.wait(100);
+    }
+
+    /// The line under the title.
+    fn note(&mut self) -> String {
+        self.read(|w| match &w.scan {
+            Some(scan) => crate::views::scan::note(scan),
+            None => w.results.as_ref().unwrap().headline().1,
+        })
+    }
+
+    fn action(&mut self) -> ScanAction {
+        self.read(MainWindow::scan_action)
     }
 
     /// What the row of a folder or of a file says.
@@ -599,9 +617,10 @@ fn the_missing_files_can_be_sorted_out_during_the_scan(cx: &mut TestAppContext) 
     let (tell, results, after) = slow_scan(&mut app);
     app.wait(1000);
     assert!(app.shows("scanning") && app.shows("stop") && !app.shows("scan"));
+    assert_eq!(app.action(), ScanAction::Stop);
 
     app.begins(&tell, results);
-    assert!(!app.shows("scanning") && app.shows("stop"));
+    assert!(!app.shows("scanning") && app.shows("pause") && !app.shows("stop"));
     let expected = "2 files are not in Reference so far";
     assert_eq!(app.headline().unwrap(), expected);
     let rows = ["Phone", "Camera", "Videos", "Old"];
@@ -629,37 +648,146 @@ fn the_missing_files_can_be_sorted_out_during_the_scan(cx: &mut TestAppContext) 
     // It stays there, and takes its final place at the end.
     assert_eq!(app.rows(), rows);
     app.wait(60_000);
-    assert!(app.shows("scan") && !app.shows("stop"));
+    assert!(app.shows("scan") && !app.shows("pause"));
+    assert_eq!(app.action(), ScanAction::ScanAgain);
     assert_eq!(app.rows(), ["Phone", "Camera", "Old", "Videos"]);
     assert_eq!(app.headline().unwrap(), "1 file is not in Reference");
 }
 
 #[gpui_kit::test]
-fn a_stopped_scan_keeps_what_is_known(cx: &mut TestAppContext) {
+fn a_paused_scan_keeps_what_is_known(cx: &mut TestAppContext) {
     let mut app = app_with_video(cx);
+    assert_eq!(app.action(), ScanAction::Scan);
     let (tell, results, _) = slow_scan(&mut app);
     app.begins(&tell, results);
 
-    // The second click of a double click on `Scan` is not for the button that takes its place.
-    let stop = app
+    // The second click of a double click is not for the button that takes its place.
+    let button = app
         .cx
-        .update(|window, _| window.find("stop").bounds().center());
-    app.pull(stop, 0., 2);
-    assert!(app.shows("stop"));
-    app.click("stop");
-    assert!(app.shows("scan") && !app.shows("stop"));
-    assert_eq!(app.headline().unwrap(), "2 files are not in Reference");
+        .update(|window, _| window.find("pause").bounds().center());
+    app.pull(button, 0., 2);
+    assert_eq!(app.action(), ScanAction::Pause);
+    app.click("pause");
+    assert_eq!(app.action(), ScanAction::Resume);
+    app.pull(button, 0., 2);
+    assert!(app.shows("resume") && !app.shows("pause") && !app.shows("scan"));
+
+    assert_eq!(
+        app.headline().unwrap(),
+        "2 files are not in Reference so far"
+    );
+    assert_eq!(app.note(), "Paused at 0%. 1 file left to check.");
     assert_eq!(app.answer("Videos"), "Not checked");
-    let note = app.read(|w| w.results.as_ref().unwrap().headline().1);
-    assert_eq!(note, "Scan stopped. 1 file was not checked.");
 
     // The filter only exists as long as it has something to show.
     app.click("filter-unread");
     assert_eq!(app.rows(), ["Phone", "Videos"]);
-    app.click("scan");
+    app.click("resume");
+    assert_eq!(app.action(), ScanAction::ScanAgain);
+    assert_eq!(app.headline().unwrap(), "2 files are not in Reference");
     assert_eq!(app.answer("Videos"), "✓ Safe to delete");
     assert_eq!(app.rows(), ["Phone", "Camera", "Old", "Videos"]);
     assert!(!app.shows("filter-unread"));
+}
+
+/// As if the scan had never been paused.
+#[gpui_kit::test]
+fn resuming_changes_nothing_on_screen(cx: &mut TestAppContext) {
+    let mut app = app_with_videos(cx, &["v.mp4", "w.mp4"]);
+    let (tell, results, after) = slow_scan(&mut app);
+    app.begins(&tell, results);
+    tell.send(Message::Answers(after[..1].to_vec())).unwrap();
+    app.wait(100);
+    app.click("pause");
+    // The first photo is ignored, and the folder of the videos is open.
+    app.press("down");
+    app.press("right");
+    app.press("down");
+    assert_eq!(app.selected(), "a.jpg");
+    app.press("i");
+    let headline = "1 file is not in Reference so far";
+    assert_eq!(app.headline().unwrap(), headline);
+    app.click("sort-name");
+    app.press("end");
+    app.press("right");
+    app.press("down");
+    let before = (app.rows(), app.selected());
+    assert_eq!(before.1, "v.mp4");
+    assert_eq!(app.answer("v.mp4"), "✓ Safe to delete");
+    assert_eq!(app.answer("w.mp4"), "Not checked");
+
+    // Another pause before the scan has anything to say.
+    let _ = slow_scan(&mut app);
+    app.wait(1000);
+    assert!(!app.shows("scanning") && app.shows("rows"));
+    assert_eq!(app.action(), ScanAction::Pause);
+    assert_eq!(app.headline().unwrap(), headline);
+    assert_eq!(app.note(), "Looking for changes… 0 files found");
+    app.click("pause");
+    assert_eq!(app.action(), ScanAction::Resume);
+    assert_eq!(app.note(), "Paused at 0%. 1 file left to check.");
+
+    // The new scan finds again what was known. Until then, it says less than what is on screen.
+    let (tell, results, after) = slow_scan(&mut app);
+    app.begins(&tell, results);
+    assert_eq!(app.answer("v.mp4"), "✓ Safe to delete");
+    assert_eq!(app.answer("w.mp4"), "Not checked");
+    // Ignored in the meantime.
+    app.press("i");
+    tell.send(Message::Answers(after[..1].to_vec())).unwrap();
+    app.wait(100);
+    assert_eq!(app.answer("w.mp4"), "Checking…");
+    assert!(!app.rows().contains(&"v.mp4".into()));
+    assert_eq!(app.selected(), "w.mp4");
+    assert_eq!(app.headline().unwrap(), headline);
+
+    // What was ignored before the pause can still come back during the scan.
+    app.press("secondary-z");
+    assert_eq!(app.answer("v.mp4"), "✓ Safe to delete");
+    assert_eq!((app.rows(), app.selected()), before);
+    app.press("secondary-z");
+    assert_eq!(
+        app.headline().unwrap(),
+        "2 files are not in Reference so far"
+    );
+    assert_eq!(app.action(), ScanAction::Pause);
+    tell.send(Message::Answers(after[1..].to_vec())).unwrap();
+    app.wait(60_000);
+    assert_eq!(app.action(), ScanAction::ScanAgain);
+    assert_eq!(app.answer("w.mp4"), "✓ Safe to delete");
+}
+
+/// A video ignored during the pause is not read. If it is not ignored any more when the scan begins to
+/// answer, this scan is useless.
+#[gpui_kit::test]
+fn what_is_ignored_during_a_pause_is_not_read(cx: &mut TestAppContext) {
+    let mut app = app_with_videos(cx, &["v.mp4", "w.mp4"]);
+    let (tell, results, _) = slow_scan(&mut app);
+    app.begins(&tell, results);
+    app.click("pause");
+    app.click("filter-unread");
+    app.click("as-list");
+    app.press("i");
+    assert_eq!(app.note(), "Paused at 0%. 1 file left to check.");
+    assert!(app.read(|w| w.folders_to_scan() == &w.session));
+
+    let (tell, results, _) = slow_scan(&mut app);
+    let session = app.read(|w| w.session.clone());
+    app.press("secondary-z");
+    assert_eq!(app.action(), ScanAction::Pause);
+    let first = Message::First(Box::new((session, results)));
+    tell.send(first).unwrap();
+    app.wait(100);
+    assert_eq!(app.action(), ScanAction::Resume);
+    assert_eq!(app.note(), "Paused at 0%. 2 files left to check.");
+    app.wait(60_000);
+    assert_eq!(app.action(), ScanAction::Resume);
+
+    // Nothing is left to read once both are ignored.
+    app.press("i");
+    app.press("i");
+    assert_eq!(app.action(), ScanAction::ScanAgain);
+    assert_eq!(app.headline().unwrap(), "2 files are not in Reference");
 }
 
 #[gpui_kit::test]
@@ -670,8 +798,11 @@ fn other_folders_stop_the_scan(cx: &mut TestAppContext) {
     app.click("remove-Reference-0");
     assert!(app.read(|w| w.scan.is_none() && w.results.is_none()));
     assert!(tell.send(Message::Answers(after)).is_err());
+    // Without results, there is no `again`.
+    assert_eq!(app.action(), ScanAction::Scan);
     app.press("secondary-z");
     assert_eq!(app.answer("Videos"), "Not checked");
+    assert_eq!(app.action(), ScanAction::Resume);
 }
 
 /// The first answers and the click come together: the folders of the scan must not win.
