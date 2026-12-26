@@ -4,7 +4,6 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::io;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -12,6 +11,7 @@ use rusqlite::{
     Connection, ErrorCode, OptionalExtension, Transaction, TransactionBehavior, params,
 };
 
+use crate::folders::create_private;
 use crate::identity::Stamp;
 use crate::read::{Content, Hash, Part};
 
@@ -31,20 +31,6 @@ pub struct Cache {
     saved: Instant,
     /// Why the cache could not be used.
     pub problem: Option<String>,
-}
-
-/// Where the cache is kept, unless the user chooses otherwise.
-pub fn cache_folder() -> Option<PathBuf> {
-    if cfg!(windows) {
-        let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)?;
-        return Some(local.join("SleekTwin"));
-    }
-    let chosen = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from);
-    let caches = match chosen.filter(|folder| folder.is_absolute()) {
-        Some(folder) => folder,
-        None => std::env::home_dir()?.join(".cache"),
-    };
-    Some(caches.join("sleektwin"))
 }
 
 impl Cache {
@@ -248,14 +234,6 @@ fn is_damaged(error: &rusqlite::Error) -> bool {
         error.sqlite_error_code(),
         Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt)
     )
-}
-
-/// The cache lists the names of personal files, so other users of the computer cannot open it.
-fn create_private(folder: &Path) -> io::Result<()> {
-    let mut builder = fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.recursive(true).create(folder)
 }
 
 /// Paths are kept as bytes, because a file name is not always valid text.

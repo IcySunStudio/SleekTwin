@@ -4,6 +4,7 @@
 use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::Relaxed;
+use std::time::SystemTime;
 
 use walkdir::WalkDir;
 
@@ -13,6 +14,7 @@ use crate::{Error, Progress, Rule};
 pub struct Found {
     pub path: PathBuf,
     pub size: u64,
+    pub modified: Option<SystemTime>,
     /// The content is not on this computer: reading it would download it.
     pub online_only: bool,
 }
@@ -28,6 +30,7 @@ pub struct Problem {
 pub struct Ignored {
     pub path: PathBuf,
     pub size: u64,
+    pub modified: Option<SystemTime>,
     pub rule: usize,
 }
 
@@ -90,6 +93,7 @@ fn list_one(
                     listing.ignored.push(Ignored {
                         path,
                         size: 0,
+                        modified: None,
                         rule,
                     });
                     continue;
@@ -123,8 +127,10 @@ fn list_one(
             continue;
         }
         if let Some(rule) = rule {
+            let metadata = entry.metadata().ok();
             listing.ignored.push(Ignored {
-                size: entry.metadata().map_or(0, |m| m.len()),
+                size: metadata.as_ref().map_or(0, |m| m.len()),
+                modified: metadata.and_then(|m| m.modified().ok()),
                 path: entry.into_path(),
                 rule,
             });
@@ -140,6 +146,7 @@ fn list_one(
                     progress.files_found.fetch_add(1, Relaxed);
                     listing.files.push(Found {
                         size: metadata.len(),
+                        modified: metadata.modified().ok(),
                         online_only: is_online_only(&metadata),
                         path: entry.into_path(),
                     });

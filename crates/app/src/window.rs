@@ -1,87 +1,847 @@
-//! The main window. It only shows a placeholder for now.
+//! The main window: what it knows, and everything the user can do. The parts of the screen are drawn in
+//! `views`.
 
-use gpui_kit::component::{ActiveTheme, Theme};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::Ordering::Relaxed;
+use std::thread::available_parallelism;
+use std::time::{Duration, Instant};
+
+use gpui_kit::component::TitleBar;
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
+use jiff::ZonedDateTime;
+use sleektwin_core::{Error, Options, Phase, Progress, Rule, check};
+
+use crate::colors;
+use crate::panels::{Layout, Panel, Widths};
+use crate::results::{Filter, Item, Results, Row, Sort, View};
+use crate::session::{Effect, How, Place, Session, Side, name};
+use crate::store::{Settings, Store};
+use crate::time_left::Speed;
 
 const TITLE: &str = "SleekTwin";
+/// How many changes can be undone.
+const UNDO: usize = 100;
 
 pub struct MainWindow {
-    _appearance: Subscription,
+    pub session: Session,
+    /// Nothing before the first check, or when the folders have changed since.
+    pub results: Option<Results>,
+    pub scan: Option<Scan>,
+    /// Why the last check could not be done.
+    pub problem: Option<String>,
+    pub last_scan: Option<ZonedDateTime>,
+    pub view: View,
+    pub rows: Vec<Row>,
+    pub selected: Option<Item>,
+    pub toast: Option<Toast>,
+    /// What the mouse holds, and what dropping it would do.
+    pub drop: Option<Dropping>,
+    pub name: Entity<InputState>,
+    /// The window itself, for the keyboard.
+    pub focus: FocusHandle,
+    pub list: UniformListScrollHandle,
+    /// The file with the whole list of its copies on screen.
+    pub all_copies_of: Option<Item>,
+    pub widths: Widths,
+    pub resizing: Option<Resizing>,
+    /// The folders opened without any filter, while there is one.
+    opened: HashMap<usize, bool>,
+    undo: Vec<Undo>,
+    dark: Option<bool>,
+    store: Store,
+    _subscriptions: [Subscription; 2],
+}
+
+pub struct Scan {
+    pub progress: Arc<Progress>,
+    started: Instant,
+    speed: Speed,
+    /// Shown again if the user stops this check.
+    previous: Option<Results>,
+    _tasks: [Task<()>; 2],
+}
+
+impl Scan {
+    /// Once in a while, to know the speed.
+    fn measure(&mut self) {
+        if self.progress.phase() == Phase::Confirming {
+            let [done, cached] = [&self.progress.bytes_done, &self.progress.bytes_cached];
+            let read = done.load(Relaxed).saturating_sub(cached.load(Relaxed));
+            self.speed.add(self.started.elapsed(), read);
+        }
+    }
+
+    pub fn time_left(&self) -> Option<Duration> {
+        let [done, total] = [&self.progress.bytes_done, &self.progress.bytes_total];
+        let left = total.load(Relaxed).saturating_sub(done.load(Relaxed));
+        self.speed.time_for(left)
+    }
+}
+
+struct Undo {
+    session: Session,
+    /// Only when the change made them useless.
+    results: Option<Results>,
+    selected: Option<Item>,
+}
+
+pub struct Toast {
+    pub text: SharedString,
+    pub can_undo: bool,
+    _hide: Option<Task<()>>,
+}
+
+/// The side that the mouse is making larger or smaller.
+#[derive(Clone, Copy)]
+pub struct Resizing {
+    pub panel: Panel,
+    mouse: Pixels,
+    width: f32,
+}
+
+pub struct Dropping {
+    pub side: Side,
+    pub paths: ExternalPaths,
+    pub effects: Vec<Effect>,
 }
 
 impl MainWindow {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Theme::sync_system_appearance(Some(window), cx);
+    pub fn new(store: Store, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let Settings {
+            dark,
+            widths,
+            session,
+        } = store.load();
+        colors::apply(dark, window, cx);
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Filter by name"));
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
         Self {
-            // Follow the system when it switches between light and dark while the app is open.
-            _appearance: cx.observe_window_appearance(window, |_, window, cx| {
-                Theme::sync_system_appearance(Some(window), cx);
-                cx.notify();
-            }),
+            _subscriptions: [
+                // Follow the system when it switches between light and dark while the app is open.
+                cx.observe_window_appearance(window, |this, window, cx| {
+                    colors::apply(this.dark, window, cx);
+                    cx.notify();
+                }),
+                cx.subscribe(&name, |this, name, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        let text = name.read(cx).value().to_string();
+                        this.change_view(cx, |view| view.name = text);
+                    }
+                }),
+            ],
+            session,
+            results: None,
+            scan: None,
+            problem: None,
+            last_scan: None,
+            view: View::default(),
+            rows: Vec::new(),
+            selected: None,
+            toast: None,
+            drop: None,
+            name,
+            focus,
+            list: UniformListScrollHandle::new(),
+            all_copies_of: None,
+            widths,
+            resizing: None,
+            opened: HashMap::new(),
+            undo: Vec::new(),
+            dark,
+            store,
+        }
+    }
+
+    // The folders.
+
+    /// Changes the folders, or what is ignored in them. The results stay if they are still right.
+    fn change(
+        &mut self,
+        cx: &mut Context<Self>,
+        toast: Option<String>,
+        edit: impl FnOnce(&mut Session),
+    ) {
+        let before = self.session.clone();
+        edit(&mut self.session);
+        if self.session == before {
+            return;
+        }
+        // It started with other folders.
+        self.stop_scan(cx);
+        let still_right = match &mut self.results {
+            Some(results) => results.follow(&self.session),
+            None => true,
+        };
+        self.undo.push(Undo {
+            session: before,
+            results: if still_right {
+                None
+            } else {
+                self.results.take()
+            },
+            selected: self.selected,
+        });
+        if self.undo.len() > UNDO {
+            self.undo.remove(0);
+        }
+        self.problem = None;
+        self.toast = None;
+        if let Some(text) = toast {
+            // Emptying the lists is the largest change: it can be undone for as long as nothing else is.
+            let hide = !self.session.is_empty();
+            self.show_toast(text, true, hide, cx);
+        }
+        self.save(cx);
+        self.refresh(cx);
+    }
+
+    pub fn undo(&mut self, cx: &mut Context<Self>) {
+        let Some(undo) = self.undo.pop() else {
+            return;
+        };
+        self.stop_scan(cx);
+        self.session = undo.session;
+        if undo.results.is_some() {
+            self.results = undo.results;
+        }
+        self.keep_right_results();
+        self.toast = None;
+        self.problem = None;
+        self.save(cx);
+        self.refresh(cx);
+        if let Some(item) = undo.selected {
+            self.select(item, cx);
+        }
+    }
+
+    fn keep_right_results(&mut self) {
+        if let Some(results) = &mut self.results
+            && !results.follow(&self.session)
+        {
+            self.results = None;
+        }
+    }
+
+    pub fn start_over(&mut self, cx: &mut Context<Self>) {
+        let text = "Both lists were emptied. Your files are not touched.";
+        self.change(cx, Some(text.into()), |session| {
+            *session = Session::default();
+        });
+    }
+
+    pub fn remove_folder(&mut self, side: Side, folder: usize, cx: &mut Context<Self>) {
+        let name = self.session.folders(side)[folder].name();
+        let text = format!(
+            "{name} was removed from {}. It is still on your disk.",
+            side.name()
+        );
+        self.change(cx, Some(text), |session| session.remove(side, folder));
+    }
+
+    pub fn add_folders(&mut self, side: Side, paths: &[PathBuf], how: How, cx: &mut Context<Self>) {
+        let mut places = Vec::new();
+        let mut refused = None;
+        for path in paths {
+            match Place::find(path) {
+                Ok(place) => places.push(place),
+                Err(why) => refused = Some(why),
+            }
+        }
+        let mut done = Vec::new();
+        self.change(cx, None, |session| {
+            for place in places {
+                let name = name(&place.shown);
+                match session.add(side, place, how) {
+                    Effect::Nothing(why) => refused = Some(why),
+                    Effect::Ignore { .. } => done.push(format!("{name} is ignored for now.")),
+                    Effect::AddAndIgnore { .. } => {
+                        done.push(format!("{name} is in Reference, and ignored in Cleanup."));
+                    }
+                    Effect::StopIgnoring { .. } => {
+                        done.push(format!("{name} is not ignored any more."));
+                    }
+                    Effect::Add => {}
+                }
+            }
+        });
+        // The new cards say the rest.
+        match (refused, &done[..]) {
+            (Some(why), _) => self.show_toast(why, false, true, cx),
+            (None, [text]) => self.show_toast(text.clone(), true, true, cx),
+            (None, []) => {}
+            (None, several) => {
+                let text = format!("{} folders are ignored for now.", several.len());
+                self.show_toast(text, true, true, cx);
+            }
+        }
+    }
+
+    pub fn choose_folders(&mut self, side: Side, cx: &mut Context<Self>) {
+        self.pick(cx, move |this, paths, cx| {
+            this.add_folders(side, &paths, How::Button, cx);
+        });
+    }
+
+    pub fn choose_ignored(&mut self, side: Side, folder: usize, cx: &mut Context<Self>) {
+        let Some(chosen) = self.session.folders(side).get(folder).cloned() else {
+            return;
+        };
+        self.pick(cx, move |this, paths, cx| {
+            this.ignore_inside(side, &chosen.real, &paths, cx);
+        });
+    }
+
+    fn ignore_inside(
+        &mut self,
+        side: Side,
+        folder: &Path,
+        paths: &[PathBuf],
+        cx: &mut Context<Self>,
+    ) {
+        // The list may have changed while the user was choosing.
+        let folders = self.session.folders(side);
+        let Some(folder) = folders.iter().position(|f| f.real == folder) else {
+            return;
+        };
+        let outside = |place: &Place| {
+            let effect = self.session.effect(side, place, How::Drop);
+            effect != Effect::Ignore { folder }
+        };
+        let wrong = paths.iter().find_map(|path| match Place::find(path) {
+            Ok(place) if outside(&place) => {
+                Some(match self.session.effect(side, &place, How::Drop) {
+                    Effect::Nothing(why) => why,
+                    _ => format!("{} is not inside {}.", name(path), folders[folder].name()),
+                })
+            }
+            Ok(_) => None,
+            Err(why) => Some(why),
+        });
+        match wrong {
+            Some(why) => self.show_toast(why, false, true, cx),
+            None => self.add_folders(side, paths, How::Drop, cx),
+        }
+    }
+
+    fn pick(
+        &mut self,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Vec<PathBuf>, &mut Context<Self>) + 'static,
+    ) {
+        let answer = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: true,
+            prompt: None,
+        });
+        cx.spawn(async move |this, cx| {
+            let answer = answer.await;
+            this.update(cx, |this, cx| match answer {
+                Ok(Ok(Some(paths))) => then(this, paths, cx),
+                Ok(Err(error)) => {
+                    let text = format!(
+                        "The folders could not be shown ({error}). Drop them here instead."
+                    );
+                    this.show_toast(text, false, true, cx);
+                }
+                Ok(Ok(None)) | Err(_) => {} // Closed by the user.
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Several paths at once for the ignored files, which are shown together.
+    pub fn stop_ignoring(
+        &mut self,
+        side: Side,
+        folder: usize,
+        paths: &[PathBuf],
+        cx: &mut Context<Self>,
+    ) {
+        let mut refused = None;
+        self.change(cx, None, |session| {
+            for path in paths {
+                if let Err(why) = session.stop_ignoring(side, folder, path) {
+                    refused = Some(why);
+                }
+            }
+        });
+        if let Some(why) = refused {
+            self.show_toast(why, false, true, cx);
+        }
+    }
+
+    pub fn hover_drop(&mut self, side: Side, paths: &ExternalPaths, cx: &mut Context<Self>) {
+        let known = |drop: &Dropping| drop.side == side && drop.paths == *paths;
+        if self.drop.as_ref().is_some_and(known) {
+            return;
+        }
+        // On a copy, because one path can change what the next one does.
+        let mut session = self.session.clone();
+        let effects = paths.paths().iter().map(|path| match Place::find(path) {
+            Ok(place) => session.add(side, place, How::Drop),
+            Err(why) => Effect::Nothing(why),
+        });
+        self.drop = Some(Dropping {
+            side,
+            effects: effects.collect(),
+            paths: paths.clone(),
+        });
+        cx.notify();
+    }
+
+    pub fn leave_drop(&mut self, side: Side, cx: &mut Context<Self>) {
+        if self.drop.as_ref().is_some_and(|drop| drop.side == side) {
+            self.drop = None;
+            cx.notify();
+        }
+    }
+
+    // The check.
+
+    pub fn can_scan(&self) -> bool {
+        Side::BOTH.map(|side| self.session.folders(side).is_empty()) == [false, false]
+    }
+
+    pub fn start_scan(&mut self, cx: &mut Context<Self>) {
+        if !self.can_scan() || self.scan.is_some() {
+            return;
+        }
+        let progress = Arc::new(Progress::default());
+        let session = self.session.clone();
+        let cache = self.store.cache.clone();
+        let work = cx.background_spawn({
+            let progress = progress.clone();
+            async move { scan(&session, cache, &progress) }
+        });
+        let end = cx.spawn(async move |this, cx| {
+            let outcome = work.await;
+            this.update(cx, |this, cx| this.end_scan(outcome, cx)).ok();
+        });
+        let show = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                let shown = this.update(cx, |this, cx| {
+                    this.scan.iter_mut().for_each(Scan::measure);
+                    cx.notify();
+                });
+                if shown.is_err() {
+                    break;
+                }
+            }
+        });
+        self.scan = Some(Scan {
+            progress,
+            started: Instant::now(),
+            speed: Speed::default(),
+            previous: self.results.take(),
+            _tasks: [end, show],
+        });
+        self.problem = None;
+        self.toast = None;
+        self.refresh(cx);
+    }
+
+    fn end_scan(&mut self, outcome: Result<(Session, Results), Error>, cx: &mut Context<Self>) {
+        let previous = self.scan.take().and_then(|scan| scan.previous);
+        match outcome {
+            Ok((session, results)) => {
+                self.session = session;
+                self.results = Some(results);
+                self.last_scan = Some(ZonedDateTime::now());
+                self.view.opened.clear();
+                self.opened.clear();
+                self.selected = None;
+                // The older ones are not worth their memory any more.
+                self.undo.iter_mut().for_each(|undo| undo.results = None);
+                self.list.scroll_to_item(0, ScrollStrategy::Top);
+            }
+            Err(error) => {
+                self.results = previous;
+                if let Error::Folder(..) = error {
+                    self.problem = Some(error.to_string());
+                    self.results = None;
+                }
+            }
+        }
+        self.refresh(cx);
+    }
+
+    /// Goes back to the results of the check before, if there are some.
+    pub fn stop_scan(&mut self, cx: &mut Context<Self>) {
+        if let Some(scan) = self.scan.take() {
+            scan.progress.cancel();
+            self.results = scan.previous;
+            self.refresh(cx);
+        }
+    }
+
+    // The results.
+
+    /// Finds the rows again after a change of the results or of the view.
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.rows = match &self.results {
+            Some(results) => results.rows(&self.view),
+            None => Vec::new(),
+        };
+        let is_there = |item: Item| self.rows.iter().any(|row| row.item == item);
+        if !self.selected.is_some_and(is_there) {
+            self.selected = self.rows.first().map(|row| row.item);
+        }
+        cx.notify();
+    }
+
+    pub fn change_view(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut View)) {
+        let before = self.view.clone();
+        edit(&mut self.view);
+        let whole = |view: &View| view.filter == Filter::All && view.name.trim().is_empty();
+        match (whole(&before), whole(&self.view)) {
+            (true, false) => self.opened = std::mem::take(&mut self.view.opened),
+            (false, true) => self.view.opened = std::mem::take(&mut self.opened),
+            (false, false)
+                if (before.filter, &before.name) != (self.view.filter, &self.view.name) =>
+            {
+                self.view.opened.clear();
+            }
+            _ => {}
+        }
+        self.refresh(cx);
+        self.show_selected();
+    }
+
+    pub fn sort_by(&mut self, sort: Sort, cx: &mut Context<Self>) {
+        self.change_view(cx, |view| {
+            view.reversed = view.sort == sort && !view.reversed;
+            view.sort = sort;
+        });
+    }
+
+    pub fn toggle_folder(&mut self, folder: usize, is_open: bool, cx: &mut Context<Self>) {
+        self.change_view(cx, |view| {
+            view.opened.insert(folder, !is_open);
+        });
+        self.select(Item::Folder(folder), cx);
+    }
+
+    fn position(&self) -> Option<usize> {
+        let selected = self.selected?;
+        self.rows.iter().position(|row| row.item == selected)
+    }
+
+    fn show_selected(&self) {
+        if let Some(row) = self.position() {
+            self.list.scroll_to_item(row, ScrollStrategy::Center);
+        }
+    }
+
+    pub fn select(&mut self, item: Item, cx: &mut Context<Self>) {
+        self.selected = Some(item);
+        self.show_selected();
+        cx.notify();
+    }
+
+    /// Ignores a file or a folder until its Cleanup folder is removed, and goes to the next one.
+    pub fn ignore(&mut self, item: Item, cx: &mut Context<Self>) {
+        let Some(results) = self.results.as_ref().filter(|r| !r.is_root(item)) else {
+            return;
+        };
+        let path = results.path(item).to_path_buf();
+        let Some(folder) = self.session.cleanup_folder_of(&path) else {
+            return;
+        };
+        let is_file = matches!(item, Item::File(_));
+        let next = self.after(item);
+        let text = format!("{} is ignored for now.", name(&path));
+        self.change(cx, Some(text), |session| {
+            session.ignore(Side::Cleanup, folder, &path, is_file);
+        });
+        let is_there = |item: &Item| self.rows.iter().any(|row| row.item == *item);
+        if let Some(next) = next.into_iter().find(is_there) {
+            self.select(next, cx);
+        }
+    }
+
+    /// The items to select when this one leaves the list, the best one first.
+    fn after(&self, item: Item) -> Vec<Item> {
+        let items = self.rows.iter().map(|row| row.item);
+        let Some(place) = items.clone().position(|other| other == item) else {
+            return Vec::new();
+        };
+        let before = items.clone().take(place).rev();
+        let mut next: Vec<Item> = items.skip(place + 1).chain(before).collect();
+        if let Item::File(_) = item {
+            // From one file to the next, without stopping at the folders. The order stays the same.
+            next.sort_by_key(|item| matches!(item, Item::Folder(_)));
+        }
+        next
+    }
+
+    pub fn open(&self, path: &Path, cx: &mut Context<Self>) {
+        cx.open_with_system(&self.session.shown(path));
+    }
+
+    pub fn show_in_folder(&self, path: &Path, cx: &mut Context<Self>) {
+        cx.reveal_path(&self.session.shown(path));
+    }
+
+    pub fn copy_path(&self, path: &Path, cx: &mut Context<Self>) {
+        let text = self.session.shown(path).display().to_string();
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+    }
+
+    /// The path of an item, on the Cleanup side.
+    pub fn path_of(&self, item: Item) -> Option<PathBuf> {
+        Some(self.results.as_ref()?.path(item).to_path_buf())
+    }
+
+    pub fn can_ignore(&self, item: Item) -> bool {
+        let stays = |results: &Results| results.is_root(item) || results.is_kept(item);
+        !self.results.as_ref().is_none_or(stays) && self.ignored_by(item).is_none()
+    }
+
+    /// The Cleanup folder, and the path in it, that keep this item ignored for now.
+    pub fn ignored_by(&self, item: Item) -> Option<(usize, PathBuf)> {
+        let results = self.results.as_ref().filter(|r| !r.is_kept(item))?;
+        let path = results.path(item);
+        let folder = self.session.cleanup_folder_of(path)?;
+        let chosen = &self.session.folders(Side::Cleanup)[folder];
+        let inside = path.strip_prefix(&chosen.real).ok()?;
+        Some((folder, chosen.ignoring(inside)?.to_path_buf()))
+    }
+
+    pub fn press(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) {
+        let modifiers = key.modifiers;
+        if modifiers.secondary(cx) && key.key == "z" {
+            return self.undo(cx);
+        }
+        if modifiers.secondary(cx) && key.key == "f" {
+            return self.name.update(cx, |name, cx| name.focus(window, cx));
+        }
+        if key.key == "f5" {
+            return self.start_scan(cx);
+        }
+        let is_typing = self.name.focus_handle(cx).is_focused(window);
+        if is_typing && key.key == "escape" {
+            return self.focus.focus(window, cx);
+        }
+        if is_typing || modifiers.modified() {
+            return;
+        }
+        let Some(place) = self.position() else {
+            return;
+        };
+        let Row { item, is_open, .. } = self.rows[place];
+        let last = self.rows.len() - 1;
+        let to = match &key.key[..] {
+            "up" => place.saturating_sub(1),
+            "down" => (place + 1).min(last),
+            "pageup" => place.saturating_sub(10),
+            "pagedown" => (place + 10).min(last),
+            "home" => 0,
+            "end" => last,
+            "left" => match item {
+                Item::Folder(folder) if is_open => return self.toggle_folder(folder, true, cx),
+                _ => {
+                    let depth = self.rows[place].depth;
+                    let above = self.rows[..place].iter().rposition(|row| row.depth < depth);
+                    above.unwrap_or(place)
+                }
+            },
+            "right" => match item {
+                Item::Folder(folder) if !is_open => return self.toggle_folder(folder, false, cx),
+                _ => (place + 1).min(last),
+            },
+            // A button has its own use of this key.
+            "enter" if self.focus.is_focused(window) => return self.activate(item, is_open, cx),
+            "i" => return self.ignore(item, cx),
+            _ => return,
+        };
+        cx.stop_propagation();
+        self.selected = Some(self.rows[to].item);
+        self.list.scroll_to_item(to, ScrollStrategy::Nearest);
+        cx.notify();
+    }
+
+    /// Double click, or Enter.
+    pub fn activate(&mut self, item: Item, is_open: bool, cx: &mut Context<Self>) {
+        match item {
+            Item::Folder(folder) => self.toggle_folder(folder, is_open, cx),
+            Item::File(_) => {
+                if let Some(path) = self.path_of(item) {
+                    self.open(&path, cx);
+                }
+            }
+        }
+    }
+
+    // The two sides.
+
+    pub fn layout(&self, window: &Window) -> Layout {
+        self.widths.layout(inner_width(window))
+    }
+
+    pub fn start_resizing(
+        &mut self,
+        panel: Panel,
+        event: &MouseDownEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.click_count == 2 {
+            self.widths.reset(panel);
+            self.save(cx);
+            return cx.notify();
+        }
+        let layout = self.layout(window);
+        self.resizing = Some(Resizing {
+            panel,
+            mouse: event.position.x,
+            width: match panel {
+                Panel::Left => layout.left,
+                Panel::Right => layout.right.unwrap_or_default(),
+            },
+        });
+        cx.notify();
+    }
+
+    pub fn resize(&mut self, event: &MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
+        let Some(from) = self.resizing else {
+            return;
+        };
+        if event.pressed_button != Some(MouseButton::Left) {
+            // The button was released outside the window.
+            return self.stop_resizing(cx);
+        }
+        let moved = f32::from(event.position.x - from.mouse);
+        let width = match from.panel {
+            Panel::Left => from.width + moved,
+            Panel::Right => from.width - moved,
+        };
+        self.widths.resize(from.panel, width, inner_width(window));
+        cx.notify();
+    }
+
+    pub fn stop_resizing(&mut self, cx: &mut Context<Self>) {
+        if self.resizing.take().is_some() {
+            self.save(cx);
+            cx.notify();
+        }
+    }
+
+    // The rest.
+
+    fn show_toast(
+        &mut self,
+        text: impl Into<SharedString>,
+        can_undo: bool,
+        hide: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let hide = hide.then(|| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_secs(10))
+                    .await;
+                this.update(cx, |this, cx| {
+                    this.toast = None;
+                    cx.notify();
+                })
+                .ok();
+            })
+        });
+        self.toast = Some(Toast {
+            text: text.into(),
+            can_undo,
+            _hide: hide,
+        });
+        cx.notify();
+    }
+
+    pub fn flip_colors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use gpui_kit::component::ActiveTheme;
+        let dark = !cx.theme().is_dark();
+        // Back to what the system says: follow it again.
+        let system = matches!(
+            window.appearance(),
+            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        );
+        self.dark = (dark != system).then_some(dark);
+        colors::apply(self.dark, window, cx);
+        self.save(cx);
+        cx.notify();
+    }
+
+    fn save(&mut self, cx: &mut Context<Self>) {
+        let settings = Settings {
+            dark: self.dark,
+            widths: self.widths,
+            session: self.session.clone(),
+        };
+        if let Err(error) = self.store.save(&settings) {
+            let text = format!("Your folders will not be remembered: {error}");
+            self.show_toast(text, false, true, cx);
         }
     }
 }
 
-impl Render for MainWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .id("main")
-            .test_support()
-            .size_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap_2()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
-            .child(
-                div()
-                    .text_xl()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(TITLE),
-            )
-            .child(
-                div()
-                    .text_color(cx.theme().muted_foreground)
-                    .child("Nothing to check yet: the app is being built."),
-            )
-    }
+fn scan(
+    session: &Session,
+    cache: Option<PathBuf>,
+    progress: &Progress,
+) -> Result<(Session, Results), Error> {
+    let session = session.refreshed();
+    let folders = |side| session.folders(side).iter().map(|f| f.shown.clone());
+    let options = Options {
+        cleanup: folders(Side::Cleanup).collect(),
+        reference: folders(Side::Reference).collect(),
+        ignore: Rule::leftovers()
+            .into_iter()
+            .chain(session.rules())
+            .collect(),
+        threads: available_parallelism().map_or(4, |cores| cores.get().min(16)),
+        cache,
+    };
+    let report = check(&options, progress)?;
+    let results = Results::new(session.clone(), report);
+    Ok((session, results))
+}
+
+/// Without the shadow that the app draws around itself on Linux.
+fn inner_width(window: &Window) -> f32 {
+    let is_alone = !window.is_maximized() && !window.is_fullscreen();
+    let shadow = match window.window_decorations() {
+        Decorations::Client { .. } if is_alone => window.client_inset().unwrap_or_default(),
+        _ => px(0.),
+    };
+    f32::from(window.viewport_size().width - shadow * 2.)
 }
 
 fn options(cx: &App) -> WindowOptions {
     WindowOptions {
-        window_bounds: Some(WindowBounds::centered(None, size(px(1360.), px(860.)), cx)),
+        window_bounds: Some(WindowBounds::centered(None, size(px(1440.), px(860.)), cx)),
         window_min_size: Some(size(px(960.), px(600.))),
         titlebar: Some(TitlebarOptions {
             title: Some(TITLE.into()),
-            ..Default::default()
+            ..TitleBar::title_bar_options()
         }),
-        ..Default::default()
+        // On Linux, this title bar instead of the one of the desktop.
+        window_decorations: Some(WindowDecorations::Client),
+        app_id: Some("sleektwin".into()),
+        ..TitleBar::window_options()
     }
 }
 
 pub fn open(cx: &mut App) {
     let options = options(cx);
     gpui_kit::open_window(options, cx, |window, cx| {
-        cx.new(|cx| MainWindow::new(window, cx))
+        cx.new(|cx| MainWindow::new(Store::of_the_user(), window, cx))
     })
     .detach_and_log_err(cx);
-}
-
-#[cfg(test)]
-mod tests {
-    // Named imports: a glob would bring in GPUI's `test`, which hides the standard one it expands to.
-    use super::MainWindow;
-    use gpui_kit::{TestAppContext, test::TestWindowExt};
-
-    #[gpui_kit::test]
-    fn main_window_fills_its_frame(cx: &mut TestAppContext) {
-        cx.update(gpui_kit::init);
-        let (_, cx) = cx.add_window_view(MainWindow::new);
-        cx.update(|window, cx| {
-            window.render_frame(cx);
-            assert_eq!(window.find("main").bounds().size, window.viewport_size());
-        });
-    }
 }

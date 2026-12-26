@@ -1,12 +1,14 @@
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash as Key;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::cache::Cache;
-use crate::identity::is_same_place;
+use crate::identity::{Identity, is_same_place};
 use crate::list::{Found, Listing, Problem, Side, list};
 use crate::read::{Content, Hash, Part, read_all};
-use crate::report::{FileResult, Report, Status};
+use crate::report::{Copies, FileResult, Report, Status};
 use crate::{Error, Options, Progress, Rule, display_path};
 
 /// Looks in Reference for every file of Cleanup.
@@ -33,7 +35,11 @@ pub fn check(options: &Options, progress: &Progress) -> Result<Report, Error> {
     let ours = list(&cleanup, Side::Cleanup, &rules, progress)?;
     let side = Side::Reference { cleanup: &cleanup };
     let theirs = list(&reference, side, &rules, progress)?;
-    let reference_files = theirs.files.len();
+    let reference_totals = reference.iter().map(|folder| {
+        let inside = theirs.files.iter().filter(|f| f.path.starts_with(folder));
+        inside.fold((0, 0), |(files, bytes), f| (files + 1, bytes + f.size))
+    });
+    let reference_totals = reference_totals.collect();
     let mut cache = Cache::open(options.cache.as_deref());
     let there = ours.files.iter().chain(&theirs.files);
     cache.forget_all_but(
@@ -46,16 +52,19 @@ pub fn check(options: &Options, progress: &Progress) -> Result<Report, Error> {
     files.extend(ours.files.iter().enumerate().map(|(i, file)| FileResult {
         path: file.path.clone(),
         size: file.size,
+        modified: file.modified,
         status: search.status(i, file),
     }));
     files.extend(ours.problems.into_iter().map(|problem| FileResult {
         path: problem.path,
         size: 0,
+        modified: None,
         status: Status::CantTell(problem.reason),
     }));
     files.extend(ours.ignored.into_iter().map(|ignored| FileResult {
         path: ignored.path,
         size: ignored.size,
+        modified: ignored.modified,
         status: match rules[ignored.rule].made_by() {
             Some(_) => Status::Leftover(ignored.rule),
             None => Status::Ignored(ignored.rule),
@@ -68,7 +77,7 @@ pub fn check(options: &Options, progress: &Progress) -> Result<Report, Error> {
         reference,
         files,
         rules: options.ignore.clone(),
-        reference_files,
+        reference_totals,
         reference_problems: search.problems,
         bytes_read: search.bytes_read,
         bytes_cached: search.bytes_cached,
@@ -113,7 +122,7 @@ struct Search {
     /// What was read of each Cleanup file, up to the point where the answer is known.
     ours: HashMap<usize, Result<Content, String>>,
     /// The Reference files read in full, by content.
-    copies: HashMap<(u64, Hash), Vec<(PathBuf, Content)>>,
+    copies: HashMap<(u64, Hash), SameContent>,
     /// Reference files that could not be read, by size.
     unread: HashMap<u64, PathBuf>,
     problems: Vec<Problem>,
@@ -147,6 +156,7 @@ impl Search {
         let (mut left, mut right) = in_both(sizes(ours), sizes(theirs));
 
         // Then compare the start and the end, and read in full only what still looks identical.
+        let mut copies = HashMap::new();
         for part in [Part::Ends, Part::Whole] {
             let files = left.iter().map(|&i| &ours[i]);
             let files: Vec<&Found> = files.chain(right.iter().map(|&i| &theirs[i])).collect();
@@ -174,8 +184,9 @@ impl Search {
                 let file = &theirs[i];
                 match content {
                     Ok(content) if part.is_whole(file.size) => {
-                        let copies = search.copies.entry((file.size, content.hash));
-                        copies.or_default().push((file.path.clone(), content));
+                        let copies: &mut Vec<_> =
+                            copies.entry((file.size, content.hash)).or_default();
+                        copies.push((file.path.clone(), content.identity));
                     }
                     Ok(content) => their_keys.push(((file.size, content.hash), i)),
                     Err(reason) => {
@@ -187,6 +198,8 @@ impl Search {
             }
             (left, right) = in_both(our_keys, their_keys);
         }
+        let copies = copies.into_iter();
+        search.copies = copies.map(|(key, c)| (key, SameContent::new(c))).collect();
         Ok(search)
     }
 
@@ -199,16 +212,8 @@ impl Search {
             Some(Err(reason)) => return Status::CantTell(reason.clone()),
             None => return Status::Missing,
         };
-        let same = |path: &Path, theirs: &Content| {
-            is_same_place((&file.path, &content.identity), (path, &theirs.identity))
-        };
-        let copies = self.copies.get(&(file.size, content.hash));
-        let copies = copies.map_or(&[][..], Vec::as_slice);
-        if let Some((path, _)) = copies.iter().find(|(path, theirs)| !same(path, theirs)) {
-            return Status::Safe(path.clone());
-        }
-        if let Some((path, _)) = copies.first() {
-            return Status::SameFile(path.clone());
+        if let Some(copies) = self.copies.get(&(file.size, content.hash)) {
+            return copies.status(&file.path, &content.identity);
         }
         if let Some(path) = self.unread.get(&file.size) {
             let path = display_path(path);
@@ -217,6 +222,69 @@ impl Search {
             ));
         }
         Status::Missing
+    }
+}
+
+/// The Reference files that are all identical.
+struct SameContent {
+    paths: Arc<[PathBuf]>,
+    identities: Vec<Identity>,
+    /// To find a file among thousands of copies without looking at each of them.
+    by_number: HashMap<Option<u64>, Vec<usize>>,
+}
+
+impl SameContent {
+    fn new(copies: Vec<(PathBuf, Identity)>) -> SameContent {
+        let mut by_number: HashMap<_, Vec<usize>> = HashMap::new();
+        for (i, (_, identity)) in copies.iter().enumerate() {
+            by_number.entry(identity.number()).or_default().push(i);
+        }
+        let (paths, identities): (Vec<PathBuf>, _) = copies.into_iter().unzip();
+        SameContent {
+            paths: paths.into(),
+            identities,
+            by_number,
+        }
+    }
+
+    /// Those that lead to this very file, through another path.
+    fn itself(&self, path: &Path, identity: &Identity) -> Vec<usize> {
+        let number = identity.number();
+        let maybe: Vec<usize> = match number {
+            // Without a number, any of them could be this one.
+            None => (0..self.paths.len()).collect(),
+            Some(_) => {
+                let known = [number, None]
+                    .into_iter()
+                    .filter_map(|n| self.by_number.get(&n));
+                known.flatten().copied().collect()
+            }
+        };
+        let is_same = |i: &usize| {
+            let theirs = (self.paths[*i].as_path(), &self.identities[*i]);
+            is_same_place((path, identity), theirs)
+        };
+        maybe.into_iter().filter(is_same).collect()
+    }
+
+    fn status(&self, path: &Path, identity: &Identity) -> Status {
+        let itself = self.itself(path, identity);
+        let names_in_common = |i: &usize| {
+            let pairs = self.paths[*i].iter().rev().zip(path.iter().rev());
+            pairs.take_while(|(a, b)| a == b).count()
+        };
+        // Any copy will do. Show one with the same name and folders if there is one, without comparing the
+        // names of thousands of identical files.
+        let copies = (0..self.paths.len()).filter(|i| !itself.contains(i));
+        let closest = copies.take(100).min_by_key(|i| Reverse(names_in_common(i)));
+        match closest {
+            Some(closest) => Status::Safe(Copies {
+                all: self.paths.clone(),
+                closest,
+                itself,
+            }),
+            None => Status::SameFile(self.paths[0].clone()),
+        }
     }
 }
 
@@ -231,4 +299,36 @@ fn in_both<K: Key + Eq + Copy>(
         files.map(|&(_, i)| i).collect()
     };
     (keep(&left, &right), keep(&right, &left))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs::{self, File};
+
+    use super::*;
+    use crate::identity::identify;
+
+    #[test]
+    fn a_file_is_not_one_of_its_own_copies() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = |name: &str| {
+            let path = folder.path().join(name);
+            fs::write(&path, "same").unwrap();
+            let identity = identify(&File::open(&path).unwrap()).unwrap();
+            (path, identity)
+        };
+        let (own, copy, other) = (file("a.jpg"), file("b.jpg"), file("c.jpg"));
+        let status = |copies: &[&(PathBuf, Identity)]| {
+            let copies = copies.iter().map(|copy| (*copy).clone()).collect();
+            SameContent::new(copies).status(&own.0, &own.1)
+        };
+
+        assert_eq!(status(&[&own]), Status::SameFile(own.0.clone()));
+        let Status::Safe(copies) = status(&[&copy, &own, &other]) else {
+            panic!("there are two copies");
+        };
+        assert_eq!(copies.closest(), copy.0);
+        assert_eq!(copies.others().collect::<Vec<_>>(), [other.0.as_path()]);
+        assert_eq!(copies.count_others(), 1);
+    }
 }

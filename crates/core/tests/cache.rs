@@ -82,10 +82,15 @@ fn unchanged_files_are_not_read_again() {
     assert!(first.bytes_read > 2 * LARGE as u64);
     assert_eq!(first.bytes_cached, 0);
 
-    let second = disk.check();
+    let progress = Progress::default();
+    let second = check(&disk.options(), &progress).unwrap();
     assert_eq!(answer(&second), Answer::Safe);
     assert_eq!(second.bytes_read, 0);
     assert_eq!(second.bytes_cached, first.bytes_read);
+    // These bytes say nothing about the speed of the disk.
+    assert_eq!(progress.files_compared.load(Relaxed), 4);
+    assert_eq!(progress.bytes_done.load(Relaxed), 2 * LARGE as u64);
+    assert_eq!(progress.bytes_cached.load(Relaxed), 2 * LARGE as u64);
 }
 
 #[test]

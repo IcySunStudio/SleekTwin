@@ -1,0 +1,519 @@
+//! The window as the user sees it: real clicks, keys and drops, on real files.
+
+use std::fs;
+use std::path::PathBuf;
+
+use gpui_kit::component::ActiveTheme;
+use gpui_kit::test::TestWindowExt;
+// Named imports: a glob would bring in GPUI's `test`, which hides the standard one it expands to.
+use gpui_kit::{
+    ElementId, Entity, ExternalPaths, FileDropEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, PlatformInput, Point, TestAppContext, VisualTestContext, point, px, size,
+};
+use tempfile::TempDir;
+
+use crate::results::{Filter, Item};
+use crate::session::{Side, name};
+use crate::store::Store;
+use crate::window::MainWindow;
+
+struct App<'a> {
+    disk: TempDir,
+    window: Entity<MainWindow>,
+    cx: &'a mut VisualTestContext,
+}
+
+/// A phone with two photos that are nowhere else, and one that is sorted.
+const PHONE: [(&str, &str); 6] = [
+    ("Phone/Camera/a.jpg", "only here"),
+    ("Phone/Camera/b.jpg", "only here too"),
+    ("Phone/Camera/c.jpg", "sorted"),
+    ("Phone/Old/d.jpg", "sorted"),
+    ("Photos/2026/c.jpg", "sorted"),
+    ("Photos/2026/e.jpg", "something else"),
+];
+
+impl App<'_> {
+    fn open(cx: &mut TestAppContext) -> App<'_> {
+        cx.update(gpui_kit::init);
+        let (window, cx) =
+            cx.add_window_view(|window, cx| MainWindow::new(Store::nowhere(), window, cx));
+        let app = App {
+            disk: tempfile::tempdir().unwrap(),
+            window,
+            cx,
+        };
+        for (path, content) in PHONE {
+            let path = app.path(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, content).unwrap();
+        }
+        app
+    }
+
+    /// After a scan.
+    fn with_results(cx: &mut TestAppContext) -> App<'_> {
+        let mut app = App::open(cx);
+        app.drop_on("cleanup", &["Phone"]);
+        app.drop_on("reference", &["Photos"]);
+        app.click("scan");
+        app
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        let root = self.disk.path().canonicalize().unwrap();
+        root.join(name.split('/').collect::<PathBuf>())
+    }
+
+    fn click(&mut self, id: impl Into<ElementId>) {
+        let id = id.into();
+        self.cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.click(id, cx);
+        });
+        self.cx.run_until_parked();
+    }
+
+    fn press(&mut self, key: &str) {
+        self.cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.press(key, cx);
+        });
+        self.cx.run_until_parked();
+    }
+
+    fn send(&mut self, event: FileDropEvent) {
+        self.cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.dispatch_event(PlatformInput::FileDrop(event), cx);
+            window.render_frame(cx);
+        });
+        self.cx.run_until_parked();
+    }
+
+    /// Brings files from the file explorer over a part of the window.
+    fn drag_over(&mut self, id: &'static str, names: &[&str]) {
+        let paths = names.iter().map(|name| self.path(name)).collect();
+        let position = self.cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.find(id).bounds().center()
+        });
+        self.send(FileDropEvent::Entered {
+            position,
+            paths: ExternalPaths(paths),
+        });
+        self.send(FileDropEvent::Pending { position });
+    }
+
+    fn drop_on(&mut self, id: &'static str, names: &[&str]) {
+        self.drag_over(id, names);
+        let position = self
+            .cx
+            .update(|window, _| window.find(id).bounds().center());
+        self.send(FileDropEvent::Submit { position });
+    }
+
+    fn mouse(&mut self, event: PlatformInput) {
+        self.cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.dispatch_event(event, cx);
+            window.render_frame(cx);
+        });
+        self.cx.run_until_parked();
+    }
+
+    /// Takes the edge of a side with the mouse, and leaves it further.
+    fn pull(&mut self, from: Point<Pixels>, by: f32, click_count: usize) {
+        self.mouse(PlatformInput::MouseDown(MouseDownEvent {
+            button: MouseButton::Left,
+            position: from,
+            click_count,
+            ..MouseDownEvent::default()
+        }));
+        let to = from + point(px(by), px(0.));
+        self.mouse(PlatformInput::MouseMove(MouseMoveEvent {
+            position: to,
+            pressed_button: Some(MouseButton::Left),
+            ..MouseMoveEvent::default()
+        }));
+        self.mouse(PlatformInput::MouseUp(MouseUpEvent {
+            button: MouseButton::Left,
+            position: to,
+            click_count,
+            ..MouseUpEvent::default()
+        }));
+    }
+
+    /// The widths of the two sides.
+    fn sides(&mut self) -> (f32, Option<f32>) {
+        let window = self.window.clone();
+        self.cx.update(|w, cx| {
+            let layout = window.read(cx).layout(w);
+            (layout.left, layout.right)
+        })
+    }
+
+    fn shows(&mut self, id: impl Into<ElementId>) -> bool {
+        let id = id.into();
+        self.cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.try_find(id).is_some()
+        })
+    }
+
+    fn read<R>(&mut self, read: impl FnOnce(&MainWindow) -> R) -> R {
+        self.window.read_with(self.cx, |window, _| read(window))
+    }
+
+    fn headline(&mut self) -> Option<String> {
+        self.read(|w| Some(w.results.as_ref()?.headline().0))
+    }
+
+    fn rows(&mut self) -> Vec<String> {
+        self.read(|w| {
+            let path = |row: &crate::results::Row| w.path_of(row.item);
+            let paths = w.rows.iter().filter_map(path);
+            paths.map(|path| name(&path)).collect()
+        })
+    }
+
+    fn selected(&mut self) -> String {
+        self.read(|w| w.selected.and_then(|item| w.path_of(item)))
+            .map_or(String::new(), |path| name(&path))
+    }
+
+    fn toast(&mut self) -> String {
+        self.read(|w| {
+            w.toast
+                .as_ref()
+                .map_or(String::new(), |t| t.text.to_string())
+        })
+    }
+
+    /// The names of the folders of a side, with what is ignored in them.
+    fn folders(&mut self, side: Side) -> Vec<(String, Vec<PathBuf>)> {
+        self.read(|w| {
+            let folders = w.session.folders(side).iter();
+            let ignored =
+                |f: &crate::session::Chosen| f.ignored.iter().map(|i| i.path.clone()).collect();
+            folders.map(|f| (f.name(), ignored(f))).collect()
+        })
+    }
+}
+
+#[gpui_kit::test]
+fn the_first_time(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("main").bounds().size, window.viewport_size());
+    });
+    // There is nothing to scan, and nothing to empty.
+    app.click("scan");
+    assert!(app.read(|w| w.scan.is_none() && w.results.is_none()));
+    assert!(!app.shows("start-over"));
+}
+
+#[gpui_kit::test]
+fn drop_two_folders_and_scan(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.drop_on("cleanup", &["Phone"]);
+    app.click("scan");
+    assert!(
+        app.read(|w| w.scan.is_none()),
+        "a Reference folder is needed"
+    );
+    app.drop_on("reference", &["Photos"]);
+    assert_eq!(app.headline(), None);
+    app.click("scan");
+    assert_eq!(app.headline().unwrap(), "2 files are not in Reference");
+    assert_eq!(app.rows(), ["Phone", "Camera", "Old"]);
+    assert_eq!(app.selected(), "Phone");
+}
+
+#[gpui_kit::test]
+fn the_window_says_what_a_drop_does_before_it_happens(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.drop_on("cleanup", &["Phone"]);
+    assert!(!app.shows("drop-note"));
+
+    app.drag_over("cleanup", &["Phone/Camera"]);
+    assert!(app.shows("drop-note"));
+    // The user changes their mind.
+    app.send(FileDropEvent::Exited);
+    assert!(!app.shows("drop-note"));
+    assert_eq!(app.folders(Side::Cleanup), [("Phone".to_string(), vec![])]);
+
+    app.drop_on("cleanup", &["Phone/Camera"]);
+    assert!(!app.shows("drop-note"));
+    assert_eq!(app.toast(), "Camera is ignored for now.");
+    app.drop_on("reference", &["Phone/Old"]);
+    let ignored = vec![PathBuf::from("Camera"), PathBuf::from("Old")];
+    assert_eq!(app.folders(Side::Cleanup), [("Phone".to_string(), ignored)]);
+    assert_eq!(app.folders(Side::Reference), [("Old".to_string(), vec![])]);
+
+    app.click("undo");
+    app.press("secondary-z");
+    assert_eq!(app.folders(Side::Cleanup), [("Phone".to_string(), vec![])]);
+    assert!(app.folders(Side::Reference).is_empty());
+}
+
+#[gpui_kit::test]
+fn a_drop_works_after_a_key(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.press("f5");
+    app.drop_on("cleanup", &["Phone"]);
+    assert_eq!(app.folders(Side::Cleanup), [("Phone".to_string(), vec![])]);
+}
+
+/// The message must not move the section away from the mouse: it would leave, come back, and so on.
+#[gpui_kit::test]
+fn the_message_of_a_drop_does_not_blink(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    // With two empty sides, then with a folder in Cleanup, then with a folder in both.
+    for (dragged, then_add) in [
+        ("Phone", Some(("cleanup", "Phone"))),
+        ("Photos", Some(("reference", "Photos"))),
+        ("Phone/Old", None),
+    ] {
+        let paths = ExternalPaths([app.path(dragged)].into_iter().collect());
+        for y in (40..480).step_by(10) {
+            let position = point(px(100.), px(y as f32));
+            app.send(FileDropEvent::Entered {
+                position,
+                paths: paths.clone(),
+            });
+            let sides = [(); 5].map(|()| {
+                app.send(FileDropEvent::Pending { position });
+                app.read(|w| w.drop.as_ref().map(|drop| drop.side))
+            });
+            // The sides may move once, when the message appears.
+            let is_still = sides[1..].iter().all(|side| *side == sides[1]);
+            assert!(is_still, "{dragged} at {y}: {sides:?}");
+            app.send(FileDropEvent::Exited);
+        }
+        if let Some((side, folder)) = then_add {
+            app.drop_on(side, &[folder]);
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn go_through_the_missing_files_with_one_key(cx: &mut TestAppContext) {
+    let mut app = App::with_results(cx);
+    app.click("filter-missing");
+    app.click("as-list");
+    assert_eq!(app.rows(), ["a.jpg", "b.jpg"]);
+    assert_eq!(app.selected(), "a.jpg");
+    let first = app.read(|w| w.rows[0].item);
+    let Item::File(file) = first else {
+        unreachable!();
+    };
+    app.click(("file", file));
+
+    app.press("i");
+    assert_eq!(
+        (app.rows(), app.selected()),
+        (vec!["b.jpg".into()], "b.jpg".into())
+    );
+    assert_eq!(app.toast(), "a.jpg is ignored for now.");
+    assert_eq!(app.headline().unwrap(), "1 file is not in Reference");
+    app.press("i");
+    assert!(app.rows().is_empty());
+    assert_eq!(app.headline().unwrap(), "Everything left is in Reference");
+    // There is nothing left to ignore.
+    app.press("i");
+
+    app.press("secondary-z");
+    assert_eq!(
+        (app.rows(), app.selected()),
+        (vec!["b.jpg".into()], "b.jpg".into())
+    );
+    // Typed in the filter, it is only a letter.
+    app.click("filter-all");
+    app.press("secondary-f");
+    app.cx.update(|window, cx| window.input("i", cx));
+    app.cx.run_until_parked();
+    assert_eq!(app.read(|w| w.view.name.clone()), "i");
+    assert_eq!(app.toast(), "");
+}
+
+#[gpui_kit::test]
+fn the_keyboard_goes_through_the_tree(cx: &mut TestAppContext) {
+    let mut app = App::with_results(cx);
+    app.click(("folder", 0_usize));
+    app.press("down");
+    assert_eq!(app.selected(), "Camera");
+    app.press("right");
+    assert_eq!(
+        app.rows(),
+        ["Phone", "Camera", "a.jpg", "b.jpg", "c.jpg", "Old"]
+    );
+    app.press("end");
+    assert_eq!(app.selected(), "Old");
+    app.press("up");
+    app.press("left");
+    assert_eq!(app.selected(), "Camera");
+    app.press("left");
+    app.press("i");
+    assert_eq!(
+        (app.rows(), app.selected()),
+        (vec!["Phone".into(), "Old".into()], "Old".into())
+    );
+    // A chosen folder is removed from the list, not ignored.
+    app.press("home");
+    app.press("i");
+    assert_eq!(app.rows(), ["Phone", "Old"]);
+}
+
+#[gpui_kit::test]
+fn an_answer_that_may_be_wrong_is_not_shown(cx: &mut TestAppContext) {
+    let mut app = App::with_results(cx);
+    app.click("remove-Reference-0");
+    assert_eq!(app.headline(), None);
+    assert!(!app.shows("rows"));
+    app.click("undo");
+    assert_eq!(app.headline().unwrap(), "2 files are not in Reference");
+
+    // Something was ignored during the scan, and has to be checked now.
+    app.drop_on("cleanup", &["Phone/Camera"]);
+    app.click("scan");
+    assert_eq!(app.headline().unwrap(), "Everything left is in Reference");
+    app.click("stop-ignoring-0-Cleanup-0");
+    assert_eq!(app.headline(), None);
+    app.click("scan");
+    assert_eq!(app.headline().unwrap(), "2 files are not in Reference");
+}
+
+#[gpui_kit::test]
+fn a_change_during_a_scan_stops_it(cx: &mut TestAppContext) {
+    let mut app = App::with_results(cx);
+    // The clicks come before the scan can end.
+    app.cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click("scan", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("rows").is_none());
+        assert!(window.try_find("scanning").is_some());
+        window.click("stop", cx);
+    });
+    app.cx.run_until_parked();
+    assert_eq!(app.headline().unwrap(), "2 files are not in Reference");
+
+    app.cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click("scan", cx);
+        window.render_frame(cx);
+        window.click("remove-Reference-0", cx);
+    });
+    app.cx.run_until_parked();
+    assert!(app.folders(Side::Reference).is_empty());
+    assert!(app.read(|w| w.scan.is_none() && w.results.is_none()));
+}
+
+#[gpui_kit::test]
+fn start_over_can_be_undone(cx: &mut TestAppContext) {
+    let mut app = App::with_results(cx);
+    app.click("start-over");
+    assert!(app.read(|w| w.session.is_empty() && w.results.is_none()));
+    assert!(!app.shows("start-over"));
+    app.cx
+        .executor()
+        .advance_clock(std::time::Duration::from_secs(60));
+    app.cx.run_until_parked();
+    app.click("undo");
+    assert_eq!(app.headline().unwrap(), "2 files are not in Reference");
+    assert!(app.path("Phone/Camera/a.jpg").exists());
+}
+
+#[gpui_kit::test]
+fn a_folder_that_disappeared_is_explained(cx: &mut TestAppContext) {
+    let mut app = App::with_results(cx);
+    fs::rename(app.path("Photos"), app.path("Photos 2")).unwrap();
+    app.press("f5");
+    assert_eq!(app.headline(), None);
+    let problem = app.read(|w| w.problem.clone()).unwrap();
+    assert!(problem.contains("Photos"), "{problem}");
+}
+
+#[gpui_kit::test]
+fn files_and_wrong_folders_are_refused_with_a_reason(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.drop_on("cleanup", &["Phone/Camera/a.jpg"]);
+    assert_eq!(app.toast(), "a.jpg is not a folder.");
+    app.drop_on("cleanup", &["Phone"]);
+    app.drop_on("reference", &["Phone"]);
+    assert_eq!(app.toast(), "Phone is already in Cleanup.");
+    assert!(app.folders(Side::Reference).is_empty());
+}
+
+#[gpui_kit::test]
+fn the_filters_and_the_list(cx: &mut TestAppContext) {
+    let mut app = App::with_results(cx);
+    app.click("filter-safe");
+    assert_eq!(app.rows(), ["Phone", "Camera", "c.jpg", "Old"]);
+    app.click("filter-all");
+    assert_eq!(app.rows(), ["Phone", "Camera", "Old"]);
+    app.click("as-list");
+    app.click("sort-name");
+    assert_eq!(app.rows(), ["a.jpg", "b.jpg", "c.jpg", "d.jpg"]);
+    app.click("sort-name");
+    assert_eq!(app.rows(), ["d.jpg", "c.jpg", "b.jpg", "a.jpg"]);
+    assert_eq!(app.read(|w| w.view.filter), Filter::All);
+}
+
+#[gpui_kit::test]
+fn light_and_dark(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    let is_dark = |app: &mut App| app.cx.update(|_, cx| cx.theme().is_dark());
+    let before = is_dark(&mut app);
+    app.click("colors");
+    assert_ne!(is_dark(&mut app), before);
+    app.click("colors");
+    assert_eq!(is_dark(&mut app), before);
+}
+
+#[gpui_kit::test]
+fn the_other_copies_of_a_file(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.cx.simulate_resize(size(px(1440.), px(860.)));
+    for i in 0..6 {
+        fs::write(app.path("Photos").join(format!("copy {i}.jpg")), "sorted").unwrap();
+    }
+    app.drop_on("cleanup", &["Phone"]);
+    app.drop_on("reference", &["Photos"]);
+    app.click("scan");
+    app.click("as-list");
+    assert!(!app.shows("other-copies"), "a missing file has no copy");
+
+    app.press("end");
+    assert_eq!(app.selected(), "d.jpg");
+    // One copy is above the list, and three are in it.
+    assert!(app.shows(("show-copy", 2_usize)) && !app.shows(("show-copy", 3_usize)));
+    app.click("show-all-copies");
+    assert!(app.shows(("show-copy", 5_usize)) && !app.shows(("show-copy", 6_usize)));
+    assert!(!app.shows("show-all-copies"));
+    // Only for this file.
+    app.press("up");
+    assert!(app.shows("show-all-copies"));
+}
+
+#[gpui_kit::test]
+fn the_sides_can_be_resized(cx: &mut TestAppContext) {
+    let mut app = App::with_results(cx);
+    app.cx.simulate_resize(size(px(1440.), px(860.)));
+    assert_eq!(app.sides(), (280., Some(320.)));
+    let (left, right) = (point(px(280.), px(400.)), point(px(1120.), px(400.)));
+    app.pull(left, 30., 1);
+    app.pull(right, -50., 1);
+    assert_eq!(app.sides(), (310., Some(370.)));
+    // The mouse is free again.
+    app.mouse(PlatformInput::MouseMove(MouseMoveEvent {
+        position: left,
+        ..MouseMoveEvent::default()
+    }));
+    assert_eq!(app.sides(), (310., Some(370.)));
+    // A double click goes back to the usual width.
+    app.pull(point(px(310.), px(400.)), 0., 2);
+    assert_eq!(app.sides(), (280., Some(370.)));
+}

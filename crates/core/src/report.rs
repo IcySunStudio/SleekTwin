@@ -1,13 +1,16 @@
 use std::collections::BTreeMap;
+use std::ops::{AddAssign, SubAssign};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::SystemTime;
 
 use crate::Rule;
 use crate::list::Problem;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Status {
-    /// The same content is here in Reference. Both files were read in full, now or in an earlier check.
-    Safe(PathBuf),
+    /// The same content is in Reference. The files were read in full, now or in an earlier check.
+    Safe(Copies),
     /// Zero bytes: there is no content to lose.
     Empty,
     /// This content is nowhere in Reference.
@@ -26,7 +29,43 @@ pub enum Status {
 pub struct FileResult {
     pub path: PathBuf,
     pub size: u64,
+    pub modified: Option<SystemTime>,
     pub status: Status,
+}
+
+impl FileResult {
+    pub fn totals(&self) -> Totals {
+        Totals::of(&self.status, self.size)
+    }
+}
+
+/// Every place in Reference that has the content of a file. There is at least one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Copies {
+    /// Shared by all the files that have this content.
+    pub(crate) all: Arc<[PathBuf]>,
+    pub(crate) closest: usize,
+    /// Those of `all` that lead to the file itself, so they are not copies. There is almost never one.
+    pub(crate) itself: Vec<usize>,
+}
+
+impl Copies {
+    /// The copy with the path that looks most like the one of the file.
+    pub fn closest(&self) -> &Path {
+        &self.all[self.closest]
+    }
+
+    pub fn others(&self) -> impl Iterator<Item = &Path> {
+        let others = self.all.iter().enumerate();
+        others
+            .filter(|(i, _)| *i != self.closest && !self.itself.contains(i))
+            .map(|(_, path)| path.as_path())
+    }
+
+    /// How many copies there are besides the closest one.
+    pub fn count_others(&self) -> usize {
+        self.all.len() - self.itself.len() - 1
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,19 +95,20 @@ pub struct Totals {
 }
 
 impl Totals {
-    fn add(&mut self, file: &FileResult) {
-        match file.status {
-            Status::Ignored(_) => return self.ignored += 1,
-            Status::Leftover(_) => return self.leftovers += 1,
-            _ => {}
+    /// One file, with what is known of it.
+    pub fn of(status: &Status, size: u64) -> Totals {
+        let mut totals = Totals::default();
+        match status {
+            Status::Ignored(_) => totals.ignored = 1,
+            Status::Leftover(_) => totals.leftovers = 1,
+            _ => (totals.files, totals.bytes) = (1, size),
         }
-        self.files += 1;
-        self.bytes += file.size;
-        match file.status {
+        match status {
             Status::Safe(_) | Status::Empty | Status::Ignored(_) | Status::Leftover(_) => {}
-            Status::Missing | Status::SameFile(_) => self.missing += 1,
-            Status::CantTell(_) => self.cant_tell += 1,
+            Status::Missing | Status::SameFile(_) => totals.missing = 1,
+            Status::CantTell(_) => totals.cant_tell = 1,
         }
+        totals
     }
 
     pub fn answer(&self) -> Answer {
@@ -84,6 +124,28 @@ impl Totals {
     }
 }
 
+impl AddAssign for Totals {
+    fn add_assign(&mut self, other: Totals) {
+        self.files += other.files;
+        self.bytes += other.bytes;
+        self.missing += other.missing;
+        self.cant_tell += other.cant_tell;
+        self.ignored += other.ignored;
+        self.leftovers += other.leftovers;
+    }
+}
+
+impl SubAssign for Totals {
+    fn sub_assign(&mut self, other: Totals) {
+        self.files -= other.files;
+        self.bytes -= other.bytes;
+        self.missing -= other.missing;
+        self.cant_tell -= other.cant_tell;
+        self.ignored -= other.ignored;
+        self.leftovers -= other.leftovers;
+    }
+}
+
 #[derive(Debug)]
 pub struct Report {
     pub cleanup: Vec<PathBuf>,
@@ -92,7 +154,8 @@ pub struct Report {
     pub files: Vec<FileResult>,
     /// The rules that were used, for [`Status::Ignored`].
     pub rules: Vec<Rule>,
-    pub reference_files: usize,
+    /// The number and the size of the files of each Reference folder.
+    pub reference_totals: Vec<(usize, u64)>,
     /// What could not be read in Reference. It can only make a file look missing, never safe.
     pub reference_problems: Vec<Problem>,
     /// Read during this check, on both sides.
@@ -106,8 +169,14 @@ pub struct Report {
 impl Report {
     pub fn totals(&self) -> Totals {
         let mut totals = Totals::default();
-        self.files.iter().for_each(|file| totals.add(file));
+        for file in &self.files {
+            totals += file.totals();
+        }
         totals
+    }
+
+    pub fn reference_files(&self) -> usize {
+        self.reference_totals.iter().map(|(files, _)| files).sum()
     }
 
     /// The Reference folders that are inside Cleanup. Deleting the whole Cleanup folder by hand would
@@ -139,7 +208,7 @@ impl Report {
             // What could not be listed can be a folder: it counts against itself too.
             let unknown = matches!(file.status, Status::CantTell(_));
             for folder in file.path.ancestors().skip(usize::from(!unknown)) {
-                folders.entry(folder).or_default().add(file);
+                *folders.entry(folder).or_default() += file.totals();
                 if self.cleanup.iter().any(|root| root == folder) {
                     break;
                 }

@@ -24,13 +24,19 @@ finder, even though it finds duplicates.
 - A Reference folder placed inside a Cleanup folder is refused, unless it is ignored there. The answer
   then says to keep it.
 - A chosen folder that another chosen folder ignores is refused, because it would not be checked.
-- The app reopens the last folders used, with what was ignored in them. There are no saved checks.
+- The app reopens the last folders used, with what was ignored in them. There are no saved checks, and it
+  does not scan by itself.
+- When a change could make an answer wrong, the results leave the screen until the next scan. For example,
+  after removing a Reference folder, or when an ignored folder has to be checked. `Undo` brings them back.
+  Files that have not changed are not read again.
+- A change during a scan stops it.
 
 ### Choosing folders
 
 - Folders are added with a button, or by dropping them on Cleanup or Reference.
 - A subfolder is ignored with a button on the card of its folder. Dropping it where its folder already is
-  does the same, because adding it would change nothing. The app says so before the drop.
+  does the same, because adding it would change nothing. The app says so before the drop. With the `Add`
+  button, a folder that is already inside another one is refused instead, with the reason.
 - Dropping a subfolder of Cleanup on Reference adds it there and ignores it in Cleanup. For example, to
   empty `D:\` and keep `D:\Photos`.
 - `Start over` empties both lists. No file is touched, and the rules that always apply stay. It asks for
@@ -51,7 +57,13 @@ and to act on. Each file also has its own answer, visible by opening the folder 
 
 **Missing files**: "Is everything already in Reference?"
 
-- `Tree` and `List` show the same results in two ways.
+- `Tree` and `List` show the same results in two ways. What needs attention comes first.
+- A filter opens the folders where only some files match. A folder that matches entirely stays closed,
+  because it is one answer.
+- When a file has several copies in Reference, its row shows one of them, then `+2 copies`. The one shown
+  has the path that ends most like the original: for `Ski trip/IMG_0301.jpg`, it is
+  `2026/Ski trip/IMG_0301.jpg` rather than `Best of/photo 12.jpg`. The details list the others. This only
+  changes what is displayed: any copy makes the file safe.
 - Files that only exist in Reference are not listed, and a note says so.
 - Scattered files count: a Cleanup folder is safe to delete even if its files are spread over many
   Reference folders.
@@ -72,6 +84,7 @@ and to act on. Each file also has its own answer, visible by opening the folder 
 | | `Checking…` | Looks identical so far, not compared in full yet |
 | | `Can't tell` | A file could not be read |
 | | `Ignored by you` | Left out by you, may be your only copy |
+| | `Safe, keep Photos` | The same, but `Photos` is in Reference, inside this folder |
 | | `System leftover` | Not checked, nothing to lose |
 | Duplicates | `Always kept` | In Reference |
 | | `Last copy, kept` | No other copy would remain |
@@ -219,10 +232,28 @@ mistake.
 
 The [mockup](mockup) is the model.
 
-- The right-click menu offers `Open`, `Show in folder` and `Copy path`. On a Cleanup folder it also
-  offers `Ignore this folder` and `Ignore every "name"`.
+- The right-click menu offers `Open`, `Show in folder`, `Copy path`, `Show in Reference` and
+  `Ignore for now`. `Always ignore` comes with the window for ignored folders and files.
+- Every change of the folders, or of what is ignored in them, can be undone.
+- The two sides can be made larger or smaller with the mouse. The widths are remembered, and a double
+  click goes back to the usual one.
+- In a small window, the dates disappear first, then the details of the selected row.
+- A scan has its own screen: how much is done, the time left, and the three steps. While files are being
+  listed, their total is not known, so the screen shows how many are found instead of a percentage.
+- The time left comes from the reading speed of the last 30 seconds. Files that do not have to be read
+  again are checked first, because they are quick and would make this time wrong.
+
+| Key | Action |
+|---|---|
+| `F5` | Scan |
+| Arrows | Go through the rows, open or close a folder |
+| `Enter`, or double click | Open the file, or the folder of the tree |
+| `I` | Ignore for now, and go to the next one |
+| `Ctrl+Z` | Undo |
+| `Ctrl+F` | Filter by name |
+
 - The type of a file is only for display. It comes from the extension, then from the first bytes.
-- Dark mode follows the system and can be forced in the settings.
+- Dark mode follows the system. The button at the top changes it, and it is remembered.
 
 ## Technology
 

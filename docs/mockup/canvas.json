@@ -6,23 +6,23 @@
       "h": 860,
       "is_interactive": true,
       "title": "2. Missing files, list",
-      "w": 1360,
-      "x": 1440,
+      "w": 1440,
+      "x": 1520,
       "y": 0
     },
     "Confirm.dc.html": {
       "h": 860,
       "is_interactive": true,
       "title": "4. Before deleting",
-      "w": 1360,
-      "x": 1440,
+      "w": 1440,
+      "x": 1520,
       "y": 980
     },
     "Dark.dc.html": {
       "h": 860,
       "is_interactive": true,
       "title": "5. Dark mode, right-click menu",
-      "w": 1360,
+      "w": 1440,
       "x": 0,
       "y": 1960
     },
@@ -30,15 +30,15 @@
       "h": 860,
       "is_interactive": true,
       "title": "6. Dark mode, Duplicates",
-      "w": 1360,
-      "x": 1440,
+      "w": 1440,
+      "x": 1520,
       "y": 1960
     },
     "Duplicates.dc.html": {
       "h": 860,
       "is_interactive": true,
       "title": "3. Duplicates",
-      "w": 1360,
+      "w": 1440,
       "x": 0,
       "y": 952
     },
@@ -46,22 +46,22 @@
       "h": 860,
       "is_interactive": true,
       "title": "1. Missing files, tree",
-      "w": 1360,
+      "w": 1440,
       "x": 0,
       "y": 0
     },
     "Checking.dc.html": {
       "x": 0,
       "y": 2940,
-      "w": 1360,
+      "w": 1440,
       "h": 860,
       "title": "7. While checking",
       "is_interactive": true
     },
     "Ignored.dc.html": {
-      "x": 1440,
+      "x": 1520,
       "y": 2940,
-      "w": 1360,
+      "w": 1440,
       "h": 860,
       "title": "8. Ignored folders and files",
       "is_interactive": true
@@ -69,15 +69,15 @@
     "Dropping.dc.html": {
       "x": 0,
       "y": 3920,
-      "w": 1360,
+      "w": 1440,
       "h": 860,
       "title": "9. Dropping a subfolder",
       "is_interactive": true
     },
     "Triage.dc.html": {
-      "x": 1440,
+      "x": 1520,
       "y": 3920,
-      "w": 1360,
+      "w": 1440,
       "h": 860,
       "title": "10. Going through missing files",
       "is_interactive": true
@@ -85,9 +85,17 @@
     "Empty.dc.html": {
       "x": 0,
       "y": 4900,
-      "w": 1360,
+      "w": 1440,
       "h": 860,
       "title": "11. After Start over (first launch: the same, without the message)",
+      "is_interactive": true
+    },
+    "Scanning.dc.html": {
+      "x": 1520,
+      "y": 4900,
+      "w": 1440,
+      "h": 860,
+      "title": "12. Scanning, before the first answers",
       "is_interactive": true
     }
   },
@@ -111,7 +119,8 @@
     "Ignored.dc.html",
     "Dropping.dc.html",
     "Triage.dc.html",
-    "Empty.dc.html"
+    "Empty.dc.html",
+    "Scanning.dc.html"
   ],
   "pages": [],
   "title": "SleekTwin mockup"
