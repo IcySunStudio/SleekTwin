@@ -59,6 +59,10 @@ pub struct Progress {
     pub files_total: AtomicU64,
     pub bytes_done: AtomicU64,
     pub bytes_total: AtomicU64,
+    /// The part of `bytes_done` that did not have to be read again.
+    pub bytes_cached: AtomicU64,
+    /// Known once they are all compared.
+    pub files_compared: AtomicU64,
 }
 
 impl Progress {
@@ -86,8 +90,13 @@ impl Progress {
     }
 
     pub(crate) fn start(&self, phase: Phase, files: u64, bytes: u64) {
+        if phase == Phase::Confirming {
+            let compared = self.files_total.load(Relaxed);
+            self.files_compared.store(compared, Relaxed);
+        }
         self.files_done.store(0, Relaxed);
         self.bytes_done.store(0, Relaxed);
+        self.bytes_cached.store(0, Relaxed);
         self.files_total.store(files, Relaxed);
         self.bytes_total.store(bytes, Relaxed);
         self.phase.store(phase as u8, Relaxed);

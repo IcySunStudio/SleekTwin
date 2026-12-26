@@ -66,13 +66,17 @@ pub fn read_all(
         known.push(cache.get(&file.path, part));
     }
 
+    // First those that were read before: it is quick, and the time left is then the one of real reading.
     // One at a time is for hard disks: follow the folders, so that the disk head moves less. Otherwise
     // start with the largest, so that a long video does not finish alone.
     let mut order: Vec<usize> = (0..files.len()).collect();
     if threads > 1 {
-        order.sort_by_key(|&i| std::cmp::Reverse(part.bytes(files[i].size)));
+        order.sort_by_key(|&i| {
+            let bytes = part.bytes(files[i].size);
+            (known[i].is_none(), std::cmp::Reverse(bytes))
+        });
     } else {
-        order.sort_by_key(|&i| &files[i].path);
+        order.sort_by_key(|&i| (known[i].is_none(), &files[i].path));
     }
 
     let next = AtomicUsize::new(0);
@@ -139,6 +143,7 @@ fn read(
         && stamp == identity.stamp
     {
         let bytes = part.bytes(found.size);
+        progress.bytes_cached.fetch_add(bytes, Relaxed);
         progress.bytes_done.fetch_add(bytes, Relaxed);
         return Ok(Content {
             hash,
