@@ -70,9 +70,8 @@
 <div style="font-size:19px;font-weight:600">{{headline}}</div>
 <div style="color:var(--mut)">{{subline}}</div>
 </div>
-<sc-if value="{{checking}}"><button onClick="{{pause}}" style="{{btn}};padding:6px 12px;border-radius:8px">{{pauseLabel}}</button></sc-if>
 </div>
-<sc-if value="{{checking}}"><div role="progressbar" aria-label="Files checked" aria-valuenow="{{checkPct}}" style="flex-shrink:0;height:4px;background:var(--seg)"><div style="height:4px;width:{{checkW}};background:var(--bl)"></div></div></sc-if>
+<sc-if value="{{scanning}}"><div role="progressbar" aria-label="Scan" aria-valuenow="{{checkPct}}" style="flex-shrink:0;height:8px;background:var(--seg)"><div style="height:8px;width:{{checkW}};background:var(--bl)"></div></div></sc-if>
 
 <sc-if value="{{empty}}"><div style="{{row}};flex:1;justify-content:center;border-top:1px solid var(--line)"><div style="{{col}};width:460px;padding-bottom:60px;gap:22px">
 <div style="font-size:22px;font-weight:600">Can I delete this folder?</div>
@@ -401,7 +400,7 @@ class Component extends DCLogic {
  const sel = s.sel ?? (P.startTriage ? {} : isFiles ? { f1: 1, f4: 1, f6: 1 } : { ski: 1 });
  const ex = s.ex ?? {}, open = s.open ?? { dec: 1, cam: 1 }, flt = s.flt ?? (P.startTriage ? 'miss' : 'all'), q = s.q ?? '';
  const sort = s.sort ?? 'status', dir = s.dir ?? 1;
- const lp = s.lp ?? (P.startCheck ? { ski: 310, wa: 524, cam: 0, aug: 0 } : DONE), read = lp.ski + lp.wa + lp.cam + lp.aug, checking = read < TOTAL, ready = (id) => lp[id] === DONE[id];
+ const lp = s.lp ?? (P.startCheck ? { ski: 310, wa: 524, cam: 0, aug: 0 } : DONE), read = lp.ski + lp.wa + lp.cam + lp.aug, checking = read < TOTAL, scanning = checking && !s.paused, busy = scanning ? 'Checking…' : 'Not checked', ready = (id) => lp[id] === DONE[id];
  const fOn = (f) => f.st === 'ok' && sel[f.p] ? !ex[f.id] : !!sel[f.id];
  const togLeaf = (ids, on) => { const n = { ...sel }, e = { ...ex }; ids.forEach((id) => { if (on) n[id] = 1; else delete n[id]; FILES.forEach((f) => { if (f.p === id && f.st === 'ok') { delete n[f.id]; delete e[f.id]; } }); }); set({ sel: n, ex: e }); };
  const togFile = (f) => { const n = { ...sel }, e = { ...ex }; if (f.st === 'ok' && sel[f.p]) { if (e[f.id]) delete e[f.id]; else e[f.id] = 1; } else if (n[f.id]) delete n[f.id]; else n[f.id] = 1; set({ sel: n, ex: e }); };
@@ -438,7 +437,7 @@ class Component extends DCLogic {
  const base = { isFolder: false, isFile: true, hasRef: true, noRef: false, refNoteColor: MUT, noteColor: MUT, dis: false, pre: '', fold: null, foldAria: '', chev: '', fade: 1, tip: '', more: '' };
 
  const leafRow = (id, pad) => {
-  const l = LEAF[id], st = stat(id), v = verdict(st, ready(id), 'Checking…' + (lp[id] ? ' ' + Math.floor(lp[id] / l.found * 100) + '%' : '')), on = !!sel[id], out = FILES.filter((f) => f.p === id && ex[f.id]).length;
+  const l = LEAF[id], st = stat(id), v = verdict(st, ready(id), busy + (scanning && lp[id] ? ' ' + Math.floor(lp[id] / l.found * 100) + '%' : '')), on = !!sel[id], out = FILES.filter((f) => f.p === id && ex[f.id]).length;
   return { ...base, id, isFolder: true, isFile: false, kind: st.miss ? 'miss' : 'ok', pad, on, chev: open[id] ? '▾' : '▸', fold: fold(id), foldAria: (open[id] ? 'Collapse ' : 'Expand ') + l.name, toggle: () => togLeaf([id], !on), aria: 'Select ' + l.name, focus: () => set({ focus: id }), menuA: menuAt(id, 'Cleanup', l.name, l.path), menuB: menuAt(id, 'Reference', l.ref),
    pre: l.pre, name: l.name, deco: on && !l.miss && !out ? 'line-through' : 'none', note: on ? files(st.found - out) + ' to the Recycle Bin' + (st.ign ? ', ' + num(st.ign) + ' ignored stay' : '') : num(st.found) + ' of ' + num(st.n) + ' found', noteColor: on ? RED : MUT,
    size: l.size, date: '', sym: l.miss ? '≠' : l.diff ? '≈' : '=', symColor: l.miss ? RED : 'var(--mut2)', refPre: l.refPre, refName: l.ref, refNote: l.refNote + (l.diff ? ', ' + l.diff + ' names differ' : ' and names'),
@@ -449,14 +448,14 @@ class Component extends DCLogic {
   return { ...base, id: f.id, kind: f.st, fade: f.hid ? 0.45 : 1, tip: f.hid ? 'Hidden file: ' + f.name : f.name, pad, on, dis: f.st === 'unk', toggle: () => togFile(f), aria: 'Select ' + f.name, focus: () => set({ focus: f.id }), menuA: menuAt(f.id, 'Cleanup', f.name, pathOf(f)), menuB: ok ? menuAt(f.id, 'Reference', f.ref) : (e) => e.preventDefault(),
    name: f.name, deco: on && ok ? 'line-through' : 'none', note: on ? (ok ? 'Goes to the Recycle Bin' : 'Will be copied to Reference') : flat ? LEAF[f.p].path.slice(CL.length) : '', noteColor: on ? (ok ? RED : BLUE) : MUT,
    size: size(f.mb), date: f.date, sym: ok ? (same ? '=' : '≈') : f.st === 'miss' ? '' : '?', symColor: 'var(--mut2)', hasRef: ok, noRef: !ok, refPre: '', refName: f.ref ?? '', more: ALSO[f.id] ? '+' + ALSO[f.id].length + ' copies' : '', refNote: ok ? f.dir.slice(0, -1) + (same ? '' : ', name differs') : f.st === 'miss' ? 'No copy found' : 'File could not be read',
-   refNoteColor: ok && !same ? WARN : MUT, st: ok ? (ready(f.p) ? '✓ Safe to delete' : 'Checking…') : f.st === 'miss' ? '! Missing' : '? Can’t tell', stBg: tone[0], stInk: tone[1], bg: bg(f.id) };
+   refNoteColor: ok && !same ? WARN : MUT, st: ok ? (ready(f.p) ? '✓ Safe to delete' : busy) : f.st === 'miss' ? '! Missing' : '? Can’t tell', stBg: tone[0], stInk: tone[1], bg: bg(f.id) };
  };
  if (isFiles) {
   const ord = { miss: 0, unk: 1, ok: 2 };
   const key = { status: (f) => ord[f.st], name: (f) => f.name, size: (f) => -f.mb, date: (f) => f.date }[sort];
   rows = FILES.filter((f) => !isIgn(pathOf(f))).sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0) * dir).map((f) => fileRow(f, '0px', true));
  } else {
-  const kids = ['cam', 'wa', 'ski'].filter((k) => !gone(k)), all = total(kids), v = verdict(all, kids.every(ready), 'Checking…'), allOn = kids.every((k) => sel[k]);
+  const kids = ['cam', 'wa', 'ski'].filter((k) => !gone(k)), all = total(kids), v = verdict(all, kids.every(ready), busy), allOn = kids.every((k) => sel[k]);
   const sub = (id, pad) => open[id] ? FILES.filter((f) => f.p === id && !isIgn(pathOf(f))).slice(0, 4).map((f) => fileRow(f, pad)) : [];
   rows = [{ ...leafRow('cam', '0px'), id: 'dec', pre: CL, name: DEC.name, on: allOn, chev: open.dec ? '▾' : '▸', fold: fold('dec'), foldAria: 'Expand or collapse Phone 2026-12', toggle: () => togLeaf(kids, !allOn), aria: 'Select Phone 2026-12', focus: () => set({ focus: 'dec' }), menuA: menuAt('dec', 'Cleanup', DEC.name, DEC.path), menuB: menuAt('dec', 'Reference', DEC.ref), note: num(all.found) + ' of ' + num(all.n) + ' found', noteColor: MUT, st: v[0], stBg: v[1], stInk: v[2], size: DEC.size, refNote: '37 folders', bg: bg('dec') }];
   if (open.dec) kids.forEach((k) => { rows.push(leafRow(k, '22px'), ...sub(k, '66px')); });
@@ -531,17 +530,17 @@ class Component extends DCLogic {
   { title: 'Always ignored.', hint: 'In every folder, from now on.', rows: mine.map((m) => ({ ...lock(m.name, ''), why: RULE[kindOfRule(m.name)] + (m.n === null ? ', from the next scan' : ''), n: m.n === null ? '' : files(m.n), nInk: 'var(--ink)', locked: false, mine: true, aria: 'Stop ignoring ' + m.name, remove: () => set({ mine: mine.filter((x) => x !== m) }) })) }
  ];
  return {
-  ...SHARED, ignored, panel: s.panel ?? P.startPanel ?? false, openPanel: () => set({ panel: true, menu: null }), closePanel: () => set({ panel: false }), restore: () => set({ offRules: {}, mine: MINE, chosen: undefined }), sides, dropping, ignNote: ignN ? files(ignN) + ' ignored' : 'Ignored folders and files', empty, ready: !empty, scanLabel: empty ? 'Scan' : 'Scan again', scanFade: empty ? 0.5 : 1, startOver: () => change([], false, { stale: false, toast: { text: 'Both lists were emptied. Your files are not touched.', chosen } }),
+  ...SHARED, ignored, panel: s.panel ?? P.startPanel ?? false, openPanel: () => set({ panel: true, menu: null }), closePanel: () => set({ panel: false }), restore: () => set({ offRules: {}, mine: MINE, chosen: undefined }), sides, dropping, ignNote: ignN ? files(ignN) + ' ignored' : 'Ignored folders and files', empty, ready: !empty, scanLabel: empty ? 'Scan' : scanning ? 'Stop' : 'Scan again', scanFade: empty ? 0.5 : 1, startOver: () => change([], false, { stale: false, toast: { text: 'Both lists were emptied. Your files are not touched.', chosen } }),
   toast: s.toast ? s.toast.text ?? s.toast.name + ' is ignored for now.' : s.toast !== undefined ? '' : P.startTriage ? FILES[1].name + ' is ignored for now.' : P.startEmpty ? 'Both lists were emptied. Your files are not touched.' : '', undo: () => set({ chosen: s.toast ? s.toast.chosen : CHOSEN, toast: null }),
   draft, setDraft: (e) => set({ draft: e.target.value }), draftBad: !dv || broad, draftFade: !dv || broad ? 0.5 : 1, draftInk: broad ? RED : MUT, addDraft: () => { if (dv && !broad) set({ mine: addRule(dv), draft: '' }); },
   draftHelp: broad ? 'Too broad: this would ignore everything.' : dv ? RULE[kindOfRule(dv)] + '. Would ignore ' + hits + ' of the ' + FILES.length + ' sample files.' : 'node_modules: that name anywhere. Camera\\.thumbnails: that path anywhere. E:\\Old: only there. *.tmp: a pattern.',
-  checking, checkPct: Math.floor(read / TOTAL * 100), checkW: (read / TOTAL * 100).toFixed(1) + '%', pauseLabel: s.paused ? 'Resume' : 'Pause', pause: () => { if (s.paused) this.run(); else clearInterval(this.timer); set({ paused: !s.paused, lp }); },
-  rescan: () => { set({ stale: false, lp: { ski: 0, wa: 0, cam: 0, aug: 0 }, paused: false, sel }); this.run(); }, scanNote: empty ? '' : s.stale ? 'Scan again to update the results' : checking ? 'Results are already usable' : 'Last scan today at 21:40',
+  scanning, checkPct: Math.floor(read / TOTAL * 100), checkW: (read / TOTAL * 100).toFixed(1) + '%',
+  rescan: () => { if (scanning) { clearInterval(this.timer); return set({ paused: true, lp }); } set({ stale: false, lp: checking ? lp : { ski: 0, wa: 0, cam: 0, aug: 0 }, paused: false, sel }); this.run(); }, scanNote: empty ? '' : s.stale ? 'Scan again to update the results' : scanning ? 'The results are already usable' : (checking ? 'Stopped' : 'Last scan') + ' today at 21:40',
   vars: css(isDark ? DARK : LIGHT, isDark), isDark, isLight: !isDark, flip: () => set({ theme: isDark ? 'light' : 'dark' }), flipLabel: isDark ? 'Switch to light mode' : 'Switch to dark mode',
   isCmp, isDup: !isCmp, isFiles, isFolders: !isFiles, toCmp: () => set({ mode: 'cmp' }), toDup: () => set({ mode: 'dup' }), toFolders: () => set({ view: 'folders', sel }), toFiles: () => set({ view: 'files', sel }),
   cmpBg: isCmp ? on : off, dupBg: isCmp ? off : on, foldersBg: isFiles ? off : on, filesBg: isFiles ? on : off,
-  headline: empty ? 'Choose your folders' : isCmp ? sum.miss ? files(sum.miss) + (sum.miss === 1 ? ' is' : ' are') + ' not in Reference' : 'Everything left is in Reference' : '8.9 GB can be freed', subline: empty ? 'Then scan to see what is safe to delete.' : checking ? num(read) + ' of ' + num(TOTAL) + ' matches read in full' + (s.paused ? ', paused' : '. What you tick goes first.') : isCmp ? num(sum.found) + ' of ' + num(sum.n) + ' found, 1 could not be read. 8.9 GB can be freed.' : 'One copy of everything always stays.',
-  chips: [['all', 'All', num(sum.n)], ['ok', 'Safe', num(Math.min(read, sum.found))], ['miss', 'Missing', num(sum.miss)], ['unk', 'Can’t tell', num(sum.n - sum.found - sum.miss)], ['ign', 'Ignored', num(ignN)]].map(([k, label, n]) => ({ label, n, on: flt === k, line: flt === k ? 'var(--ink)' : 'var(--line)', pick: () => set({ flt: k }) })),
+  headline: empty ? 'Choose your folders' : isCmp ? sum.miss ? files(sum.miss) + (sum.miss === 1 ? ' is' : ' are') + ' not in Reference' + (scanning ? ' so far' : '') : 'Everything left is in Reference' : '8.9 GB can be freed', subline: empty ? 'Then scan to see what is safe to delete.' : scanning ? Math.floor(20 + read / TOTAL * 80) + '%, about 5 minutes left' : checking ? 'Scan stopped. ' + files(TOTAL - read) + ' were not checked.' : isCmp ? num(sum.found) + ' of ' + num(sum.n) + ' found, 1 could not be read. 8.9 GB can be freed.' : 'One copy of everything always stays.',
+  chips: [['all', 'All', num(sum.n)], ['ok', 'Safe', num(Math.min(read, sum.found))], ['miss', 'Missing', num(sum.miss)], checking ? ['chk', busy.replace('…', ''), num(TOTAL - read)] : ['unk', 'Can’t tell', num(sum.n - sum.found - sum.miss)], ['ign', 'Ignored', num(ignN)]].map(([k, label, n]) => ({ label, n, on: flt === k, line: flt === k ? 'var(--ink)' : 'var(--line)', pick: () => set({ flt: k }) })),
   rows, groups, p, q, setQ: (e) => set({ q: e.target.value }), rule: s.rule ?? 'none', setRule,
   listNote: 'Files that exist only in Reference are not listed. ' + (isFiles ? 'Sample data, ' + FILES.length + ' files.' : 'Sample data, 4 files per folder at most.'),
   sortName: by('name'), sortSize: by('size'), sortDate: by('date'), sortStatus: by('status'), mName: mark('name'), mSize: mark('size'), mDate: mark('date'), mStatus: mark('status'),
