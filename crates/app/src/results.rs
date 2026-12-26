@@ -382,7 +382,7 @@ impl Results {
         for file in folder.files.clone().filter(|f| !self.ignored_since[*f]) {
             let file = &self.report.files[file];
             let copy = match &file.status {
-                Status::Safe(copy) => copy.as_path(),
+                Status::Safe(copies) => copies.closest(),
                 Status::Empty | Status::Ignored(_) | Status::Leftover(_) => continue,
                 Status::Missing | Status::SameFile(_) | Status::CantTell(_) => {
                     is_same = false;
@@ -531,7 +531,8 @@ impl Results {
         let result = &self.report.files[file];
         let ignored = self.ignored_since[file];
         let note = match &result.status {
-            Status::Safe(copy) => {
+            Status::Safe(copies) => {
+                let copy = copies.closest();
                 let same_name = copy.file_name() == result.path.file_name();
                 let folder = copy.parent().unwrap_or(copy);
                 return Twin {
@@ -539,7 +540,8 @@ impl Results {
                     name: name(copy),
                     note: place(session, Side::Reference, folder),
                     differs: if same_name { "" } else { "name differs" }.into(),
-                    path: Some(copy.clone()),
+                    path: Some(copy.to_path_buf()),
+                    others: copies.count_others(),
                     ..Twin::default()
                 };
             }
@@ -556,6 +558,18 @@ impl Results {
             note,
             ..Twin::default()
         }
+    }
+
+    /// The copies of a file, after the one that `twin` gives.
+    pub fn other_copies(&self, item: Item) -> impl Iterator<Item = &Path> {
+        let copies = match item {
+            Item::File(file) => match &self.report.files[file].status {
+                Status::Safe(copies) => Some(copies),
+                _ => None,
+            },
+            Item::Folder(_) => None,
+        };
+        copies.into_iter().flat_map(|copies| copies.others())
     }
 
     fn folder_twin(&self, folder: usize, session: &Session) -> Twin {
@@ -605,6 +619,7 @@ impl Results {
             note,
             differs,
             path: copies.around.clone(),
+            others: 0,
         }
     }
 }
@@ -631,6 +646,8 @@ pub struct Twin {
     pub differs: String,
     /// The real path, when there is only one.
     pub path: Option<PathBuf>,
+    /// How many more copies of this file are in Reference.
+    pub others: usize,
 }
 
 fn folder_answer(totals: &Totals) -> (Tone, String) {
@@ -1164,6 +1181,26 @@ mod tests {
             Path::new("2026").join("Beach").display().to_string()
         );
         assert_eq!(twin("IMG_2.jpg").note, "No copy found");
+    }
+
+    #[test]
+    fn a_file_knows_its_other_copies() {
+        let disk = Disk::new(&[
+            ("Phone/a.jpg", "a"),
+            ("Phone/b.jpg", "bb"),
+            ("Photos/Best of/12.jpg", "a"),
+            ("Photos/2026/a.jpg", "a"),
+            ("Photos/b.jpg", "bb"),
+        ]);
+        let session = disk.session(&["Phone"], &["Photos"]);
+        let results = run(&session);
+        let [a, b] = ["Phone/a.jpg", "Phone/b.jpg"].map(|end| find(&results, end));
+        let twin = results.twin(a, &session);
+        assert_eq!((&twin.name[..], twin.others), ("a.jpg", 1));
+        let others: Vec<_> = results.other_copies(a).collect();
+        assert_eq!(others, [disk.path("Photos/Best of/12.jpg")]);
+        assert_eq!(results.twin(b, &session).others, 0);
+        assert_eq!(results.other_copies(b).count(), 0);
     }
 
     #[test]

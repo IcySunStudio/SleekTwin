@@ -14,17 +14,26 @@ use super::button;
 use super::folders::{icon, small};
 use super::rows::{date, file_icon};
 use crate::colors::{Colors, FOLDER};
-use crate::results::Item;
+use crate::results::{Item, place};
 use crate::session::{Side, name};
 use crate::window::MainWindow;
 
+/// How many other copies are listed at first, then after a click. Some tiny files exist thousands of times.
+const FEW_COPIES: usize = 3;
+const MANY_COPIES: usize = 100;
+
 impl MainWindow {
-    pub fn details(&self, colors: &Colors, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub fn details(
+        &self,
+        width: f32,
+        colors: &Colors,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let content = self
             .selected
             .and_then(|item| self.item_details(item, colors, cx));
         div()
-            .w(px(268.))
+            .w(px(width))
             .flex_shrink_0()
             .border_l_1()
             .border_color(colors.line)
@@ -151,6 +160,7 @@ impl MainWindow {
             };
             parts.push(there.draw(colors, cx));
         }
+        parts.extend(self.other_copies(item, twin.others, colors, cx));
         if let Some((folder, inside)) = self.ignored_by(item) {
             parts.push(
                 button("stop-ignoring", format!("Stop ignoring {}", name(&inside)))
@@ -179,6 +189,94 @@ impl MainWindow {
             );
         }
         Some(parts)
+    }
+
+    /// The copies in Reference besides the one above. They have the same content, so there is no `Open`.
+    fn other_copies(
+        &self,
+        item: Item,
+        count: usize,
+        colors: &Colors,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let results = self.results.as_ref().filter(|_| count > 0)?;
+        let shown = match self.all_copies_of == Some(item) {
+            true => MANY_COPIES,
+            false if count == FEW_COPIES + 1 => count, // One line either way.
+            false => FEW_COPIES,
+        };
+        let row = |(i, copy): (usize, &Path)| {
+            let folder = copy.parent().unwrap_or(copy);
+            let path = copy.to_path_buf();
+            let show = button(("show-copy", i), "Show")
+                .outline()
+                .h(px(26.))
+                .tooltip("Show in folder")
+                .on_click(cx.listener(move |this, _, _, cx| this.show_in_folder(&path, cx)));
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().truncate().child(name(copy)))
+                        .child(small(colors).truncate().child(place(
+                            &self.session,
+                            Side::Reference,
+                            folder,
+                        ))),
+                )
+                .child(show)
+        };
+        let copies = results.other_copies(item).take(shown).enumerate();
+        let rows: Vec<_> = copies.map(row).collect();
+        let hidden = count - rows.len();
+        let title = match count {
+            1 => "1 more copy in Reference".into(),
+            n => format!("{} more copies in Reference", number(n as u64)),
+        };
+        let more = match (hidden, shown) {
+            (0, _) => None,
+            (_, MANY_COPIES) => {
+                let text = format!("and {} more", number(hidden as u64));
+                Some(small(colors).child(text).into_any_element())
+            }
+            _ => Some(
+                div()
+                    .flex()
+                    .child(
+                        div()
+                            .id("show-all-copies")
+                            .test_support()
+                            .cursor_pointer()
+                            .text_color(colors.blue_ink)
+                            .underline()
+                            .child(format!("Show {} more", number(hidden as u64)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.all_copies_of = Some(item);
+                                cx.notify();
+                            })),
+                    )
+                    .into_any_element(),
+            ),
+        };
+        Some(
+            div()
+                .id("other-copies")
+                .test_support()
+                .p(px(12.))
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .rounded(px(8.))
+                .bg(colors.soft)
+                .child(small(colors).text_color(colors.blue_ink).child(title))
+                .children(rows)
+                .children(more)
+                .into_any_element(),
+        )
     }
 
     /// How much of a folder is in Reference.
