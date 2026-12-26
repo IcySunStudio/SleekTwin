@@ -163,7 +163,7 @@ fn font(cx: &App) -> Option<SharedString> {
 pub struct Icons;
 
 // These are not used by the components.
-gpui_kit::assets::icon_assets!(MoreIcons, [Archive, Film, Image, Music]);
+gpui_kit::assets::icon_assets!(MoreIcons, [Archive, Film, Image, Music, Pause, Play]);
 
 pub const FOLDER: &str = "app/folder.svg";
 pub const START_OVER: &str = "app/start-over.svg";
