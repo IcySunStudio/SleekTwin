@@ -394,6 +394,7 @@ fn a_change_during_a_scan_stops_it(cx: &mut TestAppContext) {
         window.click("scan", cx);
         window.render_frame(cx);
         assert!(window.try_find("rows").is_none());
+        assert!(window.try_find("scanning").is_some());
         window.click("stop", cx);
     });
     app.cx.run_until_parked();
