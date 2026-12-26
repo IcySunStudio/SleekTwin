@@ -3,20 +3,17 @@
 mod details;
 mod folders;
 mod rows;
-
-use std::sync::atomic::Ordering::Relaxed;
+mod scan;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable, TitleBar};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use sleektwin_core::Phase;
-use sleektwin_core::text::{files, number, size};
 
 use crate::colors::{Colors, START_OVER};
 use crate::panels::Panel;
 use crate::session::Side;
-use crate::window::{MainWindow, Scan, Toast};
+use crate::window::{MainWindow, Toast};
 
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -61,7 +58,7 @@ impl Render for MainWindow {
                             .rounded_tl(px(10.))
                             .child(self.headline(&colors, cx))
                             .child(match (&self.scan, &self.results) {
-                                (Some(scan), _) => steps(scan_steps(scan), &colors),
+                                (Some(scan), _) => scan::scanning(scan, &colors),
                                 (None, Some(_)) => self.results(layout, &colors, cx),
                                 (None, None) => self.start(&colors),
                             })
@@ -150,7 +147,10 @@ impl MainWindow {
 
     fn headline(&self, colors: &Colors, cx: &mut Context<Self>) -> impl IntoElement {
         let (title, note) = match (&self.scan, &self.results, &self.problem) {
-            (Some(scan), ..) => scan_note(scan),
+            (Some(_), ..) => (
+                "Scanning…".into(),
+                "You can stop at any time. What has been read is kept.".into(),
+            ),
             (None, Some(results), _) => results.headline(),
             (None, None, Some(problem)) => ("The scan could not be done".into(), problem.clone()),
             (None, None, None) if self.session.is_empty() => (
@@ -175,7 +175,6 @@ impl MainWindow {
                 "Nothing is changed or deleted by a scan.".into(),
             ),
         };
-        let done = self.scan.as_ref().map(progress);
         div()
             .flex_shrink_0()
             .child(
@@ -209,13 +208,7 @@ impl MainWindow {
                         this.child(button("stop", "Stop").outline().on_click(stop))
                     }),
             )
-            .child(
-                // The line below is also the progress bar.
-                div()
-                    .h(px(if done.is_some() { 3. } else { 1. }))
-                    .bg(colors.line)
-                    .children(done.map(|done| div().h_full().w(relative(done)).bg(colors.ring))),
-            )
+            .child(div().h(px(1.)).bg(colors.line))
     }
 
     fn start(&self, colors: &Colors) -> AnyElement {
@@ -321,75 +314,6 @@ fn steps(steps: [Step; 3], colors: &Colors) -> AnyElement {
                 ),
         )
         .into_any_element()
-}
-
-fn scan_steps(scan: &Scan) -> [Step; 3] {
-    let progress = &scan.progress;
-    let phase = progress.phase();
-    let [done, total] = [&progress.files_done, &progress.files_total].map(|n| n.load(Relaxed));
-    let [read, to_read] = [&progress.bytes_done, &progress.bytes_total].map(|n| n.load(Relaxed));
-    let step = |this: Phase, title: &'static str, now: String, later: &'static str| Step {
-        color: None,
-        title: title.into(),
-        note: if phase == this {
-            now.into()
-        } else {
-            later.into()
-        },
-        is_done: phase as u8 > this as u8,
-    };
-    let found = progress.files_found.load(Relaxed);
-    let mut list = step(Phase::Listing, "List the files", String::new(), "");
-    list.note = format!("{} found", files(found as usize)).into();
-    [
-        list,
-        step(
-            Phase::Comparing,
-            "Compare their size, start and end",
-            format!("{} of {}", number(done), files(total as usize)),
-            "Enough to know which ones are missing.",
-        ),
-        step(
-            Phase::Confirming,
-            "Read in full those that look identical",
-            format!("{} of {}", size(read), size(to_read)),
-            "Files that have not changed since the last scan are not read again.",
-        ),
-    ]
-}
-
-fn scan_note(scan: &Scan) -> (String, String) {
-    let note = match scan.progress.phase() {
-        Phase::Listing => "Looking for files.",
-        Phase::Comparing => "Comparing the files that have the same size.",
-        Phase::Confirming => "Reading in full the files that look identical.",
-    };
-    ("Scanning…".into(), note.into())
-}
-
-/// From 0 to 1. The full reading is most of the time.
-fn progress(scan: &Scan) -> f32 {
-    let progress = &scan.progress;
-    let share = |done: u64, total: u64| {
-        if total == 0 {
-            0.
-        } else {
-            done as f32 / total as f32
-        }
-    };
-    let files = share(
-        progress.files_done.load(Relaxed),
-        progress.files_total.load(Relaxed),
-    );
-    let bytes = share(
-        progress.bytes_done.load(Relaxed),
-        progress.bytes_total.load(Relaxed),
-    );
-    match progress.phase() {
-        Phase::Listing => 0.02,
-        Phase::Comparing => 0.02 + 0.18 * files,
-        Phase::Confirming => 0.2 + 0.8 * bytes,
-    }
 }
 
 fn toast(toast: &Toast, colors: &Colors, cx: &mut Context<MainWindow>) -> impl IntoElement {

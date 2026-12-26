@@ -6,6 +6,7 @@ mod panels;
 mod results;
 mod session;
 mod store;
+mod time_left;
 mod views;
 mod window;
 

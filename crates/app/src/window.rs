@@ -4,20 +4,22 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::Ordering::Relaxed;
 use std::thread::available_parallelism;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::TitleBar;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 use jiff::ZonedDateTime;
-use sleektwin_core::{Error, Options, Progress, Rule, check};
+use sleektwin_core::{Error, Options, Phase, Progress, Rule, check};
 
 use crate::colors;
 use crate::panels::{Layout, Panel, Widths};
 use crate::results::{Filter, Item, Results, Row, Sort, View};
 use crate::session::{Effect, How, Place, Session, Side, name};
 use crate::store::{Settings, Store};
+use crate::time_left::Speed;
 
 const TITLE: &str = "SleekTwin";
 /// How many changes can be undone.
@@ -55,9 +57,28 @@ pub struct MainWindow {
 
 pub struct Scan {
     pub progress: Arc<Progress>,
+    started: Instant,
+    speed: Speed,
     /// Shown again if the user stops this check.
     previous: Option<Results>,
     _tasks: [Task<()>; 2],
+}
+
+impl Scan {
+    /// Once in a while, to know the speed.
+    fn measure(&mut self) {
+        if self.progress.phase() == Phase::Confirming {
+            let [done, cached] = [&self.progress.bytes_done, &self.progress.bytes_cached];
+            let read = done.load(Relaxed).saturating_sub(cached.load(Relaxed));
+            self.speed.add(self.started.elapsed(), read);
+        }
+    }
+
+    pub fn time_left(&self) -> Option<Duration> {
+        let [done, total] = [&self.progress.bytes_done, &self.progress.bytes_total];
+        let left = total.load(Relaxed).saturating_sub(done.load(Relaxed));
+        self.speed.time_for(left)
+    }
 }
 
 struct Undo {
@@ -407,13 +428,19 @@ impl MainWindow {
                 cx.background_executor()
                     .timer(Duration::from_millis(100))
                     .await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                let shown = this.update(cx, |this, cx| {
+                    this.scan.iter_mut().for_each(Scan::measure);
+                    cx.notify();
+                });
+                if shown.is_err() {
                     break;
                 }
             }
         });
         self.scan = Some(Scan {
             progress,
+            started: Instant::now(),
+            speed: Speed::default(),
             previous: self.results.take(),
             _tasks: [end, show],
         });
