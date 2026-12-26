@@ -60,7 +60,10 @@ and to act on. Each file also has its own answer, visible by opening the folder 
 - `Tree` and `List` show the same results in two ways. What needs attention comes first.
 - A filter opens the folders where only some files match. A folder that matches entirely stays closed,
   because it is one answer.
-- When a file has several copies, the one with the most similar path is shown.
+- When a file has several copies in Reference, its row shows one of them, then `+2 copies`. The one shown
+  has the path that ends most like the original: for `Ski trip/IMG_0301.jpg`, it is
+  `2026/Ski trip/IMG_0301.jpg` rather than `Best of/photo 12.jpg`. The details list the others. This only
+  changes what is displayed: any copy makes the file safe.
 - Files that only exist in Reference are not listed, and a note says so.
 - Scattered files count: a Cleanup folder is safe to delete even if its files are spread over many
   Reference folders.
@@ -232,6 +235,8 @@ The [mockup](mockup) is the model.
 - The right-click menu offers `Open`, `Show in folder`, `Copy path`, `Show in Reference` and
   `Ignore for now`. `Always ignore` comes with the window for ignored folders and files.
 - Every change of the folders, or of what is ignored in them, can be undone.
+- The two sides can be made larger or smaller with the mouse. The widths are remembered, and a double
+  click goes back to the usual one.
 - In a small window, the dates disappear first, then the details of the selected row.
 
 | Key | Action |

@@ -101,10 +101,11 @@ fn renamed_and_moved_files_are_found() {
 
     let report = disk.check();
     assert_eq!(report.totals().answer(), Answer::Safe);
-    let Status::Safe(copy) = status(&report, "IMG_1.jpg") else {
+    let Status::Safe(copies) = status(&report, "IMG_1.jpg") else {
         panic!()
     };
-    assert!(copy.ends_with("2024/Summer/beach.jpg"));
+    assert!(copies.closest().ends_with("2024/Summer/beach.jpg"));
+    assert_eq!(copies.count_others(), 0);
 }
 
 #[test]
@@ -578,10 +579,17 @@ fn the_copy_shown_is_the_one_that_looks_like_the_original() {
     disk.write("reference/2025/Ski 2/a.jpg", "same");
     disk.write("reference/2025/b.jpg", "same");
     disk.write("reference/2027/Ski/c.jpg", "same");
-    let Status::Safe(copy) = status(&disk.check(), "a.jpg").clone() else {
+    let Status::Safe(copies) = status(&disk.check(), "a.jpg").clone() else {
         panic!("it is in Reference");
     };
-    assert!(copy.ends_with("2026/Ski/a.jpg"), "{copy:?}");
+    let closest = copies.closest();
+    assert!(closest.ends_with("2026/Ski/a.jpg"), "{closest:?}");
+    // The others are known too.
+    let others: Vec<_> = copies.others().collect();
+    assert_eq!((others.len(), copies.count_others()), (3, 3));
+    for end in ["2025/Ski 2/a.jpg", "2025/b.jpg", "2027/Ski/c.jpg"] {
+        assert!(others.iter().any(|path| path.ends_with(end)), "{others:?}");
+    }
 }
 
 #[cfg(windows)]
@@ -606,6 +614,19 @@ mod windows {
         assert!(matches!(status(&report, "a.jpg"), Status::SameFile(_)));
         assert!(matches!(status(&report, "large.mp4"), Status::SameFile(_)));
         assert_eq!(report.totals().answer(), Answer::Keep);
+
+        // With a real copy, the file itself still does not count.
+        disk.write("reference/b.jpg", "photo");
+        let reference = vec![
+            through_the_network(&disk.path("cleanup")),
+            disk.path("reference"),
+        ];
+        let report = run(vec![disk.path("cleanup")], reference).unwrap();
+        let Status::Safe(copies) = status(&report, "a.jpg") else {
+            panic!("there is a copy");
+        };
+        assert!(copies.closest().ends_with("reference/b.jpg"));
+        assert_eq!(copies.count_others(), 0);
     }
 
     #[test]
