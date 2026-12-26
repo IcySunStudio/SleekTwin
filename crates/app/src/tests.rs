@@ -266,6 +266,38 @@ fn a_drop_works_after_a_key(cx: &mut TestAppContext) {
     assert_eq!(app.folders(Side::Cleanup), [("Phone".to_string(), vec![])]);
 }
 
+/// The message must not move the section away from the mouse: it would leave, come back, and so on.
+#[gpui_kit::test]
+fn the_message_of_a_drop_does_not_blink(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    // With two empty sides, then with a folder in Cleanup, then with a folder in both.
+    for (dragged, then_add) in [
+        ("Phone", Some(("cleanup", "Phone"))),
+        ("Photos", Some(("reference", "Photos"))),
+        ("Phone/Old", None),
+    ] {
+        let paths = ExternalPaths([app.path(dragged)].into_iter().collect());
+        for y in (40..480).step_by(10) {
+            let position = point(px(100.), px(y as f32));
+            app.send(FileDropEvent::Entered {
+                position,
+                paths: paths.clone(),
+            });
+            let sides = [(); 5].map(|()| {
+                app.send(FileDropEvent::Pending { position });
+                app.read(|w| w.drop.as_ref().map(|drop| drop.side))
+            });
+            // The sides may move once, when the message appears.
+            let is_still = sides[1..].iter().all(|side| *side == sides[1]);
+            assert!(is_still, "{dragged} at {y}: {sides:?}");
+            app.send(FileDropEvent::Exited);
+        }
+        if let Some((side, folder)) = then_add {
+            app.drop_on(side, &[folder]);
+        }
+    }
+}
+
 #[gpui_kit::test]
 fn go_through_the_missing_files_with_one_key(cx: &mut TestAppContext) {
     let mut app = App::with_results(cx);

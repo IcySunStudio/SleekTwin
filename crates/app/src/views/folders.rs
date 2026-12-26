@@ -15,6 +15,9 @@ use crate::results::Filter;
 use crate::session::{Chosen, Effect, Side, name};
 use crate::window::MainWindow;
 
+/// The height of what an empty side shows under its name.
+const EMPTY: Pixels = px(56.);
+
 impl MainWindow {
     pub fn folders(&self, width: f32, colors: &Colors, cx: &mut Context<Self>) -> impl IntoElement {
         let is_dropping = cx.has_active_drag();
@@ -71,13 +74,22 @@ impl MainWindow {
             _ => None,
         };
         let cards = folders.iter().enumerate().map(|(i, folder)| {
-            let note = (ignored_in == Some(i)).then(|| drop_note(side, effects, ink, soft));
+            let note = (ignored_in == Some(i))
+                .then(|| drop_note(side, effects, ink, soft).into_any_element());
             self.card(side, i, folder, note, colors, cx)
         });
         let cards: Vec<_> = cards.collect();
         let note = match effects {
             [] | [Effect::Ignore { .. }, ..] => None,
-            effects => Some(drop_note(side, effects, ink, soft)),
+            effects => Some(
+                // As high as the hint it replaces. A lower one would move the section away from the
+                // mouse, which brings the hint back, and so on.
+                div()
+                    .when(folders.is_empty(), |this| this.min_h(EMPTY))
+                    .flex()
+                    .flex_col()
+                    .child(drop_note(side, effects, ink, soft)),
+            ),
         };
         div()
             .id(id)
@@ -147,7 +159,7 @@ impl MainWindow {
             .when(folders.is_empty() && note.is_none(), |this| {
                 this.child(
                     div()
-                        .h(px(56.))
+                        .h(EMPTY)
                         .flex()
                         .items_center()
                         .justify_center()
@@ -445,7 +457,7 @@ struct Entry {
 }
 
 /// What would happen, before the user lets go.
-fn drop_note(side: Side, effects: &[Effect], ink: Hsla, soft: Hsla) -> AnyElement {
+fn drop_note(side: Side, effects: &[Effect], ink: Hsla, soft: Hsla) -> impl IntoElement + use<> {
     let all = |is: fn(&Effect) -> bool| effects.iter().all(is);
     let it = if effects.len() == 1 { "it" } else { "them" };
     let (before, strong, after) = if let [Effect::Nothing(why), ..] = effects
@@ -484,12 +496,15 @@ fn drop_note(side: Side, effects: &[Effect], ink: Hsla, soft: Hsla) -> AnyElemen
     div()
         .id("drop-note")
         .test_support()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .justify_center()
         .p(px(10.))
         .rounded(px(6.))
         .bg(soft)
         .text_color(ink)
         .child(StyledText::new(text).with_highlights([(bold, style)]))
-        .into_any_element()
 }
 
 pub fn small(colors: &Colors) -> Div {
