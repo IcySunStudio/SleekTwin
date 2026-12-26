@@ -238,6 +238,10 @@ The [mockup](mockup) is the model.
 - The two sides can be made larger or smaller with the mouse. The widths are remembered, and a double
   click goes back to the usual one.
 - In a small window, the dates disappear first, then the details of the selected row.
+- A scan has its own screen: how much is done, the time left, and the three steps. While files are being
+  listed, their total is not known, so the screen shows how many are found instead of a percentage.
+- The time left comes from the reading speed of the last 30 seconds. Files that do not have to be read
+  again are checked first, because they are quick and would make this time wrong.
 
 | Key | Action |
 |---|---|
