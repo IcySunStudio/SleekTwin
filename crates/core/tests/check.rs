@@ -269,7 +269,7 @@ fn cleanup_inside_reference_does_not_match_itself() {
         .unwrap();
     assert!(is_safe(&report, "old phone/a.jpg"));
     assert_eq!(status(&report, "b.jpg"), &Status::Missing);
-    assert_eq!(report.reference_files, 1);
+    assert_eq!(report.reference_files(), 1);
 }
 
 /// For example, to empty a whole drive and keep `Photos`, which is on it.
@@ -568,6 +568,20 @@ mod unix {
         assert_eq!(status(&report, "b.jpg"), &Status::Missing);
         assert_eq!(report.reference_problems.len(), 1);
     }
+}
+
+#[test]
+fn the_copy_shown_is_the_one_that_looks_like_the_original() {
+    let disk = Disk::new();
+    disk.write("cleanup/Ski/a.jpg", "same");
+    disk.write("reference/2026/Ski/a.jpg", "same");
+    disk.write("reference/2025/Ski 2/a.jpg", "same");
+    disk.write("reference/2025/b.jpg", "same");
+    disk.write("reference/2027/Ski/c.jpg", "same");
+    let Status::Safe(copy) = status(&disk.check(), "a.jpg").clone() else {
+        panic!("it is in Reference");
+    };
+    assert!(copy.ends_with("2026/Ski/a.jpg"), "{copy:?}");
 }
 
 #[cfg(windows)]

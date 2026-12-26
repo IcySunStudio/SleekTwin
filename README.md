@@ -17,8 +17,8 @@ photos, even if they are now spread over ten others.
 It also finds duplicates: files and folders that exist more than once.
 
 > [!NOTE]
-> SleekTwin is at the very beginning. The window is still empty, but the check already works on the
-> [command line](#command-line). There is no release yet.
+> SleekTwin is at the very beginning. It already says what is safe to delete, in its window and on the
+> [command line](#command-line), but it does not delete anything yet. There is no release yet.
 
 ## What the first version will do
 
