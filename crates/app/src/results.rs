@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use sleektwin_core::text::{files as count_files, number, several, size};
-use sleektwin_core::{Answer, FileResult, Report, Status, Totals};
+use sleektwin_core::{Answer, End, FileResult, Report, Status, Totals};
 
 use crate::session::{Session, Side, name};
 
@@ -38,6 +38,8 @@ pub enum Filter {
     Safe,
     Missing,
     CantTell,
+    /// Not read in full yet.
+    Unread,
     /// With what the system left there.
     Ignored,
 }
@@ -106,6 +108,15 @@ pub struct Results {
     folder_order: Vec<usize>,
     bytes_found: u64,
     copies: RefCell<HashMap<usize, Arc<Copies>>>,
+    /// Only during the check.
+    first_ranks: Option<Ranks>,
+}
+
+/// What needs attention first, as it was at the first answers. The rows stay in that order until the end of
+/// the check: they would move under the mouse.
+struct Ranks {
+    files: Vec<u8>,
+    folders: Vec<u8>,
 }
 
 impl Results {
@@ -120,6 +131,7 @@ impl Results {
             folder_order: order(&folder_names),
             bytes_found: 0,
             copies: RefCell::default(),
+            first_ranks: None,
             checked,
             report,
             folders,
@@ -132,6 +144,53 @@ impl Results {
             results.count(file, true);
         }
         results
+    }
+
+    /// With the first answers of a check that goes on.
+    pub fn first(checked: Session, report: Report) -> Results {
+        let mut results = Results::new(checked, report);
+        results.first_ranks = Some(Ranks {
+            files: results
+                .report
+                .files
+                .iter()
+                .map(|f| rank(&f.status))
+                .collect(),
+            folders: results
+                .folders
+                .iter()
+                .map(|f| folder_rank(&f.totals))
+                .collect(),
+        });
+        results
+    }
+
+    /// The final answers of some files.
+    pub fn learn(&mut self, answers: Vec<(usize, Status)>) {
+        for (file, status) in answers {
+            self.count(file, false);
+            self.report.files[file].status = status;
+            self.count(file, true);
+            let mut around = Some(self.holders[file]);
+            while let Some(folder) = around {
+                self.copies.get_mut().remove(&folder);
+                around = self.folders[folder].parent;
+            }
+        }
+    }
+
+    pub fn finish(&mut self, end: End) {
+        self.report.finish(end);
+        self.stop();
+    }
+
+    /// The files that are still unread stay so.
+    pub fn stop(&mut self) {
+        self.first_ranks = None;
+    }
+
+    pub fn is_checking(&self) -> bool {
+        self.first_ranks.is_some()
     }
 
     pub fn report(&self) -> &Report {
@@ -242,6 +301,7 @@ impl Results {
             Status::Safe(_) | Status::Empty => Filter::Safe,
             Status::Missing | Status::SameFile(_) => Filter::Missing,
             Status::CantTell(_) => Filter::CantTell,
+            Status::Unread => Filter::Unread,
             Status::Ignored(_) | Status::Leftover(_) => Filter::Ignored,
         };
         is == filter || filter == Filter::All && is != Filter::Ignored
@@ -326,13 +386,17 @@ impl Results {
     fn sort_files(&self, files: &mut [usize], view: &View) {
         let by_name = |file: usize| self.file_order[file];
         let file = |file: usize| &self.report.files[file];
+        let rank = |id: usize| match &self.first_ranks {
+            Some(ranks) => ranks.files[id],
+            None => rank(&file(id).status),
+        };
         match view.sort {
             Sort::Name => files.sort_unstable_by_key(|f| by_name(*f)),
             Sort::Size => files.sort_unstable_by_key(|f| (Reverse(file(*f).size), by_name(*f))),
             Sort::Modified => {
                 files.sort_unstable_by_key(|f| (Reverse(file(*f).modified), by_name(*f)));
             }
-            Sort::Status => files.sort_unstable_by_key(|f| (rank(&file(*f).status), by_name(*f))),
+            Sort::Status => files.sort_unstable_by_key(|f| (rank(*f), by_name(*f))),
         }
         if view.reversed {
             files.reverse();
@@ -349,11 +413,9 @@ impl Results {
                 folders.sort_unstable_by_key(|f| (Reverse(totals(*f).bytes), by_name(*f)));
             }
             Sort::Status => folders.sort_unstable_by_key(|f| {
-                let rank = match totals(*f).answer() {
-                    Answer::Keep => 0,
-                    Answer::CantTell => 1,
-                    Answer::Safe => 2,
-                    Answer::Nothing => 3,
+                let rank = match &self.first_ranks {
+                    Some(ranks) => ranks.folders[*f],
+                    None => folder_rank(&totals(*f)),
                 };
                 (rank, by_name(*f))
             }),
@@ -384,7 +446,7 @@ impl Results {
             let copy = match &file.status {
                 Status::Safe(copies) => copies.closest(),
                 Status::Empty | Status::Ignored(_) | Status::Leftover(_) => continue,
-                Status::Missing | Status::SameFile(_) | Status::CantTell(_) => {
+                Status::Missing | Status::SameFile(_) | Status::CantTell(_) | Status::Unread => {
                     is_same = false;
                     continue;
                 }
@@ -432,21 +494,34 @@ impl Results {
             files,
             missing,
             cant_tell,
+            unread,
             ..
         } = totals;
         let is = |count| if count == 1 { "is" } else { "are" };
         let headline = match totals.answer() {
             Answer::Keep => format!("{} {} not in Reference", count_files(missing), is(missing)),
             Answer::CantTell => format!("{} could not be checked", count_files(cant_tell)),
+            Answer::Unread => {
+                let were = if unread == 1 { "was" } else { "were" };
+                format!("{} {were} not checked", count_files(unread))
+            }
             // The ignored files may exist nowhere else.
             Answer::Safe if totals.ignored > 0 => "Everything left is in Reference".into(),
             Answer::Safe => "Everything is in Reference".into(),
             Answer::Nothing if totals.ignored > 0 => "Everything is ignored".into(),
             Answer::Nothing => "There are no files in Cleanup".into(),
         };
+        if unread > 0 {
+            let were = if unread == 1 { "was" } else { "were" };
+            let rest = match missing {
+                0 => "Nothing is missing among the others.".into(),
+                _ => format!("{} {were} not checked.", count_files(unread)),
+            };
+            return (headline, format!("Scan stopped. {rest}"));
+        }
         let mut numbers = format!(
             "{} of {} found",
-            number((files - missing - cant_tell) as u64),
+            number(totals.found() as u64),
             number(files as u64)
         );
         if cant_tell > 0 && missing > 0 {
@@ -462,13 +537,23 @@ impl Results {
         (headline, numbers)
     }
 
+    /// The answer during the check. It can only get worse.
+    pub fn headline_so_far(&self) -> String {
+        match self.totals().missing {
+            0 => "Nothing is missing so far".into(),
+            1 => "1 file is not in Reference so far".into(),
+            n => format!("{} are not in Reference so far", count_files(n)),
+        }
+    }
+
     pub fn counts(&self, filter: Filter) -> usize {
         let totals = self.totals();
         match filter {
             Filter::All => totals.files,
-            Filter::Safe => totals.files - totals.missing - totals.cant_tell,
+            Filter::Safe => totals.found(),
             Filter::Missing => totals.missing,
             Filter::CantTell => totals.cant_tell,
+            Filter::Unread => totals.unread,
             Filter::Ignored => totals.ignored,
         }
     }
@@ -502,6 +587,14 @@ impl Results {
                         let kept = several(kept.len(), "folder");
                         (Tone::Partly, format!("✓ Safe, keep {kept}"))
                     }
+                    (Answer::Unread, _) if self.is_checking() => {
+                        let read = totals.bytes - totals.unread_bytes;
+                        let answer = match read as u128 * 100 / u128::from(totals.bytes.max(1)) {
+                            0 => "Checking…".into(),
+                            percents => format!("Checking… {percents}%"),
+                        };
+                        (Tone::Quiet, answer)
+                    }
                     _ => folder_answer(totals),
                 };
             }
@@ -513,6 +606,8 @@ impl Results {
             Status::Missing => (Tone::Missing, "! Missing"),
             Status::SameFile(_) => (Tone::Missing, "! Same file"),
             Status::CantTell(_) => (Tone::Unknown, "? Can’t tell"),
+            Status::Unread if self.is_checking() => (Tone::Quiet, "Checking…"),
+            Status::Unread => (Tone::Unknown, "Not checked"),
             Status::Ignored(_) => (Tone::Partly, "Ignored by you"),
             Status::Leftover(_) => (Tone::Quiet, "System leftover"),
         };
@@ -549,6 +644,7 @@ impl Results {
             Status::Empty => "Empty, nothing to lose".into(),
             Status::Missing => "No copy found".into(),
             Status::CantTell(why) => why.clone(),
+            Status::Unread => "Looks identical".into(),
             Status::Ignored(_) => "Not checked".into(),
             Status::Leftover(_) => "Nothing to lose".into(),
         };
@@ -574,13 +670,20 @@ impl Results {
 
     fn folder_twin(&self, folder: usize, session: &Session) -> Twin {
         let totals = self.folders[folder].totals;
+        if totals.unread > 0 {
+            // Said once everything is read. Until then, it would change all the time.
+            return Twin {
+                sign: if totals.missing > 0 { "≠" } else { "" },
+                ..Twin::default()
+            };
+        }
         let copies = self.copies(folder);
         let sign = match totals.answer() {
             Answer::Keep => "≠",
             Answer::CantTell => "?",
             Answer::Safe if copies.is_same => "=",
             Answer::Safe if copies.folders > 0 => "≈",
-            Answer::Safe | Answer::Nothing => "",
+            Answer::Safe | Answer::Nothing | Answer::Unread => "",
         };
         if copies.folders == 0 {
             let note = match totals.files {
@@ -657,6 +760,7 @@ fn folder_answer(totals: &Totals) -> (Tone, String) {
             (Tone::Missing, format!("! Keep: {missing} missing"))
         }
         Answer::CantTell => (Tone::Unknown, "? Can’t tell".into()),
+        Answer::Unread => (Tone::Unknown, "Not checked".into()),
         Answer::Safe if totals.ignored > 0 => {
             let ignored = number(totals.ignored as u64);
             (Tone::Partly, format!("✓ Safe, {ignored} ignored"))
@@ -773,9 +877,20 @@ fn rank(status: &Status) -> u8 {
     match status {
         Status::Missing | Status::SameFile(_) => 0,
         Status::CantTell(_) => 1,
-        Status::Safe(_) | Status::Empty => 2,
-        Status::Ignored(_) => 3,
-        Status::Leftover(_) => 4,
+        Status::Unread => 2,
+        Status::Safe(_) | Status::Empty => 3,
+        Status::Ignored(_) => 4,
+        Status::Leftover(_) => 5,
+    }
+}
+
+fn folder_rank(totals: &Totals) -> u8 {
+    match totals.answer() {
+        Answer::Keep => 0,
+        Answer::CantTell => 1,
+        Answer::Unread => 2,
+        Answer::Safe => 3,
+        Answer::Nothing => 4,
     }
 }
 
@@ -1305,6 +1420,65 @@ mod tests {
             ["v Phone", "  v b", "    b", "    c", "  a"]
         );
         assert_eq!(results.headline().0, "2 files could not be checked");
+    }
+
+    #[test]
+    fn the_answers_change_during_a_check_and_the_rows_do_not() {
+        let root: PathBuf = std::path::absolute("Phone").unwrap();
+        let file = |path: &str, size, status| FileResult {
+            path: root.join(path),
+            size,
+            modified: None,
+            status,
+        };
+        let report = Report {
+            cleanup: vec![root.clone()],
+            reference: Vec::new(),
+            files: vec![
+                file("a/1", 30, Status::Unread),
+                file("a/2", 70, Status::Unread),
+                file("b/3", 10, Status::Empty),
+                file("c/4", 10, Status::Unread),
+            ],
+            rules: Vec::new(),
+            reference_totals: Vec::new(),
+            reference_problems: Vec::new(),
+            bytes_read: 0,
+            bytes_cached: 0,
+            cache_problem: None,
+        };
+        let mut results = Results::first(Session::default(), report);
+        let view = View::default();
+        let rows = ["v Phone", "  > a", "  > c", "  > b"];
+        assert_eq!(show(&results, &view), rows);
+        let answer = |results: &Results, name: &str| results.answer(find(results, name)).1;
+        assert_eq!(answer(&results, "a"), "Checking…");
+        assert_eq!(answer(&results, "1"), "Checking…");
+        assert_eq!(answer(&results, "b"), "✓ Safe to delete");
+        assert_eq!(results.headline_so_far(), "Nothing is missing so far");
+        assert_eq!(results.counts(Filter::Safe), 1);
+        assert_eq!(results.counts(Filter::Unread), 3);
+        assert_eq!(show(&results, &only(Filter::Safe)), ["v Phone", "  > b"]);
+
+        results.learn(vec![(0, Status::Empty)]);
+        assert_eq!(answer(&results, "a"), "Checking… 30%");
+        assert_eq!(answer(&results, "Phone"), "Checking… 33%");
+        // It looked identical, and is not.
+        results.learn(vec![(3, Status::Missing)]);
+        assert_eq!(answer(&results, "c"), "! Keep: 1 missing");
+        assert_eq!(answer(&results, "Phone"), "! Keep: 1 missing");
+        let so_far = results.headline_so_far();
+        assert_eq!(so_far, "1 file is not in Reference so far");
+        assert_eq!(show(&results, &view), rows);
+
+        results.learn(vec![(1, Status::Empty)]);
+        assert_eq!(answer(&results, "a"), "✓ Safe to delete");
+        results.finish(End::default());
+        assert_eq!(
+            show(&results, &view),
+            ["v Phone", "  > c", "  > a", "  > b"]
+        );
+        assert_eq!(results.headline().0, "1 file is not in Reference");
     }
 
     #[test]

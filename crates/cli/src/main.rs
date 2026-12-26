@@ -88,7 +88,7 @@ fn main() -> ExitCode {
             ExitCode::from(match report.totals().answer() {
                 Answer::Safe => 0,
                 Answer::Keep => 1,
-                Answer::CantTell | Answer::Nothing => 3,
+                Answer::CantTell | Answer::Unread | Answer::Nothing => 3,
             })
         }
         Err(error) => {
@@ -165,6 +165,8 @@ fn print(out: &mut impl Write, report: &Report, all: bool) -> io::Result<()> {
             "Can't tell: {} could not be compared.",
             files(totals.cant_tell)
         ),
+        // Not after a whole check.
+        Answer::Unread => writeln!(out, "Can't tell: {} not read.", files(totals.unread)),
         Answer::Nothing if ignored > 0 => {
             writeln!(
                 out,

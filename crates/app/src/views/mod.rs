@@ -58,10 +58,10 @@ impl Render for MainWindow {
                             .flex_col()
                             .bg(colors.card)
                             .rounded_tl(px(10.))
-                            .child(self.headline(&colors, cx))
+                            .child(self.headline(&colors))
                             .child(match (&self.scan, &self.results) {
-                                (Some(scan), _) => scan::scanning(scan, &colors),
-                                (None, Some(_)) => self.results(layout, window, &colors, cx),
+                                (_, Some(_)) => self.results(layout, window, &colors, cx),
+                                (Some(scan), None) => scan::scanning(scan, &colors),
                                 (None, None) => self.start(&colors),
                             })
                             .children(self.toast.as_ref().map(|t| toast(t, &colors, cx))),
@@ -148,9 +148,10 @@ impl MainWindow {
             )
     }
 
-    fn headline(&self, colors: &Colors, cx: &mut Context<Self>) -> impl IntoElement {
+    fn headline(&self, colors: &Colors) -> impl IntoElement + use<> {
         let (title, note) = match (&self.scan, &self.results, &self.problem) {
-            (Some(_), ..) => (
+            (Some(scan), Some(results), _) => (results.headline_so_far(), scan::note(scan)),
+            (Some(_), None, _) => (
                 "Scanning…".into(),
                 "You can stop at any time. What has been read is kept.".into(),
             ),
@@ -205,13 +206,19 @@ impl MainWindow {
                                     .child(title),
                             )
                             .child(div().text_color(colors.muted).truncate().child(note)),
-                    )
-                    .when(self.scan.is_some(), |this| {
-                        let stop = cx.listener(|this: &mut Self, _, _, cx| this.stop_scan(cx));
-                        this.child(button("stop", "Stop").outline().on_click(stop))
+                    ),
+            )
+            .child(
+                div()
+                    .relative()
+                    .h(px(1.))
+                    .bg(colors.line)
+                    // Over the space above, so that nothing moves when it goes away.
+                    .when_some(self.scan.as_ref(), |this, scan| {
+                        let band = self.results.as_ref().map(|_| scan::band(scan, colors));
+                        this.children(band)
                     }),
             )
-            .child(div().h(px(1.)).bg(colors.line))
     }
 
     fn start(&self, colors: &Colors) -> AnyElement {

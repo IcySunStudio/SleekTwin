@@ -94,6 +94,9 @@ impl MainWindow {
                         "Reference shows this very file: deleting it deletes both."
                     }
                     Status::CantTell(why) => why,
+                    Status::Unread => {
+                        "Looks identical to a file in Reference. Not read in full yet."
+                    }
                     Status::Ignored(_) => "Not checked, may be your only copy.",
                     Status::Leftover(_) => "Made by the system, nothing to lose.",
                     Status::Empty => "Empty, nothing to lose.",
@@ -304,7 +307,12 @@ impl MainWindow {
         if totals.files == 0 {
             return None;
         }
-        let found = totals.files - totals.missing - totals.cant_tell;
+        let found = totals.found();
+        let is_lost = totals.missing + totals.cant_tell > 0 && totals.unread == 0;
+        let unread = match totals.unread {
+            0 => String::new(),
+            n => format!(", {} not read yet", number(n as u64)),
+        };
         let share = found as f32 / totals.files as f32;
         // Rounded down: 100% means every file.
         let percents = (found as u128 * 1000 / totals.files as u128) as f32 / 10.;
@@ -327,10 +335,10 @@ impl MainWindow {
                     div()
                         .h(px(7.))
                         .rounded_full()
-                        .bg(if share < 1. {
+                        .bg(if is_lost {
                             colors.red_soft
                         } else {
-                            colors.green
+                            colors.line
                         })
                         .child(
                             div()
@@ -341,7 +349,7 @@ impl MainWindow {
                         ),
                 )
                 .child(div().text_color(colors.muted).child(format!(
-                    "{} of {}",
+                    "{} of {}{unread}",
                     number(found as u64),
                     files(totals.files)
                 )))

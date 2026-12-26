@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::available_parallelism;
 use std::time::{Duration, Instant};
 
@@ -12,7 +13,7 @@ use gpui_kit::component::TitleBar;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 use jiff::ZonedDateTime;
-use sleektwin_core::{Error, Options, Phase, Progress, Rule, check};
+use sleektwin_core::{End, Error, News, Options, Phase, Progress, Rule, Status, watch};
 
 use crate::colors;
 use crate::panels::{Layout, Panel, Widths};
@@ -25,6 +26,8 @@ use crate::time_left::Speed;
 const TITLE: &str = "SleekTwin";
 /// How many changes can be undone.
 const UNDO: usize = 100;
+/// How often a filter follows the answers of a scan. More often would be hard to read.
+const REDRAW: Duration = Duration::from_secs(1);
 
 pub struct MainWindow {
     pub session: Session,
@@ -63,9 +66,19 @@ pub struct Scan {
     pub progress: Arc<Progress>,
     started: Instant,
     speed: Speed,
-    /// Shown again if the user stops this check.
+    news: Receiver<Message>,
+    /// The filter may show other rows now.
+    has_new_rows: bool,
+    drawn: Option<Instant>,
+    /// Shown again if the user stops this scan before its first answers.
     previous: Option<Results>,
     _tasks: [Task<()>; 2],
+}
+
+/// From the thread of the scan.
+pub enum Message {
+    First(Box<(Session, Results)>),
+    Answers(Vec<(usize, Status)>),
 }
 
 impl Scan {
@@ -171,13 +184,16 @@ impl MainWindow {
         toast: Option<String>,
         edit: impl FnOnce(&mut Session),
     ) {
+        self.listen(cx);
         let before = self.session.clone();
         edit(&mut self.session);
         if self.session == before {
             return;
         }
-        // It started with other folders.
-        self.stop_scan(cx);
+        // Ignoring something more does not stop a scan. Other folders do.
+        if !self.is_scan_right() {
+            self.drop_scan(cx);
+        }
         let still_right = match &mut self.results {
             Some(results) => results.follow(&self.session),
             None => true,
@@ -206,11 +222,14 @@ impl MainWindow {
     }
 
     pub fn undo(&mut self, cx: &mut Context<Self>) {
+        self.listen(cx);
         let Some(undo) = self.undo.pop() else {
             return;
         };
-        self.stop_scan(cx);
         self.session = undo.session;
+        if undo.results.is_some() || !self.is_scan_right() {
+            self.drop_scan(cx);
+        }
         if undo.results.is_some() {
             self.results = undo.results;
         }
@@ -222,6 +241,12 @@ impl MainWindow {
         if let Some(item) = undo.selected {
             self.select(item, cx);
         }
+    }
+
+    /// Whether the scan that goes on answers for the folders as they are now.
+    fn is_scan_right(&mut self) -> bool {
+        let results = self.results.as_mut().filter(|_| self.scan.is_some());
+        results.is_some_and(|results| results.follow(&self.session))
     }
 
     fn keep_right_results(&mut self) {
@@ -421,10 +446,21 @@ impl MainWindow {
         let progress = Arc::new(Progress::default());
         let session = self.session.clone();
         let cache = self.store.cache.clone();
+        let (tell, news) = channel();
         let work = cx.background_spawn({
             let progress = progress.clone();
-            async move { scan(&session, cache, &progress) }
+            async move { scan(&session, cache, &progress, &tell) }
         });
+        self.follow_scan(progress, news, work, cx);
+    }
+
+    pub fn follow_scan(
+        &mut self,
+        progress: Arc<Progress>,
+        news: Receiver<Message>,
+        work: Task<Result<End, Error>>,
+        cx: &mut Context<Self>,
+    ) {
         let end = cx.spawn(async move |this, cx| {
             let outcome = work.await;
             this.update(cx, |this, cx| this.end_scan(outcome, cx)).ok();
@@ -436,6 +472,7 @@ impl MainWindow {
                     .await;
                 let shown = this.update(cx, |this, cx| {
                     this.scan.iter_mut().for_each(Scan::measure);
+                    this.listen(cx);
                     cx.notify();
                 });
                 if shown.is_err() {
@@ -447,6 +484,9 @@ impl MainWindow {
             progress,
             started: Instant::now(),
             speed: Speed::default(),
+            news,
+            has_new_rows: false,
+            drawn: None,
             previous: self.results.take(),
             _tasks: [end, show],
         });
@@ -456,38 +496,92 @@ impl MainWindow {
         self.refresh(cx);
     }
 
-    fn end_scan(&mut self, outcome: Result<(Session, Results), Error>, cx: &mut Context<Self>) {
-        let previous = self.scan.take().and_then(|scan| scan.previous);
-        match outcome {
-            Ok((session, results)) => {
-                self.session = session;
-                self.results = Some(results);
-                self.last_scan = Some(ZonedDateTime::now());
-                self.view.opened.clear();
-                self.opened.clear();
-                self.selected = None;
-                // The older ones are not worth their memory any more.
-                self.undo.iter_mut().for_each(|undo| undo.results = None);
-                self.list.scroll_to_item(0, ScrollStrategy::Top);
-            }
-            Err(error) => {
-                self.results = previous;
-                if let Error::Folder(..) = error {
-                    self.problem = Some(error.to_string());
-                    self.results = None;
+    /// What the scan has said since the last time.
+    fn listen(&mut self, cx: &mut Context<Self>) {
+        let Some(scan) = &mut self.scan else {
+            return;
+        };
+        let news: Vec<Message> = scan.news.try_iter().collect();
+        for message in news {
+            match message {
+                Message::First(first) => {
+                    let (session, results) = *first;
+                    self.session = session;
+                    self.results = Some(results);
+                    self.view.opened.clear();
+                    self.opened.clear();
+                    self.selected = None;
+                    // The older ones are not worth their memory any more.
+                    scan.previous = None;
+                    self.undo.iter_mut().for_each(|undo| undo.results = None);
+                    self.list.scroll_to_item(0, ScrollStrategy::Top);
+                    scan.has_new_rows = true;
+                }
+                Message::Answers(answers) => {
+                    if let Some(results) = &mut self.results {
+                        results.learn(answers);
+                    }
+                    // Without a filter, the rows stay the same: only their answers change.
+                    scan.has_new_rows |= self.view.filter != Filter::All;
                 }
             }
         }
-        self.refresh(cx);
-    }
-
-    /// Goes back to the results of the check before, if there are some.
-    pub fn stop_scan(&mut self, cx: &mut Context<Self>) {
-        if let Some(scan) = self.scan.take() {
-            scan.progress.cancel();
-            self.results = scan.previous;
+        if scan.has_new_rows && scan.drawn.is_none_or(|time| time.elapsed() >= REDRAW) {
+            scan.has_new_rows = false;
+            scan.drawn = Some(Instant::now());
             self.refresh(cx);
         }
+    }
+
+    fn end_scan(&mut self, outcome: Result<End, Error>, cx: &mut Context<Self>) {
+        self.listen(cx);
+        self.scan = None;
+        match outcome {
+            Ok(end) => {
+                if let Some(results) = &mut self.results {
+                    results.finish(end);
+                }
+                self.last_scan = Some(ZonedDateTime::now());
+            }
+            Err(error) => {
+                self.results = None;
+                self.problem = Some(error.to_string());
+            }
+        }
+        self.show_final_rows(cx);
+    }
+
+    /// What is already known stays. Before the first answers, goes back to the results of the scan before,
+    /// if there are some.
+    pub fn stop_scan(&mut self, cx: &mut Context<Self>) {
+        self.listen(cx);
+        self.drop_scan(cx);
+    }
+
+    /// Without listening to what it still has to say: it could bring back the folders as they were.
+    fn drop_scan(&mut self, cx: &mut Context<Self>) {
+        let Some(scan) = self.scan.take() else {
+            return;
+        };
+        scan.progress.cancel();
+        match &mut self.results {
+            Some(results) => {
+                results.stop();
+                self.last_scan = Some(ZonedDateTime::now());
+            }
+            None => self.results = scan.previous,
+        }
+        self.show_final_rows(cx);
+    }
+
+    /// In the usual order again.
+    fn show_final_rows(&mut self, cx: &mut Context<Self>) {
+        let unread = self.results.as_ref().map(|r| r.totals().unread);
+        if self.view.filter == Filter::Unread && unread.unwrap_or_default() == 0 {
+            self.view.filter = Filter::All;
+        }
+        self.refresh(cx);
+        self.show_selected();
     }
 
     // The results.
@@ -883,7 +977,8 @@ fn scan(
     session: &Session,
     cache: Option<PathBuf>,
     progress: &Progress,
-) -> Result<(Session, Results), Error> {
+    tell: &Sender<Message>,
+) -> Result<End, Error> {
     let session = session.refreshed();
     let folders = |side| session.folders(side).iter().map(|f| f.shown.clone());
     let options = Options {
@@ -896,9 +991,17 @@ fn scan(
         threads: available_parallelism().map_or(4, |cores| cores.get().min(16)),
         cache,
     };
-    let report = check(&options, progress)?;
-    let results = Results::new(session.clone(), report);
-    Ok((session, results))
+    watch(&options, progress, |news| {
+        let message = match news {
+            News::First(report) => {
+                let results = Results::first(session.clone(), report);
+                Message::First(Box::new((session.clone(), results)))
+            }
+            News::Files(answers) => Message::Answers(answers),
+        };
+        // Nobody listens after a stop.
+        let _ = tell.send(message);
+    })
 }
 
 /// Without the shadow that the app draws around itself on Linux.

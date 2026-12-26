@@ -84,6 +84,34 @@ pub fn scanning(scan: &Scan, colors: &Colors) -> AnyElement {
         .into_any_element()
 }
 
+/// Above the results, once there are some.
+pub fn band(scan: &Scan, colors: &Colors) -> AnyElement {
+    div()
+        .absolute()
+        .bottom_0()
+        .left_0()
+        .w_full()
+        .child(
+            Bar::new("scan-band")
+                .with_size(px(8.))
+                .rounded(px(0.))
+                .color(colors.ring)
+                .value(share_done(scan) * 100.)
+                .accessibility_label("Scan"),
+        )
+        .into_any_element()
+}
+
+/// The same as the large screen, on one line.
+pub fn note(scan: &Scan) -> String {
+    let percents = (share_done(scan) * 100.) as u32;
+    let left = match scan.time_left() {
+        Some(left) => time_left::text(left).to_lowercase(),
+        None => "reading the files that look identical".into(),
+    };
+    format!("{percents}%, {left}")
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum State {
     Done,
