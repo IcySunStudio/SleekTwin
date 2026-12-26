@@ -110,10 +110,12 @@ pub struct Results {
     copies: RefCell<HashMap<usize, Arc<Copies>>>,
     /// Only during the check.
     first_ranks: Option<Ranks>,
+    /// How much of the check was done, from 0 to 1, when the user paused it.
+    paused_at: Option<f32>,
 }
 
-/// What needs attention first, as it was at the first answers. The rows stay in that order until the end of
-/// the check: they would move under the mouse.
+/// What needs attention first, as it was at the first answers. The rows stay in that order until the check
+/// ends or is paused: they would move under the mouse.
 struct Ranks {
     files: Vec<u8>,
     folders: Vec<u8>,
@@ -132,6 +134,7 @@ impl Results {
             bytes_found: 0,
             copies: RefCell::default(),
             first_ranks: None,
+            paused_at: None,
             checked,
             report,
             folders,
@@ -149,20 +152,51 @@ impl Results {
     /// With the first answers of a check that goes on.
     pub fn first(checked: Session, report: Report) -> Results {
         let mut results = Results::new(checked, report);
-        results.first_ranks = Some(Ranks {
-            files: results
-                .report
-                .files
-                .iter()
-                .map(|f| rank(&f.status))
-                .collect(),
-            folders: results
-                .folders
-                .iter()
-                .map(|f| folder_rank(&f.totals))
-                .collect(),
-        });
+        results.keep_order();
         results
+    }
+
+    /// The rows stay in the order of the answers of now.
+    fn keep_order(&mut self) {
+        let files = self.report.files.iter().map(|f| rank(&f.status));
+        let folders = self.folders.iter().map(|f| folder_rank(&f.totals));
+        self.first_ranks = Some(Ranks {
+            files: files.collect(),
+            folders: folders.collect(),
+        });
+    }
+
+    /// The folders to check to go on after a pause.
+    pub fn to_resume<'a>(&'a self, now: &'a Session) -> &'a Session {
+        let mut files = self.report.files.iter().zip(&self.ignored_since);
+        match files.any(|(file, ignored)| *ignored && file.status == Status::Unread) {
+            // They do not have to be read any more.
+            true => now,
+            // As if there was no pause: what is ignored since then can still come back without a new check.
+            false => &self.checked,
+        }
+    }
+
+    /// Takes the place of the results of before a pause. Nothing moves on screen.
+    pub fn go_on_from(&mut self, before: &Results) {
+        self.keep_order();
+        self.paused_at = before.paused_at;
+    }
+
+    /// The same file or folder as in other results.
+    pub fn find(&self, item: Item, others: &Results) -> Option<Item> {
+        let path = others.path(item);
+        match item {
+            Item::Folder(_) => {
+                let place = self.folders.iter().position(|f| f.path == path)?;
+                Some(Item::Folder(place))
+            }
+            Item::File(_) => {
+                let files = &self.report.files;
+                let place = files.binary_search_by(|f| f.path.as_path().cmp(path));
+                place.ok().map(Item::File)
+            }
+        }
     }
 
     /// The final answers of some files.
@@ -181,12 +215,19 @@ impl Results {
 
     pub fn finish(&mut self, end: End) {
         self.report.finish(end);
-        self.stop();
+        self.first_ranks = None;
+        self.paused_at = None;
     }
 
-    /// The files that are still unread stay so.
-    pub fn stop(&mut self) {
+    /// The files that are still unread stay so. `done` goes from 0 to 1.
+    pub fn pause(&mut self, done: f32) {
         self.first_ranks = None;
+        self.paused_at = Some(done);
+    }
+
+    /// How much was done before the pause. Nothing when all that was left is ignored since then.
+    pub fn paused_at(&self) -> Option<f32> {
+        self.paused_at.filter(|_| self.totals().unread > 0)
     }
 
     pub fn is_checking(&self) -> bool {
@@ -499,12 +540,10 @@ impl Results {
         } = totals;
         let is = |count| if count == 1 { "is" } else { "are" };
         let headline = match totals.answer() {
+            Answer::Unread => self.headline_so_far(),
+            Answer::Keep | Answer::CantTell if unread > 0 => self.headline_so_far(),
             Answer::Keep => format!("{} {} not in Reference", count_files(missing), is(missing)),
             Answer::CantTell => format!("{} could not be checked", count_files(cant_tell)),
-            Answer::Unread => {
-                let were = if unread == 1 { "was" } else { "were" };
-                format!("{} {were} not checked", count_files(unread))
-            }
             // The ignored files may exist nowhere else.
             Answer::Safe if totals.ignored > 0 => "Everything left is in Reference".into(),
             Answer::Safe => "Everything is in Reference".into(),
@@ -512,12 +551,12 @@ impl Results {
             Answer::Nothing => "There are no files in Cleanup".into(),
         };
         if unread > 0 {
-            let were = if unread == 1 { "was" } else { "were" };
-            let rest = match missing {
-                0 => "Nothing is missing among the others.".into(),
-                _ => format!("{} {were} not checked.", count_files(unread)),
-            };
-            return (headline, format!("Scan stopped. {rest}"));
+            let percents = (self.paused_at.unwrap_or_default() * 100.) as u32;
+            let left = count_files(unread);
+            return (
+                headline,
+                format!("Paused at {percents}%. {left} left to check."),
+            );
         }
         let mut numbers = format!(
             "{} of {} found",
@@ -537,7 +576,7 @@ impl Results {
         (headline, numbers)
     }
 
-    /// The answer during the check. It can only get worse.
+    /// The answer before the end of the check. It can only get worse.
     pub fn headline_so_far(&self) -> String {
         match self.totals().missing {
             0 => "Nothing is missing so far".into(),
