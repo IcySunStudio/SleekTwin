@@ -13,6 +13,7 @@
 </helmet>
 <div style="position:relative; width:1440px; height:860px">
 <dc-import name="Main" theme="dark" start-mode="cmp" start-view="folders" hint-size="1440px,860px"></dc-import>
+<div style="position:absolute; left:0; bottom:0; width:280px; height:90px; box-sizing:border-box; padding:8px 12px 0 16px; background:#14171A; color:#E8EBEE; font-family:Inter, 'Segoe UI', sans-serif; font-size:13px; line-height:1.4"><div style="padding:10px 0; border:1px solid #474F58; border-radius:8px; background:#1D2125; text-align:center; font-weight:600">Stop</div></div>
 <div style="position:absolute; left:280px; top:44px; right:0; bottom:0; display:flex; flex-direction:column; background:#1D2125; color:#E8EBEE; border-top-left-radius:12px; font-family:Inter, 'Segoe UI', sans-serif; font-size:13px; line-height:1.4">
 <div style="display:flex; align-items:center; gap:24px; padding:14px 16px; border-bottom:1px solid #31373D">
 <div style="display:flex; gap:4px; padding:4px; border-radius:10px; background:#2B3137">
@@ -20,16 +21,16 @@
 <div style="padding:6px 14px"><div style="font-weight:600">Duplicates</div><div style="font-size:12px; color:#A2ABB5">What exists more than once?</div></div>
 </div>
 <div style="flex:1"><div style="font-size:19px; font-weight:600">Scanning…</div><div style="color:#A2ABB5">You can stop at any time. What has been read is kept.</div></div>
-<div style="padding:6px 12px; border:1px solid #474F58; border-radius:8px">Stop</div>
 </div>
 <div style="flex:1; display:flex; align-items:center; justify-content:center">
 <div style="width:500px">
-<div style="display:flex; align-items:baseline; gap:12px"><span style="font-size:56px; line-height:62px; font-weight:600">46%</span><span style="font-size:16px; color:#A2ABB5">About 5 minutes left</span></div>
-<div role="progressbar" aria-label="Scan" aria-valuenow="46" style="margin:14px 0 28px; height:12px; border-radius:6px; background:#2C3B4E"><div style="width:46%; height:12px; border-radius:6px; background:#6AA5F0"></div></div>
+<div style="display:flex; align-items:baseline; gap:12px"><span style="font-size:56px; line-height:62px; font-weight:600">12%</span><span style="font-size:16px; color:#A2ABB5">Looking for files that may be identical</span></div>
+<div role="progressbar" aria-label="Scan" aria-valuenow="12" style="margin:14px 0 28px; height:12px; border-radius:6px; background:#2C3B4E"><div style="width:12%; height:12px; border-radius:6px; background:#6AA5F0"></div></div>
 <sc-for list="{{steps}}" as="s">
-<div style="display:flex; align-items:center; gap:12px; padding:11px 12px; border-radius:8px; font-size:14px; line-height:22px; font-weight:{{s.weight}}; background:{{s.back}}">
+<div style="display:flex; align-items:center; gap:12px; padding:11px 12px; border-radius:8px; font-size:14px; line-height:22px; font-weight:{{s.weight}}; color:{{s.ink}}; background:{{s.back}}">
 <sc-if value="{{s.done}}"><span style="width:22px; height:22px; border-radius:11px; display:flex; align-items:center; justify-content:center; background:#1B3A2A"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="#8EDDB0" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 7.5l3 3 6-7"/></svg></span></sc-if>
 <sc-if value="{{s.now}}"><span style="width:22px; height:22px; box-sizing:border-box; border:2px solid #6AA5F0; border-right-color:transparent; border-radius:11px; animation:turn 1s linear infinite"></span></sc-if>
+<sc-if value="{{s.later}}"><span style="width:22px; height:22px; box-sizing:border-box; border:2px solid #474F58; border-radius:11px"></span></sc-if>
 <span style="flex:1">{{s.title}}</span><span style="font-weight:400; color:#A2ABB5">{{s.note}}</span>
 </div>
 </sc-for>
@@ -41,11 +42,11 @@
 <script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":860}}'>
 class Component extends DCLogic {
   renderVals() {
-    const done = (title, note) => ({ title, note, done: true, now: false, weight: 400, back: 'transparent' });
+    const done = (title, note) => ({ title, note, done: true, now: false, later: false, weight: 400, back: 'transparent', ink: '#E8EBEE' });
     return { steps: [
       done('List the files', '143,895 files'),
-      done('Compare their size, start and end', '12,480 files'),
-      { title: 'Read in full those that look identical', note: '27.0 GB of 83.1 GB', done: false, now: true, weight: 600, back: '#262B30' },
+      { title: 'Compare their size, start and end', note: '7,020 of 12,480', done: false, now: true, later: false, weight: 600, back: '#262B30', ink: '#E8EBEE' },
+      { title: 'Read in full those that look identical', note: '', done: false, now: false, later: true, weight: 400, back: 'transparent', ink: '#A2ABB5' },
     ] };
   }
 }

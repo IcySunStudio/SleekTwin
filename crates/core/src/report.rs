@@ -19,6 +19,9 @@ pub enum Status {
     SameFile(PathBuf),
     /// It could not be compared, and why.
     CantTell(String),
+    /// It looks like a file of Reference, but they have not been read in full yet. Only during a check, or
+    /// after one that was stopped.
+    Unread,
     /// It was not checked, because of this rule of the user, in the report.
     Ignored(usize),
     /// The system made it, so there is nothing to lose. Says which rule of the report found it.
@@ -75,6 +78,8 @@ pub enum Answer {
     Keep,
     /// Nothing is known to be missing, but something could not be compared.
     CantTell,
+    /// Nothing is known to be missing, but some files have not been read in full yet.
+    Unread,
     /// There is no file at all, or nothing was checked.
     Nothing,
 }
@@ -88,6 +93,9 @@ pub struct Totals {
     /// Files that only exist here.
     pub missing: usize,
     pub cant_tell: usize,
+    /// Files that have not been read in full yet, and their size.
+    pub unread: usize,
+    pub unread_bytes: u64,
     /// Files that were not checked. Deleting the folder would delete them too.
     pub ignored: usize,
     /// Files made by the system, which nobody would miss.
@@ -107,13 +115,21 @@ impl Totals {
             Status::Safe(_) | Status::Empty | Status::Ignored(_) | Status::Leftover(_) => {}
             Status::Missing | Status::SameFile(_) => totals.missing = 1,
             Status::CantTell(_) => totals.cant_tell = 1,
+            Status::Unread => (totals.unread, totals.unread_bytes) = (1, size),
         }
         totals
+    }
+
+    /// The files that have a copy, or no content.
+    pub fn found(&self) -> usize {
+        self.files - self.missing - self.cant_tell - self.unread
     }
 
     pub fn answer(&self) -> Answer {
         if self.missing > 0 {
             Answer::Keep
+        } else if self.unread > 0 {
+            Answer::Unread
         } else if self.cant_tell > 0 {
             Answer::CantTell
         } else if self.files == 0 && (self.ignored > 0 || self.leftovers == 0) {
@@ -130,6 +146,8 @@ impl AddAssign for Totals {
         self.bytes += other.bytes;
         self.missing += other.missing;
         self.cant_tell += other.cant_tell;
+        self.unread += other.unread;
+        self.unread_bytes += other.unread_bytes;
         self.ignored += other.ignored;
         self.leftovers += other.leftovers;
     }
@@ -141,6 +159,8 @@ impl SubAssign for Totals {
         self.bytes -= other.bytes;
         self.missing -= other.missing;
         self.cant_tell -= other.cant_tell;
+        self.unread -= other.unread;
+        self.unread_bytes -= other.unread_bytes;
         self.ignored -= other.ignored;
         self.leftovers -= other.leftovers;
     }

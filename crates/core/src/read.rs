@@ -44,88 +44,98 @@ pub struct Content {
     pub settled: bool,
 }
 
-/// Reads the files that are not in the cache, and returns the results in the same order. A file that
-/// cannot be read, or that changes while it is read, gives the reason instead.
-pub fn read_all(
-    files: &[&Found],
-    part: Part,
-    threads: usize,
-    cache: &mut Cache,
-    progress: &Progress,
-) -> Result<Vec<Result<Content, String>>, Error> {
-    let phase = match part {
-        Part::Ends => Phase::Comparing,
-        Part::Whole => Phase::Confirming,
-    };
-    let bytes = files.iter().map(|f| part.bytes(f.size)).sum();
-    progress.start(phase, files.len() as u64, bytes);
+/// What the cache knows of a file.
+pub type Known = Option<(Stamp, Hash)>;
 
-    let mut known = Vec::with_capacity(files.len());
-    for file in files {
-        progress.stop_if_cancelled()?;
-        known.push(cache.get(&file.path, part));
-    }
+/// The files to read, and what is already known of them.
+pub struct Reading<'a> {
+    pub part: Part,
+    pub files: Vec<&'a Found>,
+    known: Vec<Known>,
+}
 
-    // First those that were read before: it is quick, and the time left is then the one of real reading.
-    // One at a time is for hard disks: follow the folders, so that the disk head moves less. Otherwise
-    // start with the largest, so that a long video does not finish alone.
-    let mut order: Vec<usize> = (0..files.len()).collect();
-    if threads > 1 {
-        order.sort_by_key(|&i| {
-            let bytes = part.bytes(files[i].size);
-            (known[i].is_none(), std::cmp::Reverse(bytes))
-        });
-    } else {
-        order.sort_by_key(|&i| (known[i].is_none(), &files[i].path));
-    }
-
-    let next = AtomicUsize::new(0);
-    let (sender, receiver) = mpsc::channel();
-    let mut contents: Vec<_> = (0..files.len())
-        .map(|_| Err("not read".to_string()))
-        .collect();
-    std::thread::scope(|scope| {
-        for _ in 0..threads.clamp(1, files.len().max(1)) {
-            let (sender, order, next, known) = (sender.clone(), &order, &next, &known);
-            scope.spawn(move || {
-                let mut buffer = vec![0; BUFFER];
-                while let Some(&i) = order.get(next.fetch_add(1, Relaxed)) {
-                    let content = read(files[i], part, known[i], &mut buffer, progress);
-                    if progress.is_cancelled() {
-                        break;
-                    }
-                    progress.files_done.fetch_add(1, Relaxed);
-                    let _ = sender.send((i, content.map_err(|e| e.to_string())));
-                }
-            });
+impl<'a> Reading<'a> {
+    pub fn new(
+        part: Part,
+        files: Vec<&'a Found>,
+        cache: &mut Cache,
+        progress: &Progress,
+    ) -> Result<Reading<'a>, Error> {
+        let phase = match part {
+            Part::Ends => Phase::Comparing,
+            Part::Whole => Phase::Confirming,
+        };
+        let bytes = files.iter().map(|f| part.bytes(f.size)).sum();
+        progress.start(phase, files.len() as u64, bytes);
+        let mut known = Vec::with_capacity(files.len());
+        for file in &files {
+            progress.stop_if_cancelled()?;
+            known.push(cache.get(&file.path, part));
         }
-        drop(sender);
-        loop {
-            match receiver.recv_timeout(SAVE_EVERY) {
-                Ok((i, content)) => {
-                    if let Ok(content) = &content
-                        && !content.cached
-                    {
-                        cache.add(&files[i].path, part, content);
+        Ok(Reading { part, files, known })
+    }
+
+    /// It was read before. This does not say yet whether it has changed since.
+    pub fn is_known(&self, file: usize) -> bool {
+        self.known[file].is_some()
+    }
+
+    /// Reads the files in this order, several at the same time, and gives each result to `each`. Those that
+    /// have not changed since an earlier check are not read again. A file that cannot be read, or that
+    /// changes while it is read, gives the reason instead.
+    pub fn run(
+        &self,
+        order: &[usize],
+        threads: usize,
+        cache: &mut Cache,
+        progress: &Progress,
+        mut each: impl FnMut(usize, Result<Content, String>),
+    ) -> Result<(), Error> {
+        let Reading { part, files, known } = self;
+        let next = AtomicUsize::new(0);
+        let (sender, receiver) = mpsc::channel();
+        std::thread::scope(|scope| {
+            for _ in 0..threads.clamp(1, files.len().max(1)) {
+                let (sender, next) = (sender.clone(), &next);
+                scope.spawn(move || {
+                    let mut buffer = vec![0; BUFFER];
+                    while let Some(&i) = order.get(next.fetch_add(1, Relaxed)) {
+                        let content = read(files[i], *part, known[i], &mut buffer, progress);
+                        if progress.is_cancelled() {
+                            break;
+                        }
+                        progress.files_done.fetch_add(1, Relaxed);
+                        let _ = sender.send((i, content.map_err(|e| e.to_string())));
                     }
-                    contents[i] = content;
-                }
-                // A large file is being read.
-                Err(RecvTimeoutError::Timeout) => cache.save_if_due(),
-                Err(RecvTimeoutError::Disconnected) => break,
+                });
             }
-        }
-    });
-    // Also after a cancelled check, so that the next one goes on from there.
-    cache.save();
-    progress.stop_if_cancelled()?;
-    Ok(contents)
+            drop(sender);
+            loop {
+                match receiver.recv_timeout(SAVE_EVERY) {
+                    Ok((i, content)) => {
+                        if let Ok(content) = &content
+                            && !content.cached
+                        {
+                            cache.add(&files[i].path, *part, content);
+                        }
+                        each(i, content);
+                    }
+                    // A large file is being read.
+                    Err(RecvTimeoutError::Timeout) => cache.save_if_due(),
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
+            }
+        });
+        // Also after a cancelled check, so that the next one goes on from there.
+        cache.save();
+        progress.stop_if_cancelled()
+    }
 }
 
 fn read(
     found: &Found,
     part: Part,
-    known: Option<(Stamp, Hash)>,
+    known: Known,
     buffer: &mut [u8],
     progress: &Progress,
 ) -> io::Result<Content> {

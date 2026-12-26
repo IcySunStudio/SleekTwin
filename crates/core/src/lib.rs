@@ -19,7 +19,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering::Relaxed};
 
-pub use compare::check;
+pub use compare::{End, News, check, watch};
 pub use folders::{cache_folder, create_private, settings_folder};
 pub use ignore::Rule;
 pub use list::{Problem, is_online_only};

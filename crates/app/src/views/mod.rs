@@ -4,7 +4,7 @@ mod details;
 mod folders;
 mod picture;
 mod rows;
-mod scan;
+pub mod scan;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable, TitleBar};
@@ -13,6 +13,7 @@ use gpui_kit::*;
 
 use crate::colors::{Colors, START_OVER};
 use crate::panels::Panel;
+use crate::results::Results;
 use crate::session::Side;
 use crate::window::{MainWindow, Toast};
 
@@ -58,10 +59,10 @@ impl Render for MainWindow {
                             .flex_col()
                             .bg(colors.card)
                             .rounded_tl(px(10.))
-                            .child(self.headline(&colors, cx))
+                            .child(self.headline(&colors))
                             .child(match (&self.scan, &self.results) {
-                                (Some(scan), _) => scan::scanning(scan, &colors),
-                                (None, Some(_)) => self.results(layout, window, &colors, cx),
+                                (_, Some(_)) => self.results(layout, window, &colors, cx),
+                                (Some(scan), None) => scan::scanning(scan, &colors),
                                 (None, None) => self.start(&colors),
                             })
                             .children(self.toast.as_ref().map(|t| toast(t, &colors, cx))),
@@ -148,9 +149,10 @@ impl MainWindow {
             )
     }
 
-    fn headline(&self, colors: &Colors, cx: &mut Context<Self>) -> impl IntoElement {
+    fn headline(&self, colors: &Colors) -> impl IntoElement + use<> {
         let (title, note) = match (&self.scan, &self.results, &self.problem) {
-            (Some(_), ..) => (
+            (Some(scan), Some(results), _) => (results.headline_so_far(), scan::note(scan)),
+            (Some(_), None, _) => (
                 "Scanning…".into(),
                 "You can stop at any time. What has been read is kept.".into(),
             ),
@@ -170,13 +172,18 @@ impl MainWindow {
             }
             (None, None, None) if self.last_scan.is_some() => (
                 "The folders have changed".into(),
-                "Scan again to see what is safe to delete. Files already read are not read again."
-                    .into(),
+                "Scan to see what is safe to delete. Files already read are not read again.".into(),
             ),
             (None, None, None) => (
                 "Ready to scan".into(),
                 "Nothing is changed or deleted by a scan.".into(),
             ),
+        };
+        let paused_at = self.results.as_ref().and_then(Results::paused_at);
+        let band = match &self.scan {
+            Some(scan) if scan.has_results => Some((scan.share_done(), colors.ring)),
+            Some(_) => paused_at.map(|done| (done, colors.ring)),
+            None => paused_at.map(|done| (done, colors.control_line)),
         };
         div()
             .flex_shrink_0()
@@ -205,13 +212,16 @@ impl MainWindow {
                                     .child(title),
                             )
                             .child(div().text_color(colors.muted).truncate().child(note)),
-                    )
-                    .when(self.scan.is_some(), |this| {
-                        let stop = cx.listener(|this: &mut Self, _, _, cx| this.stop_scan(cx));
-                        this.child(button("stop", "Stop").outline().on_click(stop))
-                    }),
+                    ),
             )
-            .child(div().h(px(1.)).bg(colors.line))
+            .child(
+                div()
+                    .relative()
+                    .h(px(1.))
+                    .bg(colors.line)
+                    // Over the space above, so that nothing moves when it goes away.
+                    .children(band.map(|(done, color)| scan::band(done, color))),
+            )
     }
 
     fn start(&self, colors: &Colors) -> AnyElement {

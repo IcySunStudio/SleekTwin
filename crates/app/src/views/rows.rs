@@ -20,7 +20,7 @@ use super::folders::{icon, small};
 use crate::colors::{Colors, FOLDER, TREE};
 use crate::kind::Kind;
 use crate::panels::{Layout, Panel};
-use crate::results::{Filter, Item, Row, Sort, Tone, before, place};
+use crate::results::{Filter, Item, Results, Row, Sort, Tone, before, place};
 use crate::session::{Side, name};
 use crate::window::MainWindow;
 
@@ -74,16 +74,29 @@ impl MainWindow {
                     this.change_view(cx, |view| view.as_list = as_list);
                 }))
         };
+        let results = self.results.as_ref();
+        let count = |filter| results.map_or(0, |results| results.counts(filter));
+        let unread = match results.is_some_and(Results::is_checking) {
+            true => "Checking",
+            false => "Not checked",
+        };
         let filters = [
             (Filter::All, "All", "filter-all"),
             (Filter::Safe, "Safe", "filter-safe"),
             (Filter::Missing, "Missing", "filter-missing"),
             (Filter::CantTell, "Can’t tell", "filter-cant-tell"),
+            (Filter::Unread, unread, "filter-unread"),
             (Filter::Ignored, "Ignored", "filter-ignored"),
         ];
-        let results = self.results.as_ref();
+        let filters = filters.into_iter().filter(|(filter, ..)| match filter {
+            _ if self.view.filter == *filter => true,
+            Filter::Unread => count(Filter::Unread) > 0,
+            // There is no room for both in a small window. This one is only final at the end.
+            Filter::CantTell => count(Filter::Unread) == 0,
+            _ => true,
+        });
         let filters = filters.map(|(filter, label, id)| {
-            let count = results.map_or(0, |results| results.counts(filter));
+            let count = count(filter);
             let on = self.view.filter == filter;
             Button::new(id)
                 .outline()
@@ -122,7 +135,7 @@ impl MainWindow {
                     .child(shape("as-tree", "Tree", false, Icon::empty().path(TREE)))
                     .child(shape("as-list", "List", true, IconName::Menu.into())),
             )
-            .children(filters)
+            .children(filters.collect::<Vec<_>>())
             .child(
                 div().flex_1().min_w(px(80.)).flex().justify_end().child(
                     div()
@@ -245,7 +258,7 @@ impl MainWindow {
         let (id, note, bytes, modified) = match item {
             Item::Folder(folder) => {
                 let totals = results.folder(folder).totals;
-                let found = totals.files - totals.missing - totals.cant_tell;
+                let found = totals.found();
                 let note = match totals.files {
                     0 if totals.ignored > 0 => several(totals.ignored, "file"),
                     0 => String::new(),

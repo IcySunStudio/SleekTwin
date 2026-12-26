@@ -18,7 +18,7 @@ use crate::window::Scan;
 
 pub fn scanning(scan: &Scan, colors: &Colors) -> AnyElement {
     let is_listing = scan.progress.phase() == Phase::Listing;
-    let done = share_done(scan);
+    let done = scan.share_done();
     let (large, small) = match is_listing {
         // How many there are is not known yet.
         true => (
@@ -82,6 +82,43 @@ pub fn scanning(scan: &Scan, colors: &Colors) -> AnyElement {
                 .children(steps(scan).map(|step| line(step, colors))),
         )
         .into_any_element()
+}
+
+/// Above the results, once there are some. `done` goes from 0 to 1.
+pub fn band(done: f32, color: Hsla) -> AnyElement {
+    div()
+        .absolute()
+        .bottom_0()
+        .left_0()
+        .w_full()
+        .child(
+            Bar::new("scan-band")
+                .with_size(px(8.))
+                .rounded(px(0.))
+                .color(color)
+                .value(done * 100.)
+                .accessibility_label("Scan"),
+        )
+        .into_any_element()
+}
+
+/// The same as the large screen, on one line.
+pub fn note(scan: &Scan) -> String {
+    if !scan.has_results {
+        // The results on screen are those of before a pause.
+        let progress = &scan.progress;
+        let found = number(load(&progress.files_found));
+        return match progress.phase() {
+            Phase::Listing => format!("Looking for changes… {found} files found"),
+            _ => "Looking for changes…".into(),
+        };
+    }
+    let percents = (scan.share_done() * 100.) as u32;
+    let left = match scan.time_left() {
+        Some(left) => time_left::text(left).to_lowercase(),
+        None => "reading the files that look identical".into(),
+    };
+    format!("{percents}%, {left}")
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -188,17 +225,19 @@ fn time_note(scan: &Scan) -> String {
     }
 }
 
-/// From 0 to 1. The full reading is most of the time.
-fn share_done(scan: &Scan) -> f32 {
-    let progress = &scan.progress;
-    let share = |done: &AtomicU64, total: &AtomicU64| match load(total) {
-        0 => 0.,
-        total => (load(done) as f32 / total as f32).min(1.),
-    };
-    match progress.phase() {
-        Phase::Listing => 0.,
-        Phase::Comparing => 0.02 + 0.18 * share(&progress.files_done, &progress.files_total),
-        Phase::Confirming => 0.2 + 0.8 * share(&progress.bytes_done, &progress.bytes_total),
+impl Scan {
+    /// From 0 to 1. The full reading is most of the time.
+    pub fn share_done(&self) -> f32 {
+        let progress = &self.progress;
+        let share = |done: &AtomicU64, total: &AtomicU64| match load(total) {
+            0 => 0.,
+            total => (load(done) as f32 / total as f32).min(1.),
+        };
+        match progress.phase() {
+            Phase::Listing => 0.,
+            Phase::Comparing => 0.02 + 0.18 * share(&progress.files_done, &progress.files_total),
+            Phase::Confirming => 0.2 + 0.8 * share(&progress.bytes_done, &progress.bytes_total),
+        }
     }
 }
 
