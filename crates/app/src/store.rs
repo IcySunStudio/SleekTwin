@@ -1,0 +1,95 @@
+//! What the app finds again when it opens: the last folders, and light or dark.
+
+use std::path::{Path, PathBuf};
+use std::{fs, io};
+
+use serde::{Deserialize, Serialize};
+use sleektwin_core::{cache_folder, create_private, settings_folder};
+
+use crate::session::Session;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// Follows the system when it is not set.
+    pub dark: Option<bool>,
+    #[serde(flatten)]
+    pub session: Session,
+}
+
+/// The files of the app.
+pub struct Store {
+    file: Option<PathBuf>,
+    /// For the engine.
+    pub cache: Option<PathBuf>,
+}
+
+impl Store {
+    pub fn of_the_user() -> Store {
+        Store {
+            file: settings_folder().map(|folder| folder.join("settings.json")),
+            cache: cache_folder(),
+        }
+    }
+
+    /// Keeps nothing, for the tests.
+    #[cfg(test)]
+    pub fn nowhere() -> Store {
+        Store {
+            file: None,
+            cache: None,
+        }
+    }
+
+    /// Without the settings, the app opens as it did the first time.
+    pub fn load(&self) -> Settings {
+        let text = self.file.as_ref().and_then(|f| fs::read(f).ok());
+        let settings = text.and_then(|text| serde_json::from_slice(&text).ok());
+        settings.unwrap_or_default()
+    }
+
+    pub fn save(&self, settings: &Settings) -> io::Result<()> {
+        let Some(file) = &self.file else {
+            return Ok(());
+        };
+        create_private(file.parent().unwrap_or(Path::new("")))?;
+        let settings = Settings {
+            session: settings.session.as_text(),
+            ..*settings
+        };
+        // The old file stays complete until the new one is.
+        let new = file.with_extension("new");
+        fs::write(&new, serde_json::to_vec_pretty(&settings)?)?;
+        fs::rename(&new, file)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session::{How, Place, Side};
+
+    #[test]
+    fn the_last_folders_come_back() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store {
+            file: Some(folder.path().join("new folder").join("settings.json")),
+            cache: None,
+        };
+        assert_eq!(store.load(), Settings::default());
+
+        let mut settings = Settings {
+            dark: Some(true),
+            ..Settings::default()
+        };
+        let place = Place::find(folder.path()).unwrap();
+        settings.session.add(Side::Cleanup, place, How::Button);
+        for _ in 0..2 {
+            store.save(&settings).unwrap();
+            assert_eq!(store.load(), settings);
+        }
+
+        fs::write(store.file.as_ref().unwrap(), "{ damaged").unwrap();
+        assert_eq!(store.load(), Settings::default());
+    }
+}

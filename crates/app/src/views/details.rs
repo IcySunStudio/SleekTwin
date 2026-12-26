@@ -1,0 +1,292 @@
+//! The right side: the selected folder or file, and where its copies are.
+
+use std::path::{Path, PathBuf};
+use std::slice::from_ref;
+
+use gpui_kit::component::kbd::Kbd;
+use gpui_kit::component::scroll::ScrollableElement;
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+use sleektwin_core::Status;
+use sleektwin_core::text::{files, number, size};
+
+use super::button;
+use super::folders::{icon, small};
+use super::rows::{date, file_icon};
+use crate::colors::{Colors, FOLDER};
+use crate::results::Item;
+use crate::session::{Side, name};
+use crate::window::MainWindow;
+
+impl MainWindow {
+    pub fn details(&self, colors: &Colors, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let content = self
+            .selected
+            .and_then(|item| self.item_details(item, colors, cx));
+        div()
+            .w(px(268.))
+            .flex_shrink_0()
+            .border_l_1()
+            .border_color(colors.line)
+            .child(
+                div()
+                    .id("details")
+                    .size_full()
+                    .p(px(16.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(16.))
+                    .children(content.into_iter().flatten())
+                    .overflow_y_scrollbar(),
+            )
+    }
+
+    fn item_details(
+        &self,
+        item: Item,
+        colors: &Colors,
+        cx: &mut Context<Self>,
+    ) -> Option<Vec<AnyElement>> {
+        let results = self.results.as_ref()?;
+        let path = results.path(item);
+        let twin = results.twin(item, &self.session);
+        let mut note = String::new();
+        let mut note_color = colors.muted;
+        let (picture, kind) = match item {
+            Item::Folder(folder) => {
+                let totals = results.folder(folder).totals;
+                let kept: Vec<String> = results.reference_inside(folder).map(name).collect();
+                if !kept.is_empty() && !results.is_kept(item) {
+                    let kept = kept.join(", ");
+                    note = format!("Do not delete it whole: {kept} is in Reference.");
+                    note_color = colors.red_ink;
+                } else if totals.ignored > 0 && totals.files > 0 {
+                    note = format!("{} ignored", files(totals.ignored));
+                    note_color = colors.orange_ink;
+                }
+                let picture = icon(FOLDER, colors.muted).size(px(24.)).into_any_element();
+                (picture, format!("Folder, {}", size(totals.bytes)))
+            }
+            Item::File(file) => {
+                let file = results.file(file);
+                let modified = file.modified.map(|time| format!("Modified {}", date(time)));
+                let modified = modified.unwrap_or_default();
+                let more = match &file.status {
+                    Status::Missing => "Only copy.",
+                    Status::SameFile(_) => {
+                        "Reference shows this very file: deleting it deletes both."
+                    }
+                    Status::CantTell(why) => why,
+                    Status::Ignored(_) => "Not checked, may be your only copy.",
+                    Status::Leftover(_) => "Made by the system, nothing to lose.",
+                    Status::Empty => "Empty, nothing to lose.",
+                    Status::Safe(_) => "",
+                };
+                note = match more.is_empty() || modified.is_empty() {
+                    true => format!("{modified}{more}"),
+                    false => format!("{modified}. {}", capitalized(more)),
+                };
+                if let Status::Missing | Status::SameFile(_) | Status::CantTell(_) = &file.status {
+                    note_color = colors.red_ink;
+                }
+                let kind = path.extension().map(|e| e.to_string_lossy().to_uppercase());
+                let kind = kind.map_or("File".into(), |kind| format!("{kind} file"));
+                let picture = file_icon(colors).size(px(24.)).into_any_element();
+                (picture, format!("{kind}, {}", size(file.size)))
+            }
+        };
+        let title = div()
+            .flex()
+            .gap(px(10.))
+            .child(picture)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .id("selected")
+                            .test_support()
+                            .text_size(px(15.))
+                            .line_height(px(20.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(name(path)),
+                    )
+                    .child(div().text_color(colors.muted).child(kind)),
+            )
+            .into_any_element();
+        let mut parts = vec![title];
+        parts.extend(self.share_found(item, colors));
+        let shown = self.session.shown(path);
+        let here = Location {
+            side: Side::Cleanup,
+            title: "Cleanup",
+            text: shown.display().to_string(),
+            note,
+            note_color,
+            path: Some(path.to_path_buf()),
+        };
+        parts.push(here.draw(colors, cx));
+        if !twin.name.is_empty() {
+            let text = match &twin.path {
+                Some(path) => self.session.shown(path).display().to_string(),
+                None => twin.name,
+            };
+            let (words, color) = match (&item, twin.differs.is_empty()) {
+                (Item::File(_), true) => ("Same content, same name".into(), colors.muted),
+                (Item::File(_), false) => ("Same content, name differs".into(), colors.orange_ink),
+                (Item::Folder(_), true) => (capitalized(&twin.note), colors.muted),
+                (Item::Folder(_), false) => {
+                    let words = format!("{}, {}", twin.note, twin.differs);
+                    (words, colors.orange_ink)
+                }
+            };
+            let there = Location {
+                side: Side::Reference,
+                title: "Reference, always kept",
+                text,
+                note: words,
+                note_color: color,
+                path: twin.path,
+            };
+            parts.push(there.draw(colors, cx));
+        }
+        if let Some((folder, inside)) = self.ignored_by(item) {
+            parts.push(
+                button("stop-ignoring", format!("Stop ignoring {}", name(&inside)))
+                    .outline()
+                    .h(px(34.))
+                    .w_full()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.stop_ignoring(Side::Cleanup, folder, from_ref(&inside), cx);
+                    }))
+                    .into_any_element(),
+            );
+        } else if self.can_ignore(item) {
+            let key = Keystroke::parse("i").ok().map(Kbd::new);
+            parts.push(
+                button("ignore-selected", "Ignore for now")
+                    .outline()
+                    .h(px(34.))
+                    .w_full()
+                    .children(key)
+                    .tooltip("Until its folder is removed from Cleanup")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.focus.focus(window, cx);
+                        this.ignore(item, cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
+        Some(parts)
+    }
+
+    /// How much of a folder is in Reference.
+    fn share_found(&self, item: Item, colors: &Colors) -> Option<AnyElement> {
+        let Item::Folder(folder) = item else {
+            return None;
+        };
+        let totals = self.results.as_ref()?.folder(folder).totals;
+        if totals.files == 0 {
+            return None;
+        }
+        let found = totals.files - totals.missing - totals.cant_tell;
+        let share = found as f32 / totals.files as f32;
+        // Rounded down: 100% means every file.
+        let percents = (found as u128 * 1000 / totals.files as u128) as f32 / 10.;
+        Some(
+            div()
+                .p(px(12.))
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .rounded(px(8.))
+                .bg(colors.soft)
+                .child(
+                    div()
+                        .text_size(px(20.))
+                        .line_height(px(26.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(format!("{percents}% found")),
+                )
+                .child(
+                    div()
+                        .h(px(7.))
+                        .rounded_full()
+                        .bg(if share < 1. {
+                            colors.red_soft
+                        } else {
+                            colors.green
+                        })
+                        .child(
+                            div()
+                                .h_full()
+                                .rounded_full()
+                                .bg(colors.green)
+                                .w(relative(share)),
+                        ),
+                )
+                .child(div().text_color(colors.muted).child(format!(
+                    "{} of {}",
+                    number(found as u64),
+                    files(totals.files)
+                )))
+                .into_any_element(),
+        )
+    }
+}
+
+/// Where a folder or a file is, on one side.
+struct Location {
+    side: Side,
+    title: &'static str,
+    text: String,
+    note: String,
+    note_color: Hsla,
+    /// To open it, when there is only one place.
+    path: Option<PathBuf>,
+}
+
+impl Location {
+    fn draw(self, colors: &Colors, cx: &mut Context<MainWindow>) -> AnyElement {
+        let (line, ink, _) = colors.side(self.side);
+        let action = |what, label, run: fn(&MainWindow, &Path, &mut Context<MainWindow>)| {
+            let path = self.path.clone().unwrap_or_default();
+            let id = SharedString::from(format!("{what}-{}", self.side.name()));
+            div().flex_1().child(
+                button(id, label)
+                    .outline()
+                    .w_full()
+                    .on_click(cx.listener(move |this, _, _, cx| run(this, &path, cx))),
+            )
+        };
+        let buttons = div()
+            .flex()
+            .gap(px(6.))
+            .child(action("open", "Open", MainWindow::open))
+            .child(action("show", "Show in folder", MainWindow::show_in_folder));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(
+                div()
+                    .pl(px(9.))
+                    .border_l(px(3.))
+                    .border_color(line)
+                    .child(div().text_size(px(12.)).text_color(ink).child(self.title))
+                    .child(div().child(self.text))
+                    .when(!self.note.is_empty(), |this| {
+                        this.child(small(colors).text_color(self.note_color).child(self.note))
+                    }),
+            )
+            .when(self.path.is_some(), |this| this.child(buttons))
+            .into_any_element()
+    }
+}
+
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    let first = chars.next().map(|c| c.to_uppercase().to_string());
+    first.unwrap_or_default() + chars.as_str()
+}

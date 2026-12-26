@@ -1,0 +1,534 @@
+//! The results: the filters, the columns and the rows.
+
+use std::ops::Range;
+use std::slice::from_ref;
+
+use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::input::Input;
+use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
+use gpui_kit::component::scroll::ScrollableElement;
+use gpui_kit::component::{Icon, IconName, Sizable};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::*;
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
+use sleektwin_core::text::{number, several, size};
+
+use super::button;
+use super::folders::{icon, small};
+use crate::colors::{Colors, FOLDER, TREE};
+use crate::results::{Filter, Item, Row, Sort, before, place};
+use crate::session::{Side, name};
+use crate::window::MainWindow;
+
+/// Every row has the same height, so that only those on the screen are drawn.
+const ROW: Pixels = px(48.);
+/// The width that the window needs to show the dates, and the details of the selected row.
+const WITH_DATES: Pixels = px(1300.);
+const WITH_DETAILS: Pixels = px(1240.);
+
+impl MainWindow {
+    pub fn results(&self, width: Pixels, colors: &Colors, cx: &mut Context<Self>) -> AnyElement {
+        let with_date = width >= WITH_DATES;
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .flex()
+                    .flex_col()
+                    .child(self.toolbar(colors, cx))
+                    .child(self.columns(with_date, colors, cx))
+                    .child(self.rows(with_date, colors, cx))
+                    .child(self.footer(colors)),
+            )
+            .when(width >= WITH_DETAILS, |this| {
+                this.child(self.details(colors, cx))
+            })
+            .into_any_element()
+    }
+
+    fn toolbar(&self, colors: &Colors, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let shape = |id: &'static str, label: &'static str, as_list: bool, icon: Icon| {
+            let on = self.view.as_list == as_list;
+            button(id, label)
+                .ghost()
+                .icon(icon)
+                .toggled(on)
+                .h(px(26.))
+                .when(on, |this| this.bg(colors.card))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.change_view(cx, |view| view.as_list = as_list);
+                }))
+        };
+        let filters = [
+            (Filter::All, "All", "filter-all"),
+            (Filter::Safe, "Safe", "filter-safe"),
+            (Filter::Missing, "Missing", "filter-missing"),
+            (Filter::CantTell, "Can’t tell", "filter-cant-tell"),
+            (Filter::Ignored, "Ignored", "filter-ignored"),
+        ];
+        let results = self.results.as_ref();
+        let filters = filters.map(|(filter, label, id)| {
+            let count = results.map_or(0, |results| results.counts(filter));
+            let on = self.view.filter == filter;
+            Button::new(id)
+                .outline()
+                .small()
+                .h(px(28.))
+                .text_size(px(13.))
+                .toggled(on)
+                .border_color(if on { colors.ink } else { colors.line })
+                .bg(colors.card)
+                .accessibility_label(format!("{label}, {}", number(count as u64)))
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(5.))
+                        .child(label)
+                        .child(div().text_color(colors.muted).child(number(count as u64))),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.change_view(cx, |view| view.filter = filter);
+                }))
+        });
+        div()
+            .flex_shrink_0()
+            .h(px(50.))
+            .px(px(16.))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .child(
+                div()
+                    .p(px(2.))
+                    .mr(px(6.))
+                    .flex()
+                    .rounded(px(8.))
+                    .bg(colors.chrome)
+                    .child(shape("as-tree", "Tree", false, Icon::empty().path(TREE)))
+                    .child(shape("as-list", "List", true, IconName::Menu.into())),
+            )
+            .children(filters)
+            .child(
+                div().flex_1().min_w(px(80.)).flex().justify_end().child(
+                    div()
+                        .flex_1()
+                        .max_w(px(170.))
+                        .child(Input::new(&self.name).text_size(px(13.)).cleanable(true)),
+                ),
+            )
+    }
+
+    fn columns(
+        &self,
+        with_date: bool,
+        colors: &Colors,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let title = |id: &'static str, label: &'static str, sort: Sort| {
+            let on = self.view.sort == sort;
+            // Names go up, from A to Z. The others start with the largest, the newest or the worst.
+            let is_up = (sort == Sort::Name) != self.view.reversed;
+            div()
+                .id(id)
+                .test_support()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .cursor_pointer()
+                .child(label)
+                .when(on, |this| {
+                    let arrow = match is_up {
+                        true => IconName::ArrowUp,
+                        false => IconName::ArrowDown,
+                    };
+                    this.child(Icon::new(arrow).size(px(12.)))
+                })
+                .on_click(cx.listener(move |this, _, _, cx| this.sort_by(sort, cx)))
+        };
+        div()
+            .flex_shrink_0()
+            .h(px(32.))
+            .text_size(px(12.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(colors.muted)
+            .border_t_1()
+            .border_b_1()
+            .border_color(colors.line)
+            .child(cells(
+                with_date,
+                [
+                    title("sort-name", "Cleanup", Sort::Name)
+                        .pl(px(20.))
+                        .text_color(colors.orange_ink)
+                        .into_any_element(),
+                    title("sort-size", "Size", Sort::Size).into_any_element(),
+                    title("sort-date", "Modified", Sort::Modified).into_any_element(),
+                    div().into_any_element(),
+                    div()
+                        .text_color(colors.blue_ink)
+                        .child("Reference")
+                        .into_any_element(),
+                    title("sort-status", "Status", Sort::Status).into_any_element(),
+                ],
+            ))
+    }
+
+    fn rows(
+        &self,
+        with_date: bool,
+        colors: &Colors,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let colors = *colors;
+        let draw =
+            move |this: &mut Self, range: Range<usize>, _: &mut Window, cx: &mut Context<Self>| {
+                let rows: Vec<Row> = this.rows[range].to_vec();
+                let rows = rows.into_iter();
+                rows.filter_map(|row| this.row(row, with_date, &colors, cx))
+                    .collect::<Vec<_>>()
+            };
+        div()
+            .id("rows")
+            .test_support()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .map(|this| match self.rows.is_empty() {
+                true => this.child(div().p(px(20.)).text_color(colors.muted).child(
+                    match self.view.name.trim() {
+                        "" => "Nothing here.".to_string(),
+                        text => format!("No name contains “{text}” here."),
+                    },
+                )),
+                false => this
+                    .child(
+                        uniform_list("list", self.rows.len(), cx.processor(draw))
+                            .track_scroll(&self.list)
+                            .size_full(),
+                    )
+                    .vertical_scrollbar(&self.list),
+            })
+    }
+
+    fn row(
+        &self,
+        row: Row,
+        with_date: bool,
+        colors: &Colors,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let results = self.results.as_ref()?;
+        let Row {
+            item,
+            depth,
+            is_open,
+        } = row;
+        let path = results.path(item);
+        let (tone, answer) = results.answer(item);
+        let twin = results.twin(item, &self.session);
+        let is_selected = self.selected == Some(item);
+        let (id, note, bytes, modified) = match item {
+            Item::Folder(folder) => {
+                let totals = results.folder(folder).totals;
+                let found = totals.files - totals.missing - totals.cant_tell;
+                let note = match totals.files {
+                    0 if totals.ignored > 0 => several(totals.ignored, "file"),
+                    0 => String::new(),
+                    all => format!("{} of {} found", number(found as u64), number(all as u64)),
+                };
+                (("folder", folder), note, totals.bytes, None)
+            }
+            Item::File(file) => {
+                let result = results.file(file);
+                let folder = path.parent().filter(|_| self.view.as_list);
+                let note = folder.map(|folder| place(&self.session, Side::Cleanup, folder));
+                let note = note.unwrap_or_default();
+                (("file", file), note, result.size, result.modified)
+            }
+        };
+        let is_hidden = name(path).starts_with('.');
+        let (ink, soft) = colors.tone(tone);
+        let arrow = match (item, is_open) {
+            (Item::File(_), _) => None,
+            (Item::Folder(_), true) => Some(IconName::ChevronDown),
+            (Item::Folder(_), false) => Some(IconName::ChevronRight),
+        };
+        let prefix = match results.is_root(item) {
+            true => before(&self.session.shown(path)),
+            false => String::new(),
+        };
+        let name_cell = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .pl(px(22.) * depth as f32)
+            .child(match arrow {
+                Some(arrow) => div()
+                    .id("arrow")
+                    .flex_shrink_0()
+                    .p(px(3.))
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .hover(|this| this.bg(colors.line))
+                    .child(Icon::new(arrow).size(px(14.)).text_color(colors.muted))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        if let Item::Folder(folder) = item {
+                            this.toggle_folder(folder, is_open, cx);
+                        }
+                    }))
+                    .into_any_element(),
+                // In a list there is nothing to line up with.
+                None if self.view.as_list => div().into_any_element(),
+                None => div().w(px(20.)).flex_shrink_0().into_any_element(),
+            })
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .when(is_hidden, |this| this.opacity(0.45))
+                    .child(match item {
+                        Item::Folder(_) => icon(FOLDER, colors.orange).into_any_element(),
+                        Item::File(_) => file_icon(colors).into_any_element(),
+                    }),
+            )
+            .child(two_lines(prefix, name(path), note, String::new(), colors));
+        let sign = div()
+            .text_size(px(16.))
+            .text_center()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(if twin.sign == "≠" {
+                colors.red_ink
+            } else {
+                colors.muted
+            })
+            .child(twin.sign);
+        let twin = match twin.name.is_empty() {
+            true => div()
+                .text_color(colors.muted)
+                .truncate()
+                .child(twin.note)
+                .into_any_element(),
+            false => two_lines(twin.before, twin.name, twin.note, twin.differs, colors)
+                .into_any_element(),
+        };
+        let pill = div().flex().child(
+            div()
+                .px(px(8.))
+                .py(px(2.))
+                .rounded(px(6.))
+                .bg(soft)
+                .text_color(ink)
+                .font_weight(FontWeight::MEDIUM)
+                .whitespace_nowrap()
+                .child(answer),
+        );
+        let window = cx.entity();
+        Some(
+            div()
+                .id(id)
+                .test_support()
+                .h(ROW)
+                .w_full()
+                .border_b_1()
+                .border_color(colors.faint_line)
+                .map(|this| match is_selected {
+                    true => this.bg(colors.selected),
+                    false => this.hover(|this| this.bg(colors.soft)),
+                })
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, _, _, cx| this.select(item, cx)),
+                )
+                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                    this.focus.focus(window, cx);
+                    this.select(item, cx);
+                    if event.click_count() == 2 {
+                        this.activate(item, is_open, cx);
+                    }
+                }))
+                .child(cells(
+                    with_date,
+                    [
+                        name_cell.into_any_element(),
+                        div().child(size(bytes)).into_any_element(),
+                        div()
+                            .text_color(colors.muted)
+                            .child(modified.map(date).unwrap_or_default())
+                            .into_any_element(),
+                        sign.into_any_element(),
+                        twin,
+                        pill.into_any_element(),
+                    ],
+                ))
+                .context_menu(move |menu, _, cx| window.read(cx).menu(menu, item, &window))
+                .into_any_element(),
+        )
+    }
+
+    fn menu(&self, menu: PopupMenu, item: Item, window: &Entity<Self>) -> PopupMenu {
+        let Some(results) = &self.results else {
+            return menu;
+        };
+        let path = results.path(item).to_path_buf();
+        let [open, show, copy] = [path.clone(), path.clone(), path];
+        let mut menu = menu
+            .item(entry(window, "Open", move |this, cx| this.open(&open, cx)))
+            .item(entry(window, "Show in folder", move |this, cx| {
+                this.show_in_folder(&show, cx);
+            }))
+            .item(entry(window, "Copy path", move |this, cx| {
+                this.copy_path(&copy, cx);
+            }));
+        if let Some(twin) = results.twin(item, &self.session).path {
+            let show = entry(window, "Show in Reference", move |this, cx| {
+                this.show_in_folder(&twin, cx);
+            });
+            menu = menu.separator().item(show);
+        }
+        if let Some((folder, inside)) = self.ignored_by(item) {
+            let stop = entry(window, "Stop ignoring", move |this, cx| {
+                this.stop_ignoring(Side::Cleanup, folder, from_ref(&inside), cx);
+            });
+            menu = menu.separator().item(stop);
+        } else if self.can_ignore(item) {
+            let ignore = entry(window, "Ignore for now", move |this, cx| {
+                this.ignore(item, cx);
+            });
+            menu = menu.separator().item(ignore);
+        }
+        menu
+    }
+
+    fn footer(&self, colors: &Colors) -> impl IntoElement + use<> {
+        let report = self.results.as_ref().map(|results| results.report());
+        let unread = report.map_or(0, |report| report.reference_problems.len());
+        let cache = report.and_then(|report| report.cache_problem.clone());
+        let mut warnings = Vec::new();
+        if unread > 0 {
+            warnings.push(format!(
+                "{} could not be read in Reference: some files may look missing.",
+                several(unread, "item")
+            ));
+        }
+        if let Some(problem) = cache {
+            warnings.push(format!(
+                "The next scan will read every file again ({problem})."
+            ));
+        }
+        div()
+            .flex_shrink_0()
+            .px(px(16.))
+            .py(px(7.))
+            .border_t_1()
+            .border_color(colors.line)
+            .child(small(colors).child("Files that exist only in Reference are not listed."))
+            .children(
+                warnings
+                    .into_iter()
+                    .map(|text| small(colors).text_color(colors.orange_ink).child(text)),
+            )
+    }
+}
+
+fn entry(
+    window: &Entity<MainWindow>,
+    label: &'static str,
+    run: impl Fn(&mut MainWindow, &mut Context<MainWindow>) + 'static,
+) -> PopupMenuItem {
+    let window = window.clone();
+    PopupMenuItem::new(label).on_click(move |_, _, cx| window.update(cx, |this, cx| run(this, cx)))
+}
+
+/// The columns, for the titles and for the rows.
+fn cells(with_date: bool, cells: [AnyElement; 6]) -> impl IntoElement {
+    let [name, size, date, sign, twin, status] = cells;
+    let fixed = |width: f32| div().w(px(width)).flex_shrink_0();
+    // The two sides share what is left, with more for Cleanup.
+    let shared = |width: f32, share: f32| {
+        let mut cell = div().flex_basis(px(width)).flex_shrink_1().min_w_0();
+        cell.style().flex_grow = Some(share);
+        cell
+    };
+    div()
+        .size_full()
+        .px(px(16.))
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .child(shared(220., 2.).child(name))
+        .child(fixed(66.).flex().justify_end().child(size))
+        .when(with_date, |this| this.child(fixed(80.).child(date)))
+        .child(fixed(18.).child(sign))
+        .child(shared(176., 1.).child(twin))
+        .child(fixed(140.).child(status))
+}
+
+/// A name, with the start of its path before it, and a note under it.
+fn two_lines(
+    before: String,
+    name: String,
+    note: String,
+    warning: String,
+    colors: &Colors,
+) -> impl IntoElement {
+    let separator = if note.is_empty() || warning.is_empty() {
+        ""
+    } else {
+        ", "
+    };
+    let orange = HighlightStyle {
+        color: Some(colors.orange_ink),
+        ..HighlightStyle::default()
+    };
+    let second = format!("{note}{separator}{warning}");
+    let marked = second.len() - warning.len()..second.len();
+    div()
+        .flex_1()
+        .min_w_0()
+        .child(
+            div()
+                .flex()
+                .child(
+                    // Without enough room, the name stays and this goes.
+                    div()
+                        .min_w_0()
+                        .text_color(colors.muted)
+                        .truncate()
+                        .child(before),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .max_w_full()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .truncate()
+                        .child(name),
+                ),
+        )
+        .when(!second.is_empty(), |this| {
+            this.child(
+                small(colors)
+                    .truncate()
+                    .child(StyledText::new(second).with_highlights([(marked, orange)])),
+            )
+        })
+}
+
+pub fn file_icon(colors: &Colors) -> Icon {
+    Icon::new(IconName::File)
+        .size(px(17.))
+        .text_color(colors.gray_ink)
+}
+
+/// In the time zone of the computer.
+pub fn date(time: std::time::SystemTime) -> String {
+    let time = Timestamp::try_from(time);
+    let time = time.map(|time| time.to_zoned_datetime(TimeZone::system()));
+    time.map(|time| time.date().to_string()).unwrap_or_default()
+}
