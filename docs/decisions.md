@@ -29,7 +29,7 @@ finder, even though it finds duplicates.
 - When a change could make an answer wrong, the results leave the screen until the next scan. For example,
   after removing a Reference folder, or when an ignored folder has to be checked. `Undo` brings them back.
   Files that have not changed are not read again.
-- A change during a scan stops it.
+- Other folders stop a scan. Ignoring something more, or undoing it, does not.
 
 ### Choosing folders
 
@@ -242,6 +242,16 @@ The [mockup](mockup) is the model.
   listed, their total is not known, so the screen shows how many are found instead of a percentage.
 - The time left comes from the reading speed of the last 30 seconds. Files that do not have to be read
   again are checked first, because they are quick and would make this time wrong.
+- The results replace that screen as soon as the starts and the ends are compared. The missing files are
+  known then, and can already be dealt with while the other files are read in full.
+- During the scan, the title says `so far`: a file that looks identical can still differ in the middle.
+  Until it is read in full, its status is `Checking…`, never `Safe to delete`.
+- The filter `Checking` takes the place of `Can't tell` during the scan, because a small window has no room
+  for both.
+- Files are read folder after folder, so that the answers of the folders come one after the other. The rows
+  stay in the same order until the end of the scan. Only their answers change.
+- `Stop` takes the place of `Scan`. What is already known stays, and the rest is `Not checked`. The next
+  scan does not read again what was read.
 
 | Key | Action |
 |---|---|

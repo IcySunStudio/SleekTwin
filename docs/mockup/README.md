@@ -13,7 +13,7 @@ when opened directly in a browser.
 | 4. Before deleting | `Confirm.dc.html` |
 | 5. Dark mode, right-click menu | `Dark.dc.html` |
 | 6. Dark mode, Duplicates | `DarkDuplicates.dc.html` |
-| 7. While checking | `Checking.dc.html` |
+| 7. The rest of a scan, with the first answers | `Checking.dc.html` |
 | 8. Ignored folders and files | `Ignored.dc.html` |
 | 9. Dropping a subfolder | `Dropping.dc.html` |
 | 10. Going through missing files | `Triage.dc.html` |

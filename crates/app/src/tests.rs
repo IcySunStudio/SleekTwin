@@ -2,22 +2,26 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::test::TestWindowExt;
 // Named imports: a glob would bring in GPUI's `test`, which hides the standard one it expands to.
 use gpui_kit::{
-    ElementId, Entity, ExternalPaths, FileDropEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, PlatformInput, Point, TestAppContext, VisualTestContext, point, px, size,
+    AppContext, ElementId, Entity, ExternalPaths, FileDropEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, TestAppContext, VisualTestContext,
+    point, px, size,
 };
+use sleektwin_core::{News, Options, Progress, Status, watch};
 use tempfile::TempDir;
 
 use crate::preview::Preview;
-use crate::results::{Filter, Item};
+use crate::results::{Filter, Item, Results};
 use crate::session::{Side, name};
 use crate::store::Store;
-use crate::window::MainWindow;
+use crate::window::{MainWindow, Message};
 
 struct App<'a> {
     disk: TempDir,
@@ -168,7 +172,13 @@ impl App<'_> {
     }
 
     fn headline(&mut self) -> Option<String> {
-        self.read(|w| Some(w.results.as_ref()?.headline().0))
+        self.read(|w| {
+            let results = w.results.as_ref()?;
+            Some(match w.scan {
+                Some(_) => results.headline_so_far(),
+                None => results.headline().0,
+            })
+        })
     }
 
     fn rows(&mut self) -> Vec<String> {
@@ -522,6 +532,160 @@ fn the_other_copies_of_a_file(cx: &mut TestAppContext) {
     // Only for this file.
     app.press("up");
     assert!(app.shows("show-all-copies"));
+}
+
+/// A scan that only says what the test sends, for one minute.
+fn slow_scan(app: &mut App) -> (Sender<Message>, Results, Vec<(usize, Status)>) {
+    let options = Options {
+        cleanup: vec![app.path("Phone")],
+        reference: vec![app.path("Photos")],
+        ignore: Vec::new(),
+        threads: 1,
+        cache: None,
+    };
+    let session = app.read(|w| w.session.clone());
+    let (mut first, mut after) = (None, Vec::new());
+    let end = watch(&options, &Progress::default(), |news| match news {
+        News::First(report) => first = Some(Results::first(session.clone(), report)),
+        News::Files(answers) => after.extend(answers),
+    });
+    let (tell, news) = channel();
+    app.window.update(app.cx, |window, cx| {
+        let minute = cx.background_executor().timer(Duration::from_secs(60));
+        let work = cx.background_spawn(async move {
+            minute.await;
+            end
+        });
+        window.follow_scan(Arc::default(), news, work, cx);
+    });
+    (tell, first.unwrap(), after)
+}
+
+/// With a video that has to be read in full. Everything else is known at once.
+fn app_with_video(cx: &mut TestAppContext) -> App<'_> {
+    let mut app = App::open(cx);
+    for path in ["Phone/Videos/v.mp4", "Photos/2026/v.mp4"] {
+        let path = app.path(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, vec![7; 300_000]).unwrap();
+    }
+    app.drop_on("cleanup", &["Phone"]);
+    app.drop_on("reference", &["Photos"]);
+    app
+}
+
+impl App<'_> {
+    fn begins(&mut self, tell: &Sender<Message>, results: Results) {
+        let session = self.read(|w| w.session.clone());
+        let first = Message::First(Box::new((session, results)));
+        tell.send(first).unwrap();
+        self.wait(100);
+    }
+
+    /// What the row of a folder or of a file says.
+    fn answer(&mut self, of: &str) -> String {
+        self.read(|w| {
+            let results = w.results.as_ref().unwrap();
+            let mut items = w.rows.iter().map(|row| row.item);
+            let item = items.find(|item| name(results.path(*item)) == of);
+            results.answer(item.unwrap()).1
+        })
+    }
+}
+
+#[gpui_kit::test]
+fn the_missing_files_can_be_sorted_out_during_the_scan(cx: &mut TestAppContext) {
+    let mut app = app_with_video(cx);
+    let (tell, results, after) = slow_scan(&mut app);
+    app.wait(1000);
+    assert!(app.shows("scanning") && app.shows("stop") && !app.shows("scan"));
+
+    app.begins(&tell, results);
+    assert!(!app.shows("scanning") && app.shows("stop"));
+    let expected = "2 files are not in Reference so far";
+    assert_eq!(app.headline().unwrap(), expected);
+    let rows = ["Phone", "Camera", "Videos", "Old"];
+    assert_eq!(app.rows(), rows);
+    assert_eq!(app.answer("Phone"), "! Keep: 2 missing");
+    assert_eq!(app.answer("Videos"), "Checking…");
+    assert_eq!(app.answer("Old"), "✓ Safe to delete");
+
+    // Neither this nor its opposite stops the scan.
+    app.click("filter-missing");
+    app.click("as-list");
+    app.press("i");
+    assert_eq!(app.headline().unwrap(), "1 file is not in Reference so far");
+    app.press("secondary-z");
+    assert_eq!(app.headline().unwrap(), expected);
+    app.press("i");
+    assert!(app.read(|w| w.scan.is_some()));
+
+    app.click("filter-all");
+    app.click("as-tree");
+    assert_eq!(app.rows(), rows);
+    tell.send(Message::Answers(after)).unwrap();
+    app.wait(100);
+    assert_eq!(app.answer("Videos"), "✓ Safe to delete");
+    // It stays there, and takes its final place at the end.
+    assert_eq!(app.rows(), rows);
+    app.wait(60_000);
+    assert!(app.shows("scan") && !app.shows("stop"));
+    assert_eq!(app.rows(), ["Phone", "Camera", "Old", "Videos"]);
+    assert_eq!(app.headline().unwrap(), "1 file is not in Reference");
+}
+
+#[gpui_kit::test]
+fn a_stopped_scan_keeps_what_is_known(cx: &mut TestAppContext) {
+    let mut app = app_with_video(cx);
+    let (tell, results, _) = slow_scan(&mut app);
+    app.begins(&tell, results);
+
+    // The second click of a double click on `Scan` is not for the button that takes its place.
+    let stop = app
+        .cx
+        .update(|window, _| window.find("stop").bounds().center());
+    app.pull(stop, 0., 2);
+    assert!(app.shows("stop"));
+    app.click("stop");
+    assert!(app.shows("scan") && !app.shows("stop"));
+    assert_eq!(app.headline().unwrap(), "2 files are not in Reference");
+    assert_eq!(app.answer("Videos"), "Not checked");
+    let note = app.read(|w| w.results.as_ref().unwrap().headline().1);
+    assert_eq!(note, "Scan stopped. 1 file was not checked.");
+
+    // The filter only exists as long as it has something to show.
+    app.click("filter-unread");
+    assert_eq!(app.rows(), ["Phone", "Videos"]);
+    app.click("scan");
+    assert_eq!(app.answer("Videos"), "✓ Safe to delete");
+    assert_eq!(app.rows(), ["Phone", "Camera", "Old", "Videos"]);
+    assert!(!app.shows("filter-unread"));
+}
+
+#[gpui_kit::test]
+fn other_folders_stop_the_scan(cx: &mut TestAppContext) {
+    let mut app = app_with_video(cx);
+    let (tell, results, after) = slow_scan(&mut app);
+    app.begins(&tell, results);
+    app.click("remove-Reference-0");
+    assert!(app.read(|w| w.scan.is_none() && w.results.is_none()));
+    assert!(tell.send(Message::Answers(after)).is_err());
+    app.press("secondary-z");
+    assert_eq!(app.answer("Videos"), "Not checked");
+}
+
+/// The first answers and the click come together: the folders of the scan must not win.
+#[gpui_kit::test]
+fn a_change_wins_over_the_first_answers(cx: &mut TestAppContext) {
+    let mut app = app_with_video(cx);
+    let (tell, results, _) = slow_scan(&mut app);
+    app.shows("stop");
+    let session = app.read(|w| w.session.clone());
+    let first = Message::First(Box::new((session, results)));
+    tell.send(first).unwrap();
+    app.click("remove-Cleanup-0");
+    assert!(app.folders(Side::Cleanup).is_empty());
+    assert!(app.read(|w| w.scan.is_none() && w.results.is_none()));
 }
 
 /// One key per file, from the first missing photo to the last.
