@@ -416,7 +416,7 @@ impl MainWindow {
         let ready = self.can_scan() && self.scan.is_none();
         let waits = ready && self.results.is_none();
         let note = match (&self.last_scan, &self.results) {
-            (_, Some(_)) if self.scan.is_some() => "The results are already usable".into(),
+            (_, Some(_)) if self.scan.is_some() => "You can resume later".into(),
             (Some(time), Some(results)) => {
                 let is_today = time.date() == jiff::ZonedDateTime::now().date();
                 let day = if is_today { "today" } else { "%b %-d" };
@@ -434,7 +434,6 @@ impl MainWindow {
                 .outline()
                 .w_full()
                 .h(px(38.))
-                .tooltip("What is already known stays")
                 .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
                     // The second click of a double click on `Scan`.
                     if event.click_count() < 2 {
