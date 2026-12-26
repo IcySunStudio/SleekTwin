@@ -2,6 +2,7 @@
 
 mod details;
 mod folders;
+mod picture;
 mod rows;
 mod scan;
 
@@ -19,6 +20,7 @@ impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = Colors::of(cx);
         let layout = self.layout(window);
+        self.prepare(layout, cx);
         div()
             .id("main")
             .test_support()
@@ -59,7 +61,7 @@ impl Render for MainWindow {
                             .child(self.headline(&colors, cx))
                             .child(match (&self.scan, &self.results) {
                                 (Some(scan), _) => scan::scanning(scan, &colors),
-                                (None, Some(_)) => self.results(layout, &colors, cx),
+                                (None, Some(_)) => self.results(layout, window, &colors, cx),
                                 (None, None) => self.start(&colors),
                             })
                             .children(self.toast.as_ref().map(|t| toast(t, &colors, cx))),
@@ -67,7 +69,8 @@ impl Render for MainWindow {
                     .child(
                         self.edge(Panel::Left, &colors, cx)
                             .left(px(layout.left - 4.)),
-                    ),
+                    )
+                    .children(self.large(&colors, cx)),
             )
     }
 }

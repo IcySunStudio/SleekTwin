@@ -177,8 +177,9 @@ fn is_recycle_bin(path: &Path) -> bool {
         || path.ends_with(".local/share/Trash")
 }
 
+/// Reading such a file would download it.
 #[cfg(windows)]
-fn is_online_only(metadata: &Metadata) -> bool {
+pub fn is_online_only(metadata: &Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
@@ -190,7 +191,7 @@ fn is_online_only(metadata: &Metadata) -> bool {
 }
 
 #[cfg(not(windows))]
-fn is_online_only(_: &Metadata) -> bool {
+pub fn is_online_only(_: &Metadata) -> bool {
     false
 }
 

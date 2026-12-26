@@ -14,6 +14,7 @@ use super::button;
 use super::folders::{icon, small};
 use super::rows::{date, file_icon};
 use crate::colors::{Colors, FOLDER};
+use crate::preview::{Picture, Preview};
 use crate::results::{Item, place};
 use crate::session::{Side, name};
 use crate::window::MainWindow;
@@ -26,9 +27,15 @@ impl MainWindow {
     pub fn details(
         &self,
         width: f32,
+        window: &Window,
         colors: &Colors,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        // Without the line and the margins.
+        let room = width - 33.;
+        let picture = self
+            .selected
+            .and_then(|item| self.picture(item, room, window, colors, cx));
         let content = self
             .selected
             .and_then(|item| self.item_details(item, colors, cx));
@@ -45,6 +52,7 @@ impl MainWindow {
                     .flex()
                     .flex_col()
                     .gap(px(16.))
+                    .children(picture)
                     .children(content.into_iter().flatten())
                     .overflow_y_scrollbar(),
             )
@@ -99,9 +107,17 @@ impl MainWindow {
                     note_color = colors.red_ink;
                 }
                 let kind = path.extension().map(|e| e.to_string_lossy().to_uppercase());
-                let kind = kind.map_or("File".into(), |kind| format!("{kind} file"));
-                let picture = file_icon(colors).size(px(24.)).into_any_element();
-                (picture, format!("{kind}, {}", size(file.size)))
+                let mut kind = kind.map_or("File".into(), |kind| format!("{kind} file"));
+                kind += &format!(", {}", size(file.size));
+                if let Preview::Ready(Picture {
+                    size: Some((width, height)),
+                    ..
+                }) = self.previews.get(path)
+                {
+                    kind += &format!(", {width} × {height}");
+                }
+                let picture = file_icon(path, colors).size(px(24.)).into_any_element();
+                (picture, kind)
             }
         };
         let title = div()

@@ -2,10 +2,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod colors;
+mod kind;
 mod panels;
+mod preview;
 mod results;
 mod session;
 mod store;
+mod thumbnail;
 mod time_left;
 mod views;
 mod window;

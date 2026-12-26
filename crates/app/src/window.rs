@@ -16,6 +16,7 @@ use sleektwin_core::{Error, Options, Phase, Progress, Rule, check};
 
 use crate::colors;
 use crate::panels::{Layout, Panel, Widths};
+use crate::preview::Previews;
 use crate::results::{Filter, Item, Results, Row, Sort, View};
 use crate::session::{Effect, How, Place, Session, Side, name};
 use crate::store::{Settings, Store};
@@ -45,6 +46,9 @@ pub struct MainWindow {
     pub list: UniformListScrollHandle,
     /// The file with the whole list of its copies on screen.
     pub all_copies_of: Option<Item>,
+    pub previews: Previews,
+    /// The selected file is shown in large, over everything else.
+    pub is_large: bool,
     pub widths: Widths,
     pub resizing: Option<Resizing>,
     /// The folders opened without any filter, while there is one.
@@ -147,6 +151,8 @@ impl MainWindow {
             focus,
             list: UniformListScrollHandle::new(),
             all_copies_of: None,
+            previews: Previews::default(),
+            is_large: false,
             widths,
             resizing: None,
             opened: HashMap::new(),
@@ -446,6 +452,7 @@ impl MainWindow {
         });
         self.problem = None;
         self.toast = None;
+        self.previews.clear(cx);
         self.refresh(cx);
     }
 
@@ -621,11 +628,14 @@ impl MainWindow {
         if modifiers.secondary(cx) && key.key == "z" {
             return self.undo(cx);
         }
-        if modifiers.secondary(cx) && key.key == "f" {
+        if modifiers.secondary(cx) && key.key == "f" && !self.is_large {
             return self.name.update(cx, |name, cx| name.focus(window, cx));
         }
         if key.key == "f5" {
             return self.start_scan(cx);
+        }
+        if self.is_large {
+            return self.press_in_large(key, cx);
         }
         let is_typing = self.name.focus_handle(cx).is_focused(window);
         if is_typing && key.key == "escape" {
@@ -660,6 +670,7 @@ impl MainWindow {
             },
             // A button has its own use of this key.
             "enter" if self.focus.is_focused(window) => return self.activate(item, is_open, cx),
+            "space" if self.focus.is_focused(window) => return self.show_large(window, cx),
             "i" => return self.ignore(item, cx),
             _ => return,
         };
@@ -679,6 +690,83 @@ impl MainWindow {
                 }
             }
         }
+    }
+
+    // The pictures.
+
+    pub fn show_large(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Item::File(_)) = self.selected {
+            self.is_large = true;
+            self.focus.focus(window, cx);
+            cx.notify();
+        }
+    }
+
+    pub fn close_large(&mut self, cx: &mut Context<Self>) {
+        self.is_large = false;
+        self.show_selected();
+        cx.notify();
+    }
+
+    fn press_in_large(&mut self, key: &Keystroke, cx: &mut Context<Self>) {
+        let Some(item) = self.selected.filter(|_| !key.modifiers.modified()) else {
+            return;
+        };
+        match &key.key[..] {
+            "space" | "escape" => self.close_large(cx),
+            "left" | "up" => self.step(false, cx),
+            "right" | "down" => self.step(true, cx),
+            "enter" => self.activate(item, false, cx),
+            "i" => self.ignore(item, cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    /// Goes to the next file on screen, or to the one before. Folders have nothing to show.
+    pub fn step(&mut self, is_forward: bool, cx: &mut Context<Self>) {
+        let [before, after] = self.files_around();
+        if let Some(file) = if is_forward { after } else { before } {
+            self.select(file, cx);
+        }
+    }
+
+    pub fn files_around(&self) -> [Option<Item>; 2] {
+        let Some(place) = self.position() else {
+            return [None, None];
+        };
+        let is_file = |item: &Item| matches!(item, Item::File(_));
+        let mut before = self.rows[..place].iter().rev().map(|row| row.item);
+        let mut after = self.rows[place + 1..].iter().map(|row| row.item);
+        [before.find(is_file), after.find(is_file)]
+    }
+
+    /// Reads what is on screen, then what the next key would show.
+    fn read_pictures(&mut self, with_details: bool, cx: &mut Context<Self>) {
+        let mut items = Vec::new();
+        if with_details || self.is_large {
+            items.extend(self.selected);
+        }
+        if self.is_large {
+            let [before, after] = self.files_around();
+            items.extend(after.into_iter().chain(before));
+        }
+        let files = items
+            .into_iter()
+            .filter(|item| matches!(item, Item::File(_)));
+        let files = files.filter_map(|item| {
+            let path = self.path_of(item)?;
+            let shown = self.session.shown(&path);
+            Some((path, shown))
+        });
+        let files = files.collect();
+        self.previews.want(files, cx);
+    }
+
+    /// Before each drawing.
+    pub fn prepare(&mut self, layout: Layout, cx: &mut Context<Self>) {
+        self.is_large &= matches!(self.selected, Some(Item::File(_))) && self.results.is_some();
+        self.read_pictures(layout.right.is_some(), cx);
     }
 
     // The two sides.

@@ -6801,12 +6801,15 @@ version = "0.1.0"
 dependencies = [
  "gpui-kit",
  "ico",
+ "image",
  "jiff 1.1.1",
+ "md-5",
  "resvg",
  "serde",
  "serde_json",
  "sleektwin-core",
  "tempfile",
+ "windows 0.62.2",
  "winresource",
 ]
 

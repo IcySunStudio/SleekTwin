@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::test::TestWindowExt;
@@ -12,6 +13,7 @@ use gpui_kit::{
 };
 use tempfile::TempDir;
 
+use crate::preview::Preview;
 use crate::results::{Filter, Item};
 use crate::session::{Side, name};
 use crate::store::Store;
@@ -180,6 +182,29 @@ impl App<'_> {
     fn selected(&mut self) -> String {
         self.read(|w| w.selected.and_then(|item| w.path_of(item)))
             .map_or(String::new(), |path| name(&path))
+    }
+
+    fn wait(&mut self, milliseconds: u64) {
+        // The window asks for its pictures when it is drawn.
+        self.cx.update(|window, cx| window.render_frame(cx));
+        let time = Duration::from_millis(milliseconds);
+        self.cx.executor().advance_clock(time);
+        self.cx.run_until_parked();
+    }
+
+    /// Its size, or why there is none.
+    fn picture(&mut self) -> String {
+        self.read(|w| {
+            let path = w.path_of(w.selected.unwrap()).unwrap();
+            match w.previews.get(&path) {
+                Preview::Ready(picture) => {
+                    let (width, height) = picture.size.unwrap();
+                    format!("{width} x {height}")
+                }
+                Preview::Nothing => "none".into(),
+                Preview::Reading { .. } => "reading".into(),
+            }
+        })
     }
 
     fn toast(&mut self) -> String {
@@ -476,7 +501,8 @@ fn light_and_dark(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_other_copies_of_a_file(cx: &mut TestAppContext) {
     let mut app = App::open(cx);
-    app.cx.simulate_resize(size(px(1440.), px(860.)));
+    // High enough to click everything without scrolling.
+    app.cx.simulate_resize(size(px(1440.), px(1200.)));
     for i in 0..6 {
         fs::write(app.path("Photos").join(format!("copy {i}.jpg")), "sorted").unwrap();
     }
@@ -496,6 +522,86 @@ fn the_other_copies_of_a_file(cx: &mut TestAppContext) {
     // Only for this file.
     app.press("up");
     assert!(app.shows("show-all-copies"));
+}
+
+/// One key per file, from the first missing photo to the last.
+#[gpui_kit::test]
+fn go_through_the_pictures_in_large(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    let photo = image::RgbImage::new(40, 30);
+    let path = app.path("Phone/Camera/a.jpg");
+    photo
+        .save_with_format(path, image::ImageFormat::Png)
+        .unwrap();
+    app.drop_on("cleanup", &["Phone"]);
+    app.drop_on("reference", &["Photos"]);
+    app.click("scan");
+    // A folder has no picture.
+    assert!(!app.shows("picture"));
+    app.press("space");
+    assert!(!app.shows("large"));
+
+    app.click("filter-missing");
+    app.click("as-list");
+    assert_eq!(
+        (app.selected(), app.picture()),
+        ("a.jpg".into(), "reading".into())
+    );
+    app.wait(100);
+    assert_eq!(app.picture(), "40 x 30");
+    app.press("down");
+    app.wait(50);
+    app.press("up");
+    app.press("down");
+    app.wait(50);
+    assert_eq!(app.picture(), "reading");
+    app.wait(50);
+    assert_eq!(app.picture(), "none");
+
+    app.click("picture");
+    assert!(app.shows("large"));
+    app.press("right");
+    assert_eq!(app.selected(), "b.jpg");
+    app.click("previous-file");
+    assert_eq!(
+        (app.selected(), app.picture()),
+        ("a.jpg".into(), "40 x 30".into())
+    );
+    app.press("i");
+    assert_eq!(app.toast(), "a.jpg is ignored for now.");
+    assert_eq!(app.selected(), "b.jpg");
+    assert!(app.shows("large"));
+    app.press("secondary-z");
+    assert_eq!(app.selected(), "a.jpg");
+    app.press("escape");
+    assert!(!app.shows("large"));
+    app.press("space");
+    // Nothing is left to show after the last one.
+    app.press("i");
+    app.press("i");
+    assert!(!app.shows("large"));
+    assert!(app.rows().is_empty());
+}
+
+#[gpui_kit::test]
+fn a_new_scan_reads_the_pictures_again(cx: &mut TestAppContext) {
+    let mut app = App::with_results(cx);
+    app.click("filter-missing");
+    app.click("as-list");
+    app.wait(100);
+    assert_eq!(app.picture(), "none");
+    let photo = image::RgbImage::new(4, 3);
+    let path = app.path("Phone/Camera/a.jpg");
+    photo
+        .save_with_format(path, image::ImageFormat::Png)
+        .unwrap();
+    app.press("f5");
+    assert_eq!(
+        (app.selected(), app.picture()),
+        ("a.jpg".into(), "reading".into())
+    );
+    app.wait(100);
+    assert_eq!(app.picture(), "4 x 3");
 }
 
 #[gpui_kit::test]

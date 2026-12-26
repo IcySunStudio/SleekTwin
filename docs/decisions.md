@@ -248,12 +248,27 @@ The [mockup](mockup) is the model.
 | `F5` | Scan |
 | Arrows | Go through the rows, open or close a folder |
 | `Enter`, or double click | Open the file, or the folder of the tree |
+| `Space` | Show the file in large, or go back |
 | `I` | Ignore for now, and go to the next one |
 | `Ctrl+Z` | Undo |
 | `Ctrl+F` | Filter by name |
 
-- The type of a file is only for display. It comes from the extension, then from the first bytes.
 - Dark mode follows the system. The button at the top changes it, and it is remembered.
+
+### Pictures
+
+- The details of a file start with its picture, entire and the right way up. Its place always has the
+  same size, so that nothing moves from one file to the next.
+- In large, the arrows go through the files on screen, and `I` ignores one for now. This is a quick way to
+  decide what to do with the missing photos.
+- The app reads the usual formats itself: JPEG, PNG, WebP, GIF, TIFF and BMP. For the others, such as
+  videos and HEIC, it shows the picture that the file explorer has. On Windows, it asks for it. On Linux,
+  it can only use those that already exist.
+- Videos are not played. `Open video` opens the usual player.
+- A file that is only online shows no picture, because reading it would download it.
+- There is one icon for photos, videos, audio, documents, archives, and everything else. They are gray:
+  the colors already mean Cleanup, Reference and the answers.
+- The type of a file is only for display, and never changes an answer. It comes from the extension.
 
 ## Technology
 
