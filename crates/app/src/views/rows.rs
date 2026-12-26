@@ -17,22 +17,21 @@ use sleektwin_core::text::{number, several, size};
 use super::button;
 use super::folders::{icon, small};
 use crate::colors::{Colors, FOLDER, TREE};
+use crate::panels::{Layout, Panel};
 use crate::results::{Filter, Item, Row, Sort, before, place};
 use crate::session::{Side, name};
 use crate::window::MainWindow;
 
 /// Every row has the same height, so that only those on the screen are drawn.
 const ROW: Pixels = px(48.);
-/// The width that the window needs to show the dates, and the details of the selected row.
-const WITH_DATES: Pixels = px(1300.);
-const WITH_DETAILS: Pixels = px(1240.);
 
 impl MainWindow {
-    pub fn results(&self, width: Pixels, colors: &Colors, cx: &mut Context<Self>) -> AnyElement {
-        let with_date = width >= WITH_DATES;
+    pub fn results(&self, layout: Layout, colors: &Colors, cx: &mut Context<Self>) -> AnyElement {
+        let with_date = layout.with_dates;
         div()
             .flex_1()
             .min_h_0()
+            .relative()
             .flex()
             .child(
                 div()
@@ -46,8 +45,10 @@ impl MainWindow {
                     .child(self.rows(with_date, colors, cx))
                     .child(self.footer(colors)),
             )
-            .when(width >= WITH_DETAILS, |this| {
-                this.child(self.details(colors, cx))
+            .when_some(layout.right, |this, width| {
+                let edge = self.edge(Panel::Right, colors, cx);
+                this.child(self.details(width, colors, cx))
+                    .child(edge.right(px(width - 4.)))
             })
             .into_any_element()
     }
@@ -297,7 +298,14 @@ impl MainWindow {
                         Item::File(_) => file_icon(colors).into_any_element(),
                     }),
             )
-            .child(two_lines(prefix, name(path), note, String::new(), colors));
+            .child(two_lines(
+                prefix,
+                name(path),
+                String::new(),
+                note,
+                String::new(),
+                colors,
+            ));
         let sign = div()
             .text_size(px(16.))
             .text_center()
@@ -314,8 +322,22 @@ impl MainWindow {
                 .truncate()
                 .child(twin.note)
                 .into_any_element(),
-            false => two_lines(twin.before, twin.name, twin.note, twin.differs, colors)
-                .into_any_element(),
+            false => {
+                let more = match twin.others {
+                    0 => String::new(),
+                    1 => "+1 copy".into(),
+                    n => format!("+{} copies", number(n as u64)),
+                };
+                two_lines(
+                    twin.before,
+                    twin.name,
+                    more,
+                    twin.note,
+                    twin.differs,
+                    colors,
+                )
+                .into_any_element()
+            }
         };
         let pill = div().flex().child(
             div()
@@ -469,10 +491,11 @@ fn cells(with_date: bool, cells: [AnyElement; 6]) -> impl IntoElement {
         .child(fixed(140.).child(status))
 }
 
-/// A name, with the start of its path before it, and a note under it.
+/// A name, with the start of its path before it, something to add after it, and a note under it.
 fn two_lines(
     before: String,
     name: String,
+    more: String,
     note: String,
     warning: String,
     colors: &Colors,
@@ -494,22 +517,36 @@ fn two_lines(
         .child(
             div()
                 .flex()
+                .gap(px(6.))
                 .child(
-                    // Without enough room, the name stays and this goes.
                     div()
                         .min_w_0()
-                        .text_color(colors.muted)
-                        .truncate()
-                        .child(before),
+                        .flex()
+                        .child(
+                            // Without enough room, the name stays and this goes.
+                            div()
+                                .min_w_0()
+                                .text_color(colors.muted)
+                                .truncate()
+                                .child(before),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .max_w_full()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .truncate()
+                                .child(name),
+                        ),
                 )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .max_w_full()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .truncate()
-                        .child(name),
-                ),
+                .when(!more.is_empty(), |this| {
+                    this.child(
+                        small(colors)
+                            .flex_shrink_0()
+                            .line_height(px(18.))
+                            .child(more),
+                    )
+                }),
         )
         .when(!second.is_empty(), |this| {
             this.child(
