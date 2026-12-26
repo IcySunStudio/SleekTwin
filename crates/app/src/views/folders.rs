@@ -416,14 +416,32 @@ impl MainWindow {
         let ready = self.can_scan() && self.scan.is_none();
         let waits = ready && self.results.is_none();
         let note = match (&self.last_scan, &self.results) {
-            (Some(time), Some(_)) => {
+            (_, Some(_)) if self.scan.is_some() => "The results are already usable".into(),
+            (Some(time), Some(results)) => {
                 let is_today = time.date() == jiff::ZonedDateTime::now().date();
                 let day = if is_today { "today" } else { "%b %-d" };
-                time.strftime(&format!("Last scan {day} at %H:%M"))
-                    .to_string()
+                let what = match results.totals().unread {
+                    0 => "Last scan",
+                    _ => "Stopped",
+                };
+                time.strftime(&format!("{what} {day} at %H:%M")).to_string()
             }
             _ => String::new(),
         };
+        // Always at the same place, to start and to stop.
+        let stop = self.scan.is_some().then(|| {
+            button("stop", "Stop")
+                .outline()
+                .w_full()
+                .h(px(38.))
+                .tooltip("What is already known stays")
+                .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                    // The second click of a double click on `Scan`.
+                    if event.click_count() < 2 {
+                        this.stop_scan(cx);
+                    }
+                }))
+        });
         div()
             .flex_shrink_0()
             .p(px(16.))
@@ -431,7 +449,7 @@ impl MainWindow {
             .flex_col()
             .items_center()
             .gap(px(8.))
-            .child(
+            .child(stop.unwrap_or_else(|| {
                 button("scan", label)
                     .map(|this| {
                         if waits {
@@ -444,8 +462,8 @@ impl MainWindow {
                     .h(px(38.))
                     .disabled(!ready)
                     .tooltip("F5")
-                    .on_click(cx.listener(|this, _, _, cx| this.start_scan(cx))),
-            )
+                    .on_click(cx.listener(|this, _, _, cx| this.start_scan(cx)))
+            }))
             .child(small(colors).h(px(18.)).child(note))
     }
 }
