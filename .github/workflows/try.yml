@@ -24,10 +24,10 @@ jobs:
       - if: ${{ !cancelled() }}
         run: .github/scripts/try-windows.ps1 target/release/sleektwin.exe
       - if: ${{ !cancelled() }}
-        run: Compress-Archive -Force -Path window.png, try-*.png -DestinationPath pictures.zip
-      - if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          path: pictures.zip
-          archive: false
-          retention-days: 3
+        run: |
+          foreach ($picture in Get-Item window.png, try-*.png) {
+            $text = [Convert]::ToBase64String([IO.File]::ReadAllBytes($picture.FullName))
+            for ($i = 0; $i -lt $text.Length; $i += 4000) {
+              "PICTURE $($picture.Name) $($text.Substring($i, [Math]::Min(4000, $text.Length - $i)))"
+            }
+          }
