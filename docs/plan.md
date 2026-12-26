@@ -8,14 +8,16 @@ Each step is made of small pull requests. The order puts the engine first, and d
 |---|---|
 | 0. Project | Documentation, empty window, automatic checks |
 | 1. Engine, with a command line | Comparison, then the cache, then ignored files. Nothing can be deleted |
-| 2. Missing files window | Results, then preview and right-click menu, then background checking |
+| 2. Missing files window | Choosing folders and results, then preview and right-click menu, then background checking |
 | 3. Duplicates | Duplicates window, then the window for ignored folders and files |
 | 4. Actions | CSV export and copy of missing files, then deletion |
 | 5. First release | Portable app, installer, icon in the Linux menu, screenshots |
 
 ## How changes are made
 
-- One pull request per subject, and one per fix.
+- What changes on screen is first agreed on the mockup.
+- One pull request per subject, and one per fix. Documentation and mockup changes come with the code they
+  describe.
 - The title and description are in English and say what it does, how to try it, and what is not
   included. They must make sense without reading the code.
 - Checks must pass on Windows and Linux before merging. Pull requests are squashed.

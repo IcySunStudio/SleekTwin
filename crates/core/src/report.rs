@@ -87,6 +87,7 @@ impl Totals {
 #[derive(Debug)]
 pub struct Report {
     pub cleanup: Vec<PathBuf>,
+    pub reference: Vec<PathBuf>,
     /// Everything in Cleanup, sorted by path.
     pub files: Vec<FileResult>,
     /// The rules that were used, for [`Status::Ignored`].
@@ -107,6 +108,16 @@ impl Report {
         let mut totals = Totals::default();
         self.files.iter().for_each(|file| totals.add(file));
         totals
+    }
+
+    /// The Reference folders that are inside Cleanup. Deleting the whole Cleanup folder by hand would
+    /// delete them.
+    pub fn reference_in_cleanup(&self) -> impl Iterator<Item = &Path> {
+        let is_inside = |folder: &&PathBuf| self.cleanup.iter().any(|c| folder.starts_with(c));
+        self.reference
+            .iter()
+            .filter(is_inside)
+            .map(PathBuf::as_path)
     }
 
     /// The number and the size of the files of Cleanup that each rule left out.

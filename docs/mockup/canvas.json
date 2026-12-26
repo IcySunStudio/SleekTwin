@@ -65,6 +65,30 @@
       "h": 860,
       "title": "8. Ignored folders and files",
       "is_interactive": true
+    },
+    "Dropping.dc.html": {
+      "x": 0,
+      "y": 3920,
+      "w": 1360,
+      "h": 860,
+      "title": "9. Dropping a subfolder",
+      "is_interactive": true
+    },
+    "Triage.dc.html": {
+      "x": 1440,
+      "y": 3920,
+      "w": 1360,
+      "h": 860,
+      "title": "10. Going through missing files",
+      "is_interactive": true
+    },
+    "Empty.dc.html": {
+      "x": 0,
+      "y": 4900,
+      "w": 1360,
+      "h": 860,
+      "title": "11. After Start over (first launch: the same, without the message)",
+      "is_interactive": true
     }
   },
   "createdOnFiles": {
@@ -84,7 +108,10 @@
     "Dark.dc.html",
     "DarkDuplicates.dc.html",
     "Checking.dc.html",
-    "Ignored.dc.html"
+    "Ignored.dc.html",
+    "Dropping.dc.html",
+    "Triage.dc.html",
+    "Empty.dc.html"
   ],
   "pages": [],
   "title": "SleekTwin mockup"

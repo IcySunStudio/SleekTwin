@@ -272,6 +272,62 @@ fn cleanup_inside_reference_does_not_match_itself() {
     assert_eq!(report.reference_files, 1);
 }
 
+/// For example, to empty a whole drive and keep `Photos`, which is on it.
+#[test]
+fn a_reference_inside_cleanup_is_accepted_when_it_is_ignored() {
+    let disk = Disk::new();
+    disk.write("drive/old/a.jpg", "photo");
+    disk.write("drive/sorted/photos/2024/renamed.jpg", "photo");
+    disk.write("drive/sorted/photos/2024/c.jpg", "only in reference");
+    let (drive, photos) = (disk.path("drive"), disk.path("drive/sorted/photos"));
+    let run = |rule: &str| run_without(&[rule], vec![drive.clone()], vec![photos.clone()]);
+
+    let full_path = photos.display().to_string();
+    for rule in [&full_path, "photos", "sorted", "sorted/photos"] {
+        let report = run(rule).unwrap();
+        assert!(is_safe(&report, "a.jpg"), "{rule}");
+        let totals = report.totals();
+        assert_eq!((totals.files, totals.ignored), (1, 2), "{rule}");
+        let kept: Vec<_> = report.reference_in_cleanup().collect();
+        assert_eq!(kept, [photos.canonicalize().unwrap()], "{rule}");
+    }
+    // The rule has to cover the whole Reference folder, not only what is inside.
+    for rule in ["old", "2024", "*.jpg", "drive"] {
+        assert!(matches!(run(rule), Err(Error::Folder(..))), "{rule}");
+    }
+
+    disk.write("drive/old/b.jpg", "only here");
+    let report = run(&full_path).unwrap();
+    assert_eq!(status(&report, "b.jpg"), &Status::Missing);
+}
+
+#[test]
+fn a_folder_is_never_its_own_reference_even_when_ignored() {
+    let disk = Disk::new();
+    disk.write("cleanup/a.jpg", "photo");
+    let cleanup = disk.path("cleanup");
+    for rule in ["cleanup", &cleanup.display().to_string()] {
+        let result = run_without(&[rule], vec![cleanup.clone()], vec![cleanup.clone()]);
+        assert!(matches!(result, Err(Error::Folder(..))), "{rule}");
+    }
+}
+
+/// Such a folder would not be checked, and nothing would say so.
+#[test]
+fn a_chosen_folder_that_another_one_ignores_is_refused() {
+    let disk = Disk::new();
+    disk.write("phone/camera/a.jpg", "only here");
+    disk.write("photos/a.jpg", "other");
+    let (phone, camera) = (disk.path("phone"), disk.path("phone/camera"));
+    let photos = disk.path("photos");
+    let both = vec![phone, camera];
+    let result = run_without(&["camera"], both.clone(), vec![photos.clone()]);
+    assert!(matches!(result, Err(Error::Folder(..))));
+    let result = run_without(&["camera"], vec![photos.clone()], both.clone());
+    assert!(matches!(result, Err(Error::Folder(..))));
+    assert!(run_without(&["*.tmp"], both, vec![photos]).is_ok());
+}
+
 #[test]
 fn a_folder_that_does_not_exist_is_an_error() {
     let disk = Disk::new();

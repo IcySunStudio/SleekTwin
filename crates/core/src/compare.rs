@@ -11,22 +11,25 @@ use crate::{Error, Options, Progress, Rule, display_path};
 
 /// Looks in Reference for every file of Cleanup.
 pub fn check(options: &Options, progress: &Progress) -> Result<Report, Error> {
-    let cleanup = resolve(&options.cleanup)?;
-    let reference = resolve(&options.reference)?;
+    let rules: Vec<Rule> = options.ignore.iter().map(Rule::resolved).collect();
+    let cleanup = resolve(&options.cleanup, &rules)?;
+    let reference = resolve(&options.reference, &rules)?;
     // The other way round is fine: a backup kept inside the sorted folders is left out of Reference.
     for folder in &reference {
         if let Some(outer) = cleanup.iter().find(|c| folder.starts_with(c)) {
+            if is_ignored(folder, outer, &rules) {
+                continue; // Its files are listed as ignored in Cleanup, so they stay.
+            }
             let why = if folder == outer {
                 "this folder is in both Cleanup and Reference".to_string()
             } else {
                 let outer = display_path(outer);
-                format!("this Reference folder is inside {outer}, so it would be deleted with it")
+                format!("this is inside {outer} and would be deleted with it, unless it is ignored")
             };
             return Err(Error::Folder(folder.clone(), why));
         }
     }
 
-    let rules: Vec<Rule> = options.ignore.iter().map(Rule::resolved).collect();
     let ours = list(&cleanup, Side::Cleanup, &rules, progress)?;
     let side = Side::Reference { cleanup: &cleanup };
     let theirs = list(&reference, side, &rules, progress)?;
@@ -62,6 +65,7 @@ pub fn check(options: &Options, progress: &Progress) -> Result<Report, Error> {
 
     Ok(Report {
         cleanup,
+        reference,
         files,
         rules: options.ignore.clone(),
         reference_files,
@@ -73,7 +77,7 @@ pub fn check(options: &Options, progress: &Progress) -> Result<Report, Error> {
 }
 
 /// The real paths, without the folders that are inside another one of the list.
-fn resolve(folders: &[PathBuf]) -> Result<Vec<PathBuf>, Error> {
+fn resolve(folders: &[PathBuf], rules: &[Rule]) -> Result<Vec<PathBuf>, Error> {
     let mut paths = Vec::new();
     for folder in folders {
         let path = folder
@@ -87,8 +91,22 @@ fn resolve(folders: &[PathBuf]) -> Result<Vec<PathBuf>, Error> {
     paths.sort();
     paths.dedup();
     let all = paths.clone();
+    for path in &all {
+        let mut outer = all.iter().filter(|o| path != *o && path.starts_with(o));
+        if let Some(outer) = outer.find(|outer| is_ignored(path, outer, rules)) {
+            // Both were asked for: to check it, and to ignore it.
+            let why = format!("this folder is ignored in {}", display_path(outer));
+            return Err(Error::Folder(path.clone(), why));
+        }
+    }
     paths.retain(|p| !all.iter().any(|other| p != other && p.starts_with(other)));
     Ok(paths)
+}
+
+/// Whether a rule leaves out this folder, or one that contains it, when `outer` is listed.
+fn is_ignored(folder: &Path, outer: &Path, rules: &[Rule]) -> bool {
+    let mut between = folder.ancestors().take_while(|path| *path != outer);
+    between.any(|path| rules.iter().any(|rule| rule.matches(path, false)))
 }
 
 struct Search {
