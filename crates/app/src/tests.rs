@@ -219,6 +219,14 @@ fn the_window_says_what_a_drop_does_before_it_happens(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_drop_works_after_a_key(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    app.press("f5");
+    app.drop_on("cleanup", &["Phone"]);
+    assert_eq!(app.folders(Side::Cleanup), [("Phone".to_string(), vec![])]);
+}
+
+#[gpui_kit::test]
 fn go_through_the_missing_files_with_one_key(cx: &mut TestAppContext) {
     let mut app = App::with_results(cx);
     app.click("filter-missing");

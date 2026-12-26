@@ -91,14 +91,22 @@ impl MainWindow {
             .border_2()
             .border_dashed()
             .border_color(if is_dropping { line } else { colors.chrome })
-            .on_drag_move(
-                cx.listener(move |this, event: &DragMoveEvent<ExternalPaths>, _, cx| {
+            .on_drag_move(cx.listener(
+                move |this, event: &DragMoveEvent<ExternalPaths>, window, cx| {
+                    // GPUI ignores a drop when the last input is a key, and a drag from another app does
+                    // not change that. Moving the mouse does.
+                    if window.last_input_was_keyboard() {
+                        let mouse = PlatformInput::MouseMove(event.event.clone());
+                        window.defer(cx, |window, cx| {
+                            window.dispatch_event(mouse, cx);
+                        });
+                    }
                     match event.bounds.contains(&event.event.position) {
                         true => this.hover_drop(side, &event.drag(cx).clone(), cx),
                         false => this.leave_drop(side, cx),
                     }
-                }),
-            )
+                },
+            ))
             .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
                 this.drop = None;
                 this.add_folders(side, paths.paths(), crate::session::How::Drop, cx);

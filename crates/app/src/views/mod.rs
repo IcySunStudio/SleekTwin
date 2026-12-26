@@ -84,24 +84,27 @@ impl MainWindow {
                     .justify_between()
                     .child(div().font_weight(FontWeight::SEMIBOLD).child("SleekTwin"))
                     .when(!self.session.is_empty(), |this| {
-                        this.child(
-                            button("start-over", "Start over")
-                                .ghost()
-                                .icon(Icon::empty().path(START_OVER))
-                                .tooltip("Empty both lists. Your files are not touched.")
-                                .on_click(cx.listener(|this, _, _, cx| this.start_over(cx))),
-                        )
+                        let start_over = button("start-over", "Start over")
+                            .ghost()
+                            .icon(Icon::empty().path(START_OVER))
+                            .tooltip("Empty both lists. Your files are not touched.")
+                            .on_click(cx.listener(|this, _, _, cx| this.start_over(cx)));
+                        this.child(clickable().child(start_over))
                     }),
             )
             .child(
                 div().flex_1().flex().justify_end().px(px(12.)).child(
-                    Button::new("colors")
-                        .ghost()
-                        .icon(icon)
-                        .small()
-                        .tooltip(hint)
-                        .accessibility_label(hint)
-                        .on_click(cx.listener(|this, _, window, cx| this.flip_colors(window, cx))),
+                    clickable().child(
+                        Button::new("colors")
+                            .ghost()
+                            .icon(icon)
+                            .small()
+                            .tooltip(hint)
+                            .accessibility_label(hint)
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.flip_colors(window, cx)),
+                            ),
+                    ),
                 ),
             )
     }
@@ -201,6 +204,12 @@ impl MainWindow {
             colors,
         )
     }
+}
+
+/// Around a button of the title bar. On Windows, everything else there moves the window, and takes the
+/// clicks for that.
+fn clickable() -> Div {
+    div().occlude()
 }
 
 struct Step {
