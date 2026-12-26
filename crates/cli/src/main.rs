@@ -6,6 +6,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
+use sleektwin_core::text::{files, number, several, size};
 use sleektwin_core::{
     Answer, FileResult, Options, Phase, Progress, Report, Rule, Status, Totals, cache_folder,
     check, display_path,
@@ -177,7 +178,7 @@ fn print(out: &mut impl Write, report: &Report, all: bool) -> io::Result<()> {
     }
     writeln!(out)?;
     writeln!(out, "Cleanup    {}", contents(&totals))?;
-    writeln!(out, "Reference  {}", files(report.reference_files))?;
+    writeln!(out, "Reference  {}", files(report.reference_files()))?;
     writeln!(out, "Read       {}", read(report))?;
 
     // When everything is safe, the first line already says it.
@@ -310,44 +311,6 @@ fn read(report: &Report) -> String {
             "{now}, and {} already known from an earlier check",
             size(cached)
         ),
-    }
-}
-
-fn files(count: usize) -> String {
-    several(count, "file")
-}
-
-fn several(count: usize, what: &str) -> String {
-    let s = if count == 1 { "" } else { "s" };
-    format!("{} {what}{s}", number(count as u64))
-}
-
-fn number(n: u64) -> String {
-    let digits = n.to_string();
-    let mut out = String::new();
-    for (i, digit) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(digit);
-    }
-    out
-}
-
-fn size(bytes: u64) -> String {
-    let mut value = bytes as f64;
-    let mut unit = "bytes";
-    for larger in ["KB", "MB", "GB", "TB"] {
-        if value < 1000.0 {
-            break;
-        }
-        value /= 1000.0;
-        unit = larger;
-    }
-    if unit == "bytes" {
-        format!("{bytes} {unit}")
-    } else {
-        format!("{value:.1} {unit}")
     }
 }
 

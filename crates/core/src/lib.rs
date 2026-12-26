@@ -7,18 +7,20 @@
 
 mod cache;
 mod compare;
+mod folders;
 mod identity;
 mod ignore;
 mod list;
 mod read;
 mod report;
+pub mod text;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering::Relaxed};
 
-pub use cache::cache_folder;
 pub use compare::check;
+pub use folders::{cache_folder, create_private, settings_folder};
 pub use ignore::Rule;
 pub use list::Problem;
 pub use report::{Answer, FileResult, Report, Status, Totals};

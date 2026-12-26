@@ -14,6 +14,8 @@ pub struct Rule {
     names: Vec<String>,
     /// Only this very path. Otherwise, any path that ends with these names.
     exact: bool,
+    /// `*` and `?` are ordinary characters, as Linux allows in a name.
+    literal: bool,
     /// Made by the system, so it has no content to lose. Says which system.
     leftover: Option<&'static str>,
 }
@@ -51,8 +53,20 @@ impl Rule {
             text: text.to_string(),
             names,
             exact: from_the_top || drive > 0,
+            literal: false,
             leftover: None,
         })
+    }
+
+    /// Only this file, or this folder and what is inside. The path must be the real one.
+    pub fn path(path: &Path) -> Rule {
+        Rule {
+            text: display_path(path),
+            names: names(path),
+            exact: true,
+            literal: true,
+            leftover: None,
+        }
     }
 
     /// The files that systems leave in folders by themselves.
@@ -61,6 +75,7 @@ impl Rule {
             text: name.to_string(),
             names: vec![name.to_string()],
             exact: false,
+            literal: false,
             leftover: Some(system),
         };
         vec![
@@ -83,7 +98,7 @@ impl Rule {
     /// The same rule with the real path, for example when a network drive has a letter.
     pub(crate) fn resolved(&self) -> Rule {
         let mut rule = self.clone();
-        if self.exact {
+        if self.exact && !self.literal {
             // A pattern is not a real path, only what comes before it is.
             let is_pattern = |name: &String| name.contains(['*', '?']);
             let fixed = self.names.iter().take_while(|n| !is_pattern(n)).count();
@@ -120,6 +135,9 @@ impl Rule {
             return false;
         };
         let mut pairs = self.names.iter().zip(&names[before..]);
+        if self.literal {
+            return before == 0 && pairs.all(|(a, b)| a == b);
+        }
         (before == 0 || !self.exact) && pairs.all(|(pattern, name)| fits(pattern, name, any_case))
     }
 }
@@ -227,6 +245,19 @@ mod tests {
             assert!(ignores("//nas/photos/old", r"\\?\UNC\nas\photos\old"));
             assert!(!ignores(r"\\nas\photos\old", r"\\?\E:\nas\photos\old"));
         }
+    }
+
+    #[test]
+    fn a_path_from_the_window_is_not_a_pattern() {
+        let (there, other) = match cfg!(windows) {
+            true => (r"\\?\E:\Old\[a] 1", r"\\?\E:\Old\[a] 12"),
+            false => ("/mnt/what?/*", "/mnt/what1/any"),
+        };
+        let rule = Rule::path(Path::new(there));
+        assert!(
+            rule.matches(Path::new(there), true) && rule.resolved().matches(Path::new(there), true)
+        );
+        assert!(!rule.matches(Path::new(other), true));
     }
 
     #[test]

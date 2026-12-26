@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash as Key;
 use std::path::{Path, PathBuf};
@@ -33,7 +34,11 @@ pub fn check(options: &Options, progress: &Progress) -> Result<Report, Error> {
     let ours = list(&cleanup, Side::Cleanup, &rules, progress)?;
     let side = Side::Reference { cleanup: &cleanup };
     let theirs = list(&reference, side, &rules, progress)?;
-    let reference_files = theirs.files.len();
+    let reference_totals = reference.iter().map(|folder| {
+        let inside = theirs.files.iter().filter(|f| f.path.starts_with(folder));
+        inside.fold((0, 0), |(files, bytes), f| (files + 1, bytes + f.size))
+    });
+    let reference_totals = reference_totals.collect();
     let mut cache = Cache::open(options.cache.as_deref());
     let there = ours.files.iter().chain(&theirs.files);
     cache.forget_all_but(
@@ -46,16 +51,19 @@ pub fn check(options: &Options, progress: &Progress) -> Result<Report, Error> {
     files.extend(ours.files.iter().enumerate().map(|(i, file)| FileResult {
         path: file.path.clone(),
         size: file.size,
+        modified: file.modified,
         status: search.status(i, file),
     }));
     files.extend(ours.problems.into_iter().map(|problem| FileResult {
         path: problem.path,
         size: 0,
+        modified: None,
         status: Status::CantTell(problem.reason),
     }));
     files.extend(ours.ignored.into_iter().map(|ignored| FileResult {
         path: ignored.path,
         size: ignored.size,
+        modified: ignored.modified,
         status: match rules[ignored.rule].made_by() {
             Some(_) => Status::Leftover(ignored.rule),
             None => Status::Ignored(ignored.rule),
@@ -68,7 +76,7 @@ pub fn check(options: &Options, progress: &Progress) -> Result<Report, Error> {
         reference,
         files,
         rules: options.ignore.clone(),
-        reference_files,
+        reference_totals,
         reference_problems: search.problems,
         bytes_read: search.bytes_read,
         bytes_cached: search.bytes_cached,
@@ -204,7 +212,17 @@ impl Search {
         };
         let copies = self.copies.get(&(file.size, content.hash));
         let copies = copies.map_or(&[][..], Vec::as_slice);
-        if let Some((path, _)) = copies.iter().find(|(path, theirs)| !same(path, theirs)) {
+        // Any copy will do. Show one with the same name and folders if there is one, without comparing the
+        // names of thousands of identical files.
+        let others = copies.iter().filter(|(path, theirs)| !same(path, theirs));
+        let names_in_common = |path: &Path| {
+            let pairs = path.iter().rev().zip(file.path.iter().rev());
+            pairs.take_while(|(a, b)| a == b).count()
+        };
+        let closest = others
+            .take(100)
+            .min_by_key(|(path, _)| Reverse(names_in_common(path)));
+        if let Some((path, _)) = closest {
             return Status::Safe(path.clone());
         }
         if let Some((path, _)) = copies.first() {
