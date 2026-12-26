@@ -353,10 +353,13 @@ mod tests {
             assert!(read(&folder, name).is_some(), "{name}");
         }
         let photo = fs::read(folder.path().join("a.jpg")).unwrap();
-        fs::write(folder.path().join("cut.png"), &photo[..photo.len() / 2]).unwrap();
+        let cut = folder.path().join("cut.png");
+        fs::write(&cut, &photo[..photo.len() / 2]).unwrap();
+        // Windows still gives a picture of it.
+        assert!(decode(&cut).is_none());
         fs::write(folder.path().join("text.jpg"), "not a photo").unwrap();
         fs::write(folder.path().join("empty.jpg"), "").unwrap();
-        for name in ["cut.png", "text.jpg", "empty.jpg", "gone.jpg", "."] {
+        for name in ["text.jpg", "empty.jpg", "gone.jpg", "."] {
             assert!(read(&folder, name).is_none(), "{name}");
         }
     }

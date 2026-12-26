@@ -501,7 +501,8 @@ fn light_and_dark(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_other_copies_of_a_file(cx: &mut TestAppContext) {
     let mut app = App::open(cx);
-    app.cx.simulate_resize(size(px(1440.), px(860.)));
+    // High enough to click everything without scrolling.
+    app.cx.simulate_resize(size(px(1440.), px(1200.)));
     for i in 0..6 {
         fs::write(app.path("Photos").join(format!("copy {i}.jpg")), "sorted").unwrap();
     }
