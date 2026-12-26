@@ -55,8 +55,8 @@
 <button onClick="{{openPanel}}" style="align-self:flex-start;font:inherit;font-size:12px;padding:2px 0;border:0;background:none;color:var(--blInk);text-decoration:underline;text-underline-offset:3px">{{ignNote}}</button>
 <div style="{{hint}}">3 system leftovers, nothing to lose</div></sc-if>
 <div style="flex:1"></div>
-<div style="display:flex;gap:8px"><button onClick="{{rescan}}" disabled="{{empty}}" style="{{btn}};flex:1;font-weight:600;padding:10px 0;border-radius:8px;opacity:{{scanFade}}">{{scanLabel}}</button></div>
-<div style="{{hint}};text-align:center">{{scanNote}}</div>
+<button onClick="{{rescan}}" disabled="{{empty}}" style="{{btn}};font-weight:600;padding:10px 0;border-radius:8px;opacity:{{scanFade}};display:flex;justify-content:center;gap:8px"><sc-if value="{{scanIcon}}"><svg aria-hidden="true" width="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="{{scanIcon}}"/></svg></sc-if>{{scanLabel}}</button>
+<div style="{{hint}};text-align:center;height:18px">{{scanNote}}</div>
 </div>
 
 <div style="{{body}};{{col}};background:var(--card);border-top-left-radius:12px;overflow:hidden">
@@ -71,7 +71,7 @@
 <div style="color:var(--mut)">{{subline}}</div>
 </div>
 </div>
-<sc-if value="{{scanning}}"><div role="progressbar" aria-label="Scan" aria-valuenow="{{checkPct}}" style="flex-shrink:0;height:8px;background:var(--seg)"><div style="height:8px;width:{{checkW}};background:var(--bl)"></div></div></sc-if>
+<sc-if value="{{checking}}"><div role="progressbar" aria-label="Scan" aria-valuenow="{{checkPct}}" style="flex-shrink:0;height:8px;background:var(--seg)"><div style="height:8px;width:{{checkW}};background:{{checkInk}}"></div></div></sc-if>
 
 <sc-if value="{{empty}}"><div style="{{row}};flex:1;justify-content:center;border-top:1px solid var(--line)"><div style="{{col}};width:460px;padding-bottom:60px;gap:22px">
 <div style="font-size:22px;font-weight:600">Can I delete this folder?</div>
@@ -530,16 +530,16 @@ class Component extends DCLogic {
   { title: 'Always ignored.', hint: 'In every folder, from now on.', rows: mine.map((m) => ({ ...lock(m.name, ''), why: RULE[kindOfRule(m.name)] + (m.n === null ? ', from the next scan' : ''), n: m.n === null ? '' : files(m.n), nInk: 'var(--ink)', locked: false, mine: true, aria: 'Stop ignoring ' + m.name, remove: () => set({ mine: mine.filter((x) => x !== m) }) })) }
  ];
  return {
-  ...SHARED, ignored, panel: s.panel ?? P.startPanel ?? false, openPanel: () => set({ panel: true, menu: null }), closePanel: () => set({ panel: false }), restore: () => set({ offRules: {}, mine: MINE, chosen: undefined }), sides, dropping, ignNote: ignN ? files(ignN) + ' ignored' : 'Ignored folders and files', empty, ready: !empty, scanLabel: empty ? 'Scan' : scanning ? 'Stop' : 'Scan again', scanFade: empty ? 0.5 : 1, startOver: () => change([], false, { stale: false, toast: { text: 'Both lists were emptied. Your files are not touched.', chosen } }),
+  ...SHARED, ignored, panel: s.panel ?? P.startPanel ?? false, openPanel: () => set({ panel: true, menu: null }), closePanel: () => set({ panel: false }), restore: () => set({ offRules: {}, mine: MINE, chosen: undefined }), sides, dropping, ignNote: ignN ? files(ignN) + ' ignored' : 'Ignored folders and files', empty, ready: !empty, scanLabel: empty ? 'Scan' : scanning ? 'Pause' : checking ? 'Resume' : 'Scan again', scanIcon: empty || !checking ? '' : scanning ? 'M4.8 3.2v7.6M9.2 3.2v7.6' : 'M4.4 2.9v8.2L11 7z', scanFade: empty ? 0.5 : 1, startOver: () => change([], false, { stale: false, toast: { text: 'Both lists were emptied. Your files are not touched.', chosen } }),
   toast: s.toast ? s.toast.text ?? s.toast.name + ' is ignored for now.' : s.toast !== undefined ? '' : P.startTriage ? FILES[1].name + ' is ignored for now.' : P.startEmpty ? 'Both lists were emptied. Your files are not touched.' : '', undo: () => set({ chosen: s.toast ? s.toast.chosen : CHOSEN, toast: null }),
   draft, setDraft: (e) => set({ draft: e.target.value }), draftBad: !dv || broad, draftFade: !dv || broad ? 0.5 : 1, draftInk: broad ? RED : MUT, addDraft: () => { if (dv && !broad) set({ mine: addRule(dv), draft: '' }); },
   draftHelp: broad ? 'Too broad: this would ignore everything.' : dv ? RULE[kindOfRule(dv)] + '. Would ignore ' + hits + ' of the ' + FILES.length + ' sample files.' : 'node_modules: that name anywhere. Camera\\.thumbnails: that path anywhere. E:\\Old: only there. *.tmp: a pattern.',
-  scanning, checkPct: Math.floor(read / TOTAL * 100), checkW: (read / TOTAL * 100).toFixed(1) + '%',
-  rescan: () => { if (scanning) { clearInterval(this.timer); return set({ paused: true, lp }); } set({ stale: false, lp: checking ? lp : { ski: 0, wa: 0, cam: 0, aug: 0 }, paused: false, sel }); this.run(); }, scanNote: empty ? '' : s.stale ? 'Scan again to update the results' : scanning ? 'You can resume later' : (checking ? 'Stopped' : 'Last scan') + ' today at 21:40',
+  checking, checkPct: Math.floor(20 + read / TOTAL * 80), checkW: (20 + read / TOTAL * 80).toFixed(1) + '%', checkInk: scanning ? 'var(--bl)' : 'var(--ctl)',
+  rescan: () => { if (scanning) { clearInterval(this.timer); return set({ paused: true, lp }); } set({ stale: false, lp: checking ? lp : { ski: 0, wa: 0, cam: 0, aug: 0 }, paused: false, sel }); this.run(); }, scanNote: empty ? '' : s.stale ? 'Scan again to update the results' : checking ? '' : 'Last scan today at 21:40',
   vars: css(isDark ? DARK : LIGHT, isDark), isDark, isLight: !isDark, flip: () => set({ theme: isDark ? 'light' : 'dark' }), flipLabel: isDark ? 'Switch to light mode' : 'Switch to dark mode',
   isCmp, isDup: !isCmp, isFiles, isFolders: !isFiles, toCmp: () => set({ mode: 'cmp' }), toDup: () => set({ mode: 'dup' }), toFolders: () => set({ view: 'folders', sel }), toFiles: () => set({ view: 'files', sel }),
   cmpBg: isCmp ? on : off, dupBg: isCmp ? off : on, foldersBg: isFiles ? off : on, filesBg: isFiles ? on : off,
-  headline: empty ? 'Choose your folders' : isCmp ? sum.miss ? files(sum.miss) + (sum.miss === 1 ? ' is' : ' are') + ' not in Reference' + (scanning ? ' so far' : '') : 'Everything left is in Reference' : '8.9 GB can be freed', subline: empty ? 'Then scan to see what is safe to delete.' : scanning ? Math.floor(20 + read / TOTAL * 80) + '%, about 5 minutes left' : checking ? 'Scan stopped. ' + files(TOTAL - read) + ' were not checked.' : isCmp ? num(sum.found) + ' of ' + num(sum.n) + ' found, 1 could not be read. 8.9 GB can be freed.' : 'One copy of everything always stays.',
+  headline: empty ? 'Choose your folders' : isCmp ? sum.miss ? files(sum.miss) + (sum.miss === 1 ? ' is' : ' are') + ' not in Reference' + (checking ? ' so far' : '') : 'Everything left is in Reference' : '8.9 GB can be freed', subline: empty ? 'Then scan to see what is safe to delete.' : scanning ? Math.floor(20 + read / TOTAL * 80) + '%, about 5 minutes left' : checking ? 'Paused at ' + Math.floor(20 + read / TOTAL * 80) + '%. ' + files(TOTAL - read) + ' left to check.' : isCmp ? num(sum.found) + ' of ' + num(sum.n) + ' found, 1 could not be read. 8.9 GB can be freed.' : 'One copy of everything always stays.',
   chips: [['all', 'All', num(sum.n)], ['ok', 'Safe', num(Math.min(read, sum.found))], ['miss', 'Missing', num(sum.miss)], checking ? ['chk', busy.replace('…', ''), num(TOTAL - read)] : ['unk', 'Can’t tell', num(sum.n - sum.found - sum.miss)], ['ign', 'Ignored', num(ignN)]].map(([k, label, n]) => ({ label, n, on: flt === k, line: flt === k ? 'var(--ink)' : 'var(--line)', pick: () => set({ flt: k }) })),
   rows, groups, p, q, setQ: (e) => set({ q: e.target.value }), rule: s.rule ?? 'none', setRule,
   listNote: 'Files that exist only in Reference are not listed. ' + (isFiles ? 'Sample data, ' + FILES.length + ' files.' : 'Sample data, 4 files per folder at most.'),
