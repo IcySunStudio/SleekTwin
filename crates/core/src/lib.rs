@@ -23,7 +23,7 @@ pub use compare::check;
 pub use folders::{cache_folder, create_private, settings_folder};
 pub use ignore::Rule;
 pub use list::Problem;
-pub use report::{Answer, FileResult, Report, Status, Totals};
+pub use report::{Answer, Copies, FileResult, Report, Status, Totals};
 
 pub struct Options {
     /// The folders you would like to empty.

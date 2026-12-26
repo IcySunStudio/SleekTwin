@@ -65,6 +65,11 @@ struct FileId {
 }
 
 impl Identity {
+    /// Two paths to the same place have the same number, but it can also be a coincidence.
+    pub fn number(&self) -> Option<u64> {
+        self.id.map(|id| id.file as u64)
+    }
+
     fn is_same(&self, other: &Identity) -> bool {
         let (Some(a), Some(b)) = (self.id, other.id) else {
             return false;

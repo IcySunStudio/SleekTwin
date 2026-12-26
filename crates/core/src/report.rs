@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::ops::{AddAssign, SubAssign};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use crate::Rule;
@@ -8,8 +9,8 @@ use crate::list::Problem;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Status {
-    /// The same content is here in Reference. Both files were read in full, now or in an earlier check.
-    Safe(PathBuf),
+    /// The same content is in Reference. The files were read in full, now or in an earlier check.
+    Safe(Copies),
     /// Zero bytes: there is no content to lose.
     Empty,
     /// This content is nowhere in Reference.
@@ -35,6 +36,35 @@ pub struct FileResult {
 impl FileResult {
     pub fn totals(&self) -> Totals {
         Totals::of(&self.status, self.size)
+    }
+}
+
+/// Every place in Reference that has the content of a file. There is at least one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Copies {
+    /// Shared by all the files that have this content.
+    pub(crate) all: Arc<[PathBuf]>,
+    pub(crate) closest: usize,
+    /// Those of `all` that lead to the file itself, so they are not copies. There is almost never one.
+    pub(crate) itself: Vec<usize>,
+}
+
+impl Copies {
+    /// The copy with the path that looks most like the one of the file.
+    pub fn closest(&self) -> &Path {
+        &self.all[self.closest]
+    }
+
+    pub fn others(&self) -> impl Iterator<Item = &Path> {
+        let others = self.all.iter().enumerate();
+        others
+            .filter(|(i, _)| *i != self.closest && !self.itself.contains(i))
+            .map(|(_, path)| path.as_path())
+    }
+
+    /// How many copies there are besides the closest one.
+    pub fn count_others(&self) -> usize {
+        self.all.len() - self.itself.len() - 1
     }
 }
 

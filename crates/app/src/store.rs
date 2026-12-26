@@ -6,6 +6,7 @@ use std::{fs, io};
 use serde::{Deserialize, Serialize};
 use sleektwin_core::{cache_folder, create_private, settings_folder};
 
+use crate::panels::Widths;
 use crate::session::Session;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -13,6 +14,7 @@ use crate::session::Session;
 pub struct Settings {
     /// Follows the system when it is not set.
     pub dark: Option<bool>,
+    pub widths: Widths,
     #[serde(flatten)]
     pub session: Session,
 }
@@ -67,6 +69,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::panels::Panel;
     use crate::session::{How, Place, Side};
 
     #[test]
@@ -82,6 +85,7 @@ mod tests {
             dark: Some(true),
             ..Settings::default()
         };
+        settings.widths.resize(Panel::Right, 400., 1900.);
         let place = Place::find(folder.path()).unwrap();
         settings.session.add(Side::Cleanup, place, How::Button);
         for _ in 0..2 {

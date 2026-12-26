@@ -9,17 +9,17 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use sleektwin_core::text::{files, size};
 
-use super::{LEFT, button};
+use super::button;
 use crate::colors::{Colors, FOLDER};
 use crate::results::Filter;
 use crate::session::{Chosen, Effect, Side, name};
 use crate::window::MainWindow;
 
 impl MainWindow {
-    pub fn folders(&self, colors: &Colors, cx: &mut Context<Self>) -> impl IntoElement {
+    pub fn folders(&self, width: f32, colors: &Colors, cx: &mut Context<Self>) -> impl IntoElement {
         let is_dropping = cx.has_active_drag();
         div()
-            .w(LEFT)
+            .w(px(width))
             .flex_shrink_0()
             .flex()
             .flex_col()
