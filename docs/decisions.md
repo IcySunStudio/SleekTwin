@@ -300,6 +300,8 @@ The [mockup](mockup) is the model.
 | `Ctrl+Z` | Undo |
 | `Ctrl+F` | Filter by name |
 
+- In Duplicates, the keys go from one block to the next, and the list scrolls to show all the lines of the
+  block. If there are too many for the window, its title stays at the top.
 - Dark mode follows the system. The button at the top changes it, and it is remembered.
 
 ### Pictures

@@ -763,8 +763,12 @@ impl MainWindow {
             Mode::Missing => Vec::new(),
             Mode::Duplicates => {
                 let rows = self.rows.iter();
-                rows.map(|row| size(px(0.), views::duplicates::height(row)))
-                    .collect()
+                let heights = rows.map(|row| size(px(0.), views::duplicates::height(row)));
+                let mut heights: Vec<Size<Pixels>> = heights.collect();
+                if let Some(last) = heights.last_mut() {
+                    last.height += views::duplicates::GAP;
+                }
+                heights
             }
         });
         let is_there = |item: Item| self.rows.iter().any(|row| row.item == item);
@@ -836,6 +840,34 @@ impl MainWindow {
                 Mode::Duplicates => self.blocks.scroll_to_item(row, ScrollStrategy::Center),
             }
         }
+    }
+
+    /// Scrolls as little as possible to show this row, with the lines that say more about it.
+    fn show_block(&self, row: usize) {
+        let height = |rows: &[Size<Pixels>]| {
+            let heights = rows.iter().map(|size| size.height);
+            heights.fold(px(0.), |sum, height| sum + height)
+        };
+        let item = self.rows[row].item;
+        let lines = self.rows[row..].iter();
+        let lines = lines.take_while(|line| line.item.owner() == item).count();
+        let top = height(&self.heights[..row]);
+        let bottom = top + height(&self.heights[row..row + lines]);
+        let bottom = match self.rows[row].depth {
+            0 => bottom + views::duplicates::GAP,
+            _ => bottom,
+        };
+
+        let screen = self.blocks.bounds().size.height;
+        let offset = self.blocks.base_handle().offset();
+        let y = if top < -offset.y || bottom - top > screen {
+            -top // Without enough room for everything, the title comes first.
+        } else if bottom > screen - offset.y {
+            screen - bottom
+        } else {
+            return;
+        };
+        self.blocks.base_handle().set_offset(point(offset.x, y));
     }
 
     pub fn select(&mut self, item: Item, cx: &mut Context<Self>) {
@@ -1006,7 +1038,7 @@ impl MainWindow {
         self.selected = Some(self.rows[to].item);
         match self.mode {
             Mode::Missing => self.list.scroll_to_item(to, ScrollStrategy::Nearest),
-            Mode::Duplicates => self.blocks.scroll_to_item(to, ScrollStrategy::Nearest),
+            Mode::Duplicates => self.show_block(to),
         }
         cx.notify();
     }
