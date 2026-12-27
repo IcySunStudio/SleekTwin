@@ -173,13 +173,16 @@ impl Rule {
         if (is_leftover && !is_file) || (self.is_system() && is_file) {
             return false;
         }
-        // They come from Windows and macOS, where the case does not matter.
-        let any_case = cfg!(windows) || is_leftover;
         if let [pattern] = &self.names[..]
             && !self.exact
         {
             let name = path.file_name().unwrap_or_default();
-            return fits(pattern, &name.to_string_lossy(), any_case);
+            return fits(pattern, &name.to_string_lossy(), self.any_case());
+        }
+        // Almost always enough to say no, without cutting the whole path into names.
+        let name = path.file_name();
+        if name.is_some_and(|name| !self.may_match(&name.to_string_lossy())) {
+            return false;
         }
         let names = names(path);
         let Some(before) = names.len().checked_sub(self.names.len()) else {
@@ -189,7 +192,21 @@ impl Rule {
         if self.literal {
             return before == 0 && pairs.all(|(a, b)| a == b);
         }
+        let any_case = self.any_case();
         (before == 0 || !self.exact) && pairs.all(|(pattern, name)| fits(pattern, name, any_case))
+    }
+
+    /// Whether it could leave out a file or a folder with this name, depending on what is around it.
+    pub fn may_match(&self, name: &str) -> bool {
+        self.names.last().is_some_and(|last| match self.literal {
+            true => last == name,
+            false => fits(last, name, self.any_case()),
+        })
+    }
+
+    /// Leftovers come from Windows and macOS, where the case does not matter.
+    fn any_case(&self) -> bool {
+        cfg!(windows) || self.made_by().is_some()
     }
 }
 

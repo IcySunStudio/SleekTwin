@@ -491,7 +491,9 @@ fn every_answer_is_right_on_random_folders() {
             session.always.added.push(rule.into());
             let again = run(&session);
             check(&again, &disk, &session);
-            if results.follow(&session) {
+            let late = results.needs_check(&session);
+            assert_eq!(results.follow(&session), late.is_none());
+            if late.is_none() {
                 check(&results, &disk, &session);
                 assert_eq!(results.totals(), again.totals(), "{seed} {rule}");
                 assert_eq!(

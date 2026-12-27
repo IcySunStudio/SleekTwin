@@ -162,6 +162,12 @@ impl Always {
         self.added.iter().filter_map(|text| Rule::new(text).ok())
     }
 
+    pub fn add(&mut self, text: String) {
+        if !self.added.contains(&text) {
+            self.added.push(text);
+        }
+    }
+
     /// Whether what was left out before is still left out, and nothing else than what was added.
     fn goes_further_than(&self, before: &Always) -> bool {
         let is_known = |text: &String| self.added.contains(text);
