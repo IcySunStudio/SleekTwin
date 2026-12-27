@@ -7,7 +7,7 @@ when opened directly in a browser.
 
 | Board | File |
 |---|---|
-| 1. Missing files, tree | `Main.dc.html` |
+| 1. Missing files, tree | `Main.dc.html`, see below |
 | 2. Missing files, list | `CompareFiles.dc.html` |
 | 3. Duplicates | `Duplicates.dc.html` |
 | 4. Before deleting | `Confirm.dc.html` |
@@ -21,8 +21,9 @@ when opened directly in a browser.
 | 12. Scanning, before the first answers | `Scanning.dc.html` |
 | 13. A picture in large | `Large.dc.html` |
 
-`Main.dc.html` holds the whole interface: layout, colors, texts and behavior. The other boards show
-it in another state. `canvas.json` places the boards on the canvas.
+`Main.dc.html` holds the whole interface, and the other boards show it in another state. As it is long, it
+is kept in two parts: `Main.layout.html` (layout and colors) and `Main.logic.js` (sample data, texts and
+behavior). `python build.py` joins them. `canvas.json` places the boards on the canvas.
 
 Not drawn: the warning for synced folders, the message for drives without a Recycle Bin, keyboard
 shortcuts, and the settings page.
