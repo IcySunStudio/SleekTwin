@@ -13,7 +13,7 @@ use super::button;
 use crate::colors::{Colors, FOLDER};
 use crate::results::Filter;
 use crate::session::{Chosen, Effect, Side, name};
-use crate::window::{MainWindow, ScanAction};
+use crate::window::{MainWindow, Mode, ScanAction};
 
 /// The height of what an empty side shows under its name.
 const EMPTY: Pixels = px(56.);
@@ -61,7 +61,10 @@ impl MainWindow {
             Side::Reference => (
                 "reference",
                 "add-reference",
-                "Nothing is ever deleted here.",
+                match self.mode {
+                    Mode::Missing => "Nothing is ever deleted here.",
+                    Mode::Duplicates => "Optional. Nothing is ever deleted here.",
+                },
             ),
         };
         let effects = match &self.drop {
