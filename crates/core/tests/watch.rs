@@ -32,6 +32,7 @@ impl Disk {
             reference: vec![self.path("reference")],
             ignore: Vec::new(),
             threads: 1,
+            duplicates: false,
             cache: None,
         }
     }
@@ -46,6 +47,7 @@ impl Disk {
                 first(&progress);
             }
             News::Files(files) => after.extend(files),
+            News::Twins(..) => panic!("nobody asked for them"),
         });
         let report = report.unwrap();
         let named = |place: usize| name(&report.files[place].path);

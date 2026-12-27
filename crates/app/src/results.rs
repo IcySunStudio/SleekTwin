@@ -11,19 +11,47 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use sleektwin_core::text::{files as count_files, number, several, size};
-use sleektwin_core::{Answer, End, FileResult, Report, Status, Totals};
+use sleektwin_core::{Answer, End, FileResult, News, Report, Status, Totals, Twins};
 
+use crate::duplicates::{self, Duplicates, Ground, Kind};
 use crate::session::{Session, Side, name};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Item {
     Folder(usize),
     File(usize),
+    /// Files that have copies in the same places.
+    Block(usize),
+    /// A folder of a block.
+    Inside(usize, usize),
+    /// The files that all have one content.
+    Set(usize),
+    /// One of the places of a block. The items below belong to the one above them, and cannot be selected.
+    Place(usize, usize),
+    /// How many files a block has.
+    Count(usize),
+    /// One of the files of a set.
+    Copy(usize, usize),
+}
+
+impl Item {
+    pub fn is_file(self) -> bool {
+        matches!(self, Item::File(_) | Item::Set(_))
+    }
+
+    /// The one to select, for a line that belongs to another one.
+    pub fn owner(self) -> Item {
+        match self {
+            Item::Place(block, _) | Item::Count(block) => Item::Block(block),
+            Item::Copy(set, _) => Item::Set(set),
+            _ => self,
+        }
+    }
 }
 
 pub struct Folder {
     pub path: PathBuf,
-    parent: Option<usize>,
+    pub parent: Option<usize>,
     /// Everything inside, at any level. The files are sorted by path, so they follow each other.
     files: Range<usize>,
     /// Without the files ignored since the check.
@@ -107,6 +135,7 @@ pub struct Results {
     file_order: Vec<usize>,
     folder_order: Vec<usize>,
     bytes_found: u64,
+    duplicates: Duplicates,
     copies: RefCell<HashMap<usize, Arc<Copies>>>,
     /// Only during the check.
     first_ranks: Option<Ranks>,
@@ -127,8 +156,16 @@ impl Results {
         let (folders, roots, holders) = tree(&report);
         let file_names: Vec<String> = report.files.iter().map(|f| lower_name(&f.path)).collect();
         let folder_names: Vec<String> = folders.iter().map(|f| lower_name(&f.path)).collect();
+        let ignored_since = vec![false; report.files.len()];
+        let duplicates = Duplicates::new(Ground {
+            report: &report,
+            ignored: &ignored_since,
+            folders: &folders,
+            holders: &holders,
+        });
         let mut results = Results {
-            ignored_since: vec![false; report.files.len()],
+            ignored_since,
+            duplicates,
             file_order: order(&file_names),
             folder_order: order(&folder_names),
             bytes_found: 0,
@@ -164,6 +201,7 @@ impl Results {
             files: files.collect(),
             folders: folders.collect(),
         });
+        self.duplicates.keep_order();
     }
 
     /// The folders to check to go on after a pause.
@@ -196,7 +234,46 @@ impl Results {
                 let place = files.binary_search_by(|f| f.path.as_path().cmp(path));
                 place.ok().map(Item::File)
             }
+            _ => {
+                let grounds = (self.ground(), others.ground());
+                self.duplicates.find(item, &others.duplicates, grounds)
+            }
         }
+    }
+
+    pub fn ground(&self) -> Ground<'_> {
+        Ground {
+            report: &self.report,
+            ignored: &self.ignored_since,
+            folders: &self.folders,
+            holders: &self.holders,
+        }
+    }
+
+    pub fn duplicates(&self) -> &Duplicates {
+        &self.duplicates
+    }
+
+    /// The twins of some groups, from this one on. Returns whether other rows have to be shown.
+    pub fn learn_twins(&mut self, from: usize, groups: Vec<Vec<Twins>>) -> bool {
+        self.report.learn(News::Twins(from, groups.clone()));
+        let ground = Ground {
+            report: &self.report,
+            ignored: &self.ignored_since,
+            folders: &self.folders,
+            holders: &self.holders,
+        };
+        let mut has_moved = false;
+        for (i, sets) in groups.into_iter().enumerate() {
+            has_moved |= self.duplicates.learn(ground, from + i, sets);
+        }
+        has_moved
+    }
+
+    /// Whether these results say at least as much as the ones of before a pause.
+    pub fn knows_as_much(&self, before: &Results) -> bool {
+        self.totals().unread <= before.totals().unread
+            && self.duplicates.count_sure() >= before.duplicates.count_sure()
     }
 
     /// The final answers of some files.
@@ -216,18 +293,20 @@ impl Results {
     pub fn finish(&mut self, end: End) {
         self.report.finish(end);
         self.first_ranks = None;
+        self.duplicates.end_order();
         self.paused_at = None;
     }
 
     /// The files that are still unread stay so. `done` goes from 0 to 1.
     pub fn pause(&mut self, done: f32) {
         self.first_ranks = None;
+        self.duplicates.end_order();
         self.paused_at = Some(done);
     }
 
-    /// How much was done before the pause. Nothing when all that was left is ignored since then.
+    /// How much was done before the pause.
     pub fn paused_at(&self) -> Option<f32> {
-        self.paused_at.filter(|_| self.totals().unread > 0)
+        self.paused_at
     }
 
     pub fn is_checking(&self) -> bool {
@@ -250,6 +329,15 @@ impl Results {
         match item {
             Item::Folder(folder) => &self.folders[folder].path,
             Item::File(file) => &self.report.files[file].path,
+            Item::Set(set) => {
+                // The one of Cleanup, if there is one: Reference is often on a slower drive.
+                let copies = || self.duplicates.copies(set, self.ground());
+                let ours = copies().find(|(side, ..)| *side == Side::Cleanup);
+                ours.or_else(|| copies().next())
+                    .map_or(Path::new(""), |(_, path, _)| path)
+            }
+            // They have several.
+            _ => Path::new(""),
         }
     }
 
@@ -310,12 +398,23 @@ impl Results {
                 }
             }
         }
+        let mut changed = Vec::new();
         for (file, ignored) in ignored.into_iter().enumerate() {
             if ignored != self.ignored_since[file] {
                 self.count(file, false);
                 self.ignored_since[file] = ignored;
                 self.count(file, true);
+                changed.push(file);
             }
+        }
+        if !changed.is_empty() {
+            let ground = Ground {
+                report: &self.report,
+                ignored: &self.ignored_since,
+                folders: &self.folders,
+                holders: &self.holders,
+            };
+            self.duplicates.follow(ground, &changed);
         }
         self.copies.get_mut().clear();
         true
@@ -611,6 +710,9 @@ impl Results {
     }
 
     pub fn answer(&self, item: Item) -> (Tone, String) {
+        if !matches!(item, Item::Folder(_) | Item::File(_)) {
+            return self.duplicate_answer(item);
+        }
         if self.is_kept(item) {
             return (Tone::Quiet, "In Reference".into());
         }
@@ -639,6 +741,7 @@ impl Results {
             }
             Item::File(file) if self.ignored_since[file] => &Status::Ignored(0),
             Item::File(file) => &self.report.files[file].status,
+            _ => return self.duplicate_answer(item),
         };
         let (tone, text) = match file {
             Status::Safe(_) | Status::Empty => (Tone::Safe, "✓ Safe to delete"),
@@ -653,11 +756,91 @@ impl Results {
         (tone, text.into())
     }
 
+    /// What can be done with the copies of a file.
+    fn duplicate_answer(&self, item: Item) -> (Tone, String) {
+        let (duplicates, ground) = (&self.duplicates, self.ground());
+        let waiting = match self.is_checking() {
+            true => (Tone::Quiet, "Checking…".to_string()),
+            false => (Tone::Unknown, "Not checked".into()),
+        };
+        let kept = (Tone::Kept, "Always kept".to_string());
+        // Nothing says yet which one.
+        let one = (Tone::Unknown, "Keep one".to_string());
+        let safe = |files: usize| (Tone::Safe, format!("✓ {} safe", count_files(files)));
+        match item {
+            Item::Place(block, place) => {
+                let content = duplicates.content(block, ground);
+                match (content.places.get(place), duplicates.kind(block)) {
+                    (None, _) => waiting,
+                    (Some(place), _) if place.side == Side::Reference => kept,
+                    _ if !duplicates.is_sure(block) => waiting,
+                    (_, Kind::Cleanup) => one,
+                    // The other window says the same thing of this folder.
+                    (Some(place), _) if place.is_whole() => match place.folder {
+                        Some(folder) => self.answer(Item::Folder(folder)),
+                        None => safe(place.files),
+                    },
+                    (Some(place), _) => safe(place.files),
+                }
+            }
+            Item::Inside(block, folder) => match duplicates.kind(block) {
+                Kind::Reference => kept,
+                _ if !duplicates.is_sure_inside(block, folder, ground) => waiting,
+                Kind::Cleanup => one,
+                Kind::Both => safe(duplicates.inside(block, folder, ground).files),
+            },
+            Item::Copy(set, copy) => {
+                let mut copies = duplicates.copies(set, ground);
+                match copies.nth(copy) {
+                    Some((Side::Reference, ..)) => kept,
+                    _ => self.duplicate_answer(Item::Set(set)),
+                }
+            }
+            Item::Set(set) => match duplicates.kind_of_set(set) {
+                Some(Kind::Reference) => kept,
+                Some(_) if !duplicates.set(set).is_sure => waiting,
+                Some(Kind::Cleanup) => one,
+                Some(Kind::Both) => (Tone::Safe, "✓ Safe to delete".into()),
+                None => waiting,
+            },
+            _ => (Tone::Quiet, String::new()),
+        }
+    }
+
+    pub fn duplicate_rows(&self, view: &duplicates::View, text: &str) -> Vec<Row> {
+        self.duplicates.rows(view, text, self.ground())
+    }
+
+    /// What the window for duplicates says, in a few words, then what there is to add.
+    pub fn duplicates_headline(&self) -> (String, String) {
+        let gain = self.duplicates.gain;
+        let is_paused = self.paused_at.is_some();
+        let so_far = if self.is_checking() || is_paused {
+            " so far"
+        } else {
+            ""
+        };
+        let title = match gain {
+            0 if self.duplicates.is_empty() => format!("Nothing exists more than once{so_far}"),
+            0 => format!("Nothing can be freed{so_far}"),
+            _ => format!("{} can be freed{so_far}", size(gain)),
+        };
+        let note = match self.paused_at {
+            Some(done) => format!("Paused at {}%.", (done * 100.) as u32),
+            None if self.duplicates.is_empty() => {
+                "Files are compared by content, whatever their names.".into()
+            }
+            None => "One copy of everything always stays.".into(),
+        };
+        (title, note)
+    }
+
     /// What the Reference column says. `session` gives the paths as the user knows them.
     pub fn twin(&self, item: Item, session: &Session) -> Twin {
         match item {
             Item::Folder(folder) => self.folder_twin(folder, session),
             Item::File(file) => self.file_twin(file, session),
+            _ => Twin::default(),
         }
     }
 
@@ -702,7 +885,7 @@ impl Results {
                 Status::Safe(copies) => Some(copies),
                 _ => None,
             },
-            Item::Folder(_) => None,
+            _ => None,
         };
         copies.into_iter().flat_map(|copies| copies.others())
     }
@@ -747,12 +930,13 @@ impl Results {
         };
         let note = match copies.is_same {
             true => "same structure and names".into(),
-            false => several(copies.folders, "folder"),
+            false if copies.folders == 1 => "in this folder".into(),
+            false if copies.around.is_none() => several(copies.folders, "folder"),
+            false => format!("in {}", several(copies.folders, "subfolder")),
         };
         let differs = match copies.names_differ {
             0 => String::new(),
-            1 => "1 name differs".into(),
-            n => format!("{} names differ", number(n as u64)),
+            n => format!("{} renamed", number(n as u64)),
         };
         Twin {
             sign,
@@ -774,6 +958,8 @@ pub enum Tone {
     Missing,
     Unknown,
     Quiet,
+    /// In Reference.
+    Kept,
 }
 
 /// The other side of a row.
@@ -948,7 +1134,7 @@ fn order(names: &[String]) -> Vec<usize> {
     order
 }
 
-fn compare_names(a: &str, b: &str) -> Ordering {
+pub fn compare_names(a: &str, b: &str) -> Ordering {
     let (mut left, mut right) = (a, b);
     loop {
         let numbers = (leading_number(left), leading_number(right));
@@ -1031,6 +1217,7 @@ mod tests {
                 .chain(session.rules())
                 .collect(),
             threads: 2,
+            duplicates: true,
             cache: None,
         };
         let report = check(&options, &Progress::default()).unwrap();
@@ -1044,7 +1231,7 @@ mod tests {
             let arrow = match row.item {
                 Item::File(_) => "",
                 Item::Folder(_) if row.is_open => "v ",
-                Item::Folder(_) => "> ",
+                _ => "> ",
             };
             let name = name(results.path(row.item));
             format!("{}{arrow}{name}", "  ".repeat(row.depth))
@@ -1258,7 +1445,7 @@ mod tests {
             results
                 .copies(match camera {
                     Item::Folder(folder) => folder,
-                    Item::File(_) => unreachable!(),
+                    _ => unreachable!(),
                 })
                 .folders,
             1
@@ -1321,12 +1508,12 @@ mod tests {
         assert_eq!((whatsapp.sign, &whatsapp.name[..]), ("≈", "Ski"));
         assert_eq!(
             (&whatsapp.note[..], &whatsapp.differs[..]),
-            ("1 folder", "1 name differs")
+            ("in this folder", "1 renamed")
         );
         let phone = twin("Phone");
         assert_eq!(
             (phone.sign, &phone.name[..], &phone.note[..]),
-            ("≠", "2026", "3 folders")
+            ("≠", "2026", "in 3 subfolders")
         );
         let sunset = twin("IMG_3.jpg");
         assert_eq!((sunset.sign, &sunset.name[..]), ("≈", "sunset.jpg"));
@@ -1439,6 +1626,8 @@ mod tests {
             ],
             rules: Vec::new(),
             reference_totals: Vec::new(),
+            reference_folders: Default::default(),
+            twins: Vec::new(),
             reference_problems: Vec::new(),
             bytes_read: 0,
             bytes_cached: 0,
@@ -1481,6 +1670,8 @@ mod tests {
             ],
             rules: Vec::new(),
             reference_totals: Vec::new(),
+            reference_folders: Default::default(),
+            twins: Vec::new(),
             reference_problems: Vec::new(),
             bytes_read: 0,
             bytes_cached: 0,

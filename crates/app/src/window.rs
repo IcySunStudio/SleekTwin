@@ -3,25 +3,28 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::available_parallelism;
 use std::time::{Duration, Instant};
 
-use gpui_kit::component::TitleBar;
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{TitleBar, VirtualListScrollHandle};
 use gpui_kit::*;
 use jiff::ZonedDateTime;
-use sleektwin_core::{End, Error, News, Options, Phase, Progress, Rule, Status, watch};
+use sleektwin_core::{End, Error, News, Options, Phase, Progress, Rule, Status, Twins, watch};
 
 use crate::colors;
+use crate::duplicates;
 use crate::panels::{Layout, Panel, Widths};
 use crate::preview::Previews;
 use crate::results::{Filter, Item, Results, Row, Sort, View};
 use crate::session::{Effect, How, Place, Session, Side, name};
 use crate::store::{Settings, Store};
 use crate::time_left::Speed;
+use crate::views;
 
 const TITLE: &str = "SleekTwin";
 /// How many changes can be undone.
@@ -29,7 +32,18 @@ const UNDO: usize = 100;
 /// How often a filter follows the answers of a scan. More often would be hard to read.
 const REDRAW: Duration = Duration::from_secs(1);
 
+/// The question that the window answers. One scan answers both.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    /// Is everything already in Reference?
+    #[default]
+    Missing,
+    /// What exists more than once?
+    Duplicates,
+}
+
 pub struct MainWindow {
+    pub mode: Mode,
     pub session: Session,
     /// Nothing before the first check, or when the folders have changed since.
     pub results: Option<Results>,
@@ -37,9 +51,15 @@ pub struct MainWindow {
     /// Why the last check could not be done.
     pub problem: Option<String>,
     pub last_scan: Option<ZonedDateTime>,
+    /// For the missing files. The text is for both.
     pub view: View,
+    pub duplicates: duplicates::View,
     pub rows: Vec<Row>,
+    /// Only for the duplicates: their rows do not all have the same height.
+    pub heights: Rc<Vec<Size<Pixels>>>,
     pub selected: Option<Item>,
+    /// The one of the other mode.
+    selected_there: Option<Item>,
     pub toast: Option<Toast>,
     /// What the mouse holds, and what dropping it would do.
     pub drop: Option<Dropping>,
@@ -47,6 +67,7 @@ pub struct MainWindow {
     /// The window itself, for the keyboard.
     pub focus: FocusHandle,
     pub list: UniformListScrollHandle,
+    pub blocks: VirtualListScrollHandle,
     /// The file with the whole list of its copies on screen.
     pub all_copies_of: Option<Item>,
     pub previews: Previews,
@@ -66,6 +87,8 @@ pub struct Scan {
     pub progress: Arc<Progress>,
     started: Instant,
     speed: Speed,
+    /// The speed is the one of the files that only have copies on their own side.
+    was_answered: bool,
     news: Receiver<Message>,
     /// The first answers, while those of before a pause are still on screen.
     first: Option<Box<(Session, Results)>>,
@@ -93,11 +116,18 @@ pub enum ScanAction {
 pub enum Message {
     First(Box<(Session, Results)>),
     Answers(Vec<(usize, Status)>),
+    Twins(usize, Vec<Vec<Twins>>),
 }
 
 impl Scan {
     /// Once in a while, to know the speed.
     fn measure(&mut self) {
+        if self.progress.is_answered() != self.was_answered {
+            // The count starts again.
+            self.was_answered = true;
+            self.speed = Speed::default();
+            self.started = Instant::now();
+        }
         if self.progress.phase() == Phase::Confirming {
             self.speed.add(self.started.elapsed(), self.bytes_read());
         }
@@ -168,19 +198,24 @@ impl MainWindow {
                     }
                 }),
             ],
+            mode: Mode::default(),
             session,
             results: None,
             scan: None,
             problem: None,
             last_scan: None,
             view: View::default(),
+            duplicates: duplicates::View::default(),
             rows: Vec::new(),
+            heights: Rc::default(),
             selected: None,
+            selected_there: None,
             toast: None,
             drop: None,
             name,
             focus,
             list: UniformListScrollHandle::new(),
+            blocks: VirtualListScrollHandle::new(),
             all_copies_of: None,
             previews: Previews::default(),
             is_large: false,
@@ -454,7 +489,29 @@ impl MainWindow {
     // The check.
 
     pub fn can_scan(&self) -> bool {
-        Side::BOTH.map(|side| self.session.folders(side).is_empty()) == [false, false]
+        let has_none = Side::BOTH.map(|side| self.session.folders(side).is_empty());
+        match self.mode {
+            Mode::Missing => has_none == [false, false],
+            Mode::Duplicates => has_none != [true, true],
+        }
+    }
+
+    /// The results, if they answer the question of this mode. The other one can be asked without Reference.
+    pub fn answers(&self) -> Option<&Results> {
+        let has_reference = !self.session.folders(Side::Reference).is_empty();
+        let has_answer = has_reference || self.mode == Mode::Duplicates;
+        self.results.as_ref().filter(|_| has_answer)
+    }
+
+    pub fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
+        if self.mode == mode {
+            return;
+        }
+        self.mode = mode;
+        self.is_large = false;
+        std::mem::swap(&mut self.selected, &mut self.selected_there);
+        self.refresh(cx);
+        self.show_selected();
     }
 
     /// What the button does now. It follows what is on screen.
@@ -522,6 +579,7 @@ impl MainWindow {
             progress,
             started: Instant::now(),
             speed: Speed::default(),
+            was_answered: false,
             news,
             first: None,
             has_results: false,
@@ -554,15 +612,26 @@ impl MainWindow {
                         results.learn(answers);
                     }
                     // Without a filter, the rows stay the same: only their answers change.
-                    scan.has_new_rows |= self.view.filter != Filter::All;
+                    let has_filter = self.view.filter != Filter::All;
+                    scan.has_new_rows |= has_filter && self.mode == Mode::Missing;
+                }
+                Message::Twins(from, sets) => {
+                    let results = match &mut scan.first {
+                        Some(first) => Some(&mut first.1),
+                        None => self.results.as_mut(),
+                    };
+                    if let Some(results) = results {
+                        let has_moved = results.learn_twins(from, sets);
+                        scan.has_new_rows |= has_moved && self.mode == Mode::Duplicates;
+                    }
                 }
             }
         }
         // After a pause, what was already read is found again first. Until then, the results of before say more.
         let is_reading = scan.progress.phase() == Phase::Confirming && scan.bytes_read() > 0;
-        let unread = self.results.as_ref().map(|r| r.totals().unread);
+        let before = self.results.as_ref();
         let first = scan.first.take_if(|first| {
-            is_reading || unread.is_none_or(|unread| first.1.totals().unread <= unread)
+            is_reading || before.is_none_or(|before| first.1.knows_as_much(before))
         });
         if let Some(first) = first {
             self.show_first(*first, cx);
@@ -598,14 +667,21 @@ impl MainWindow {
                 });
                 *opened = now.collect();
             }
+            let opened = self.duplicates.opened.drain();
+            let opened = opened.filter_map(|(item, is_open)| Some((find(item)?, is_open)));
+            self.duplicates.opened = opened.collect();
             self.selected = self.selected.and_then(find);
+            self.selected_there = self.selected_there.and_then(find);
             self.all_copies_of = self.all_copies_of.and_then(find);
         } else {
             self.session = session;
             self.view.opened.clear();
             self.opened.clear();
+            self.duplicates.opened.clear();
             self.selected = None;
+            self.selected_there = None;
             self.list.scroll_to_item(0, ScrollStrategy::Top);
+            self.blocks.scroll_to_item(0, ScrollStrategy::Top);
         }
         self.results = Some(results);
         // The older ones are not worth their memory any more.
@@ -676,10 +752,21 @@ impl MainWindow {
 
     /// Finds the rows again after a change of the results or of the view.
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.rows = match &self.results {
-            Some(results) => results.rows(&self.view),
-            None => Vec::new(),
+        self.rows = match (self.answers(), self.mode) {
+            (Some(results), Mode::Missing) => results.rows(&self.view),
+            (Some(results), Mode::Duplicates) => {
+                results.duplicate_rows(&self.duplicates, &self.view.name)
+            }
+            (None, _) => Vec::new(),
         };
+        self.heights = Rc::new(match self.mode {
+            Mode::Missing => Vec::new(),
+            Mode::Duplicates => {
+                let rows = self.rows.iter();
+                rows.map(|row| size(px(0.), views::duplicates::height(row)))
+                    .collect()
+            }
+        });
         let is_there = |item: Item| self.rows.iter().any(|row| row.item == item);
         if !self.selected.is_some_and(is_there) {
             self.selected = self.rows.first().map(|row| row.item);
@@ -705,6 +792,16 @@ impl MainWindow {
         self.show_selected();
     }
 
+    pub fn change_duplicates(
+        &mut self,
+        cx: &mut Context<Self>,
+        edit: impl FnOnce(&mut duplicates::View),
+    ) {
+        edit(&mut self.duplicates);
+        self.refresh(cx);
+        self.show_selected();
+    }
+
     pub fn sort_by(&mut self, sort: Sort, cx: &mut Context<Self>) {
         self.change_view(cx, |view| {
             view.reversed = view.sort == sort && !view.reversed;
@@ -712,11 +809,19 @@ impl MainWindow {
         });
     }
 
-    pub fn toggle_folder(&mut self, folder: usize, is_open: bool, cx: &mut Context<Self>) {
-        self.change_view(cx, |view| {
-            view.opened.insert(folder, !is_open);
-        });
-        self.select(Item::Folder(folder), cx);
+    /// Opens or closes a folder or a block.
+    pub fn toggle(&mut self, item: Item, is_open: bool, cx: &mut Context<Self>) {
+        self.selected = Some(item);
+        match item {
+            Item::Folder(folder) => self.change_view(cx, |view| {
+                view.opened.insert(folder, !is_open);
+            }),
+            _ => {
+                self.duplicates.opened.insert(item, !is_open);
+                // The block stays where the mouse is.
+                self.refresh(cx);
+            }
+        }
     }
 
     fn position(&self) -> Option<usize> {
@@ -726,7 +831,10 @@ impl MainWindow {
 
     fn show_selected(&self) {
         if let Some(row) = self.position() {
-            self.list.scroll_to_item(row, ScrollStrategy::Center);
+            match self.mode {
+                Mode::Missing => self.list.scroll_to_item(row, ScrollStrategy::Center),
+                Mode::Duplicates => self.blocks.scroll_to_item(row, ScrollStrategy::Center),
+            }
         }
     }
 
@@ -736,20 +844,41 @@ impl MainWindow {
         cx.notify();
     }
 
-    /// Ignores a file or a folder until its Cleanup folder is removed, and goes to the next one.
+    /// Ignores a file or a folder until its Cleanup folder is removed, and goes to the next one. For a file
+    /// with several copies in Cleanup, they all stay.
     pub fn ignore(&mut self, item: Item, cx: &mut Context<Self>) {
-        let Some(results) = self.results.as_ref().filter(|r| !r.is_root(item)) else {
+        if !self.can_ignore(item) {
+            return;
+        }
+        let Some(results) = &self.results else {
             return;
         };
-        let path = results.path(item).to_path_buf();
-        let Some(folder) = self.session.cleanup_folder_of(&path) else {
+        let paths: Vec<PathBuf> = match item {
+            Item::Set(set) => {
+                let copies = results.duplicates().copies(set, results.ground());
+                let ours = copies.filter(|(side, ..)| *side == Side::Cleanup);
+                ours.map(|(_, path, _)| path.to_path_buf()).collect()
+            }
+            _ => vec![results.path(item).to_path_buf()],
+        };
+        let Some(first) = paths.first() else {
             return;
         };
-        let is_file = matches!(item, Item::File(_));
         let next = self.after(item);
-        let text = format!("{} is ignored for now.", name(&path));
+        let text = match paths.len() {
+            1 => format!("{} is ignored for now.", name(first)),
+            n => format!(
+                "{} and its copies are ignored for now ({n} files).",
+                name(first)
+            ),
+        };
+        let is_file = item.is_file();
         self.change(cx, Some(text), |session| {
-            session.ignore(Side::Cleanup, folder, &path, is_file);
+            for path in &paths {
+                if let Some(folder) = session.cleanup_folder_of(path) {
+                    session.ignore(Side::Cleanup, folder, path, is_file);
+                }
+            }
         });
         let is_there = |item: &Item| self.rows.iter().any(|row| row.item == *item);
         if let Some(next) = next.into_iter().find(is_there) {
@@ -765,9 +894,10 @@ impl MainWindow {
         };
         let before = items.clone().take(place).rev();
         let mut next: Vec<Item> = items.skip(place + 1).chain(before).collect();
-        if let Item::File(_) = item {
+        next.retain(|item| item.owner() == *item);
+        if item.is_file() {
             // From one file to the next, without stopping at the folders. The order stays the same.
-            next.sort_by_key(|item| matches!(item, Item::Folder(_)));
+            next.sort_by_key(|item| !item.is_file());
         }
         next
     }
@@ -787,10 +917,20 @@ impl MainWindow {
 
     /// The path of an item, on the Cleanup side.
     pub fn path_of(&self, item: Item) -> Option<PathBuf> {
-        Some(self.results.as_ref()?.path(item).to_path_buf())
+        let path = self.results.as_ref()?.path(item);
+        (path != Path::new("")).then(|| path.to_path_buf())
     }
 
     pub fn can_ignore(&self, item: Item) -> bool {
+        match item {
+            Item::Folder(_) | Item::File(_) => {}
+            Item::Set(set) => {
+                let kind = self.results.as_ref();
+                let kind = kind.and_then(|results| results.duplicates().kind_of_set(set));
+                return kind.is_some_and(|kind| kind != duplicates::Kind::Reference);
+            }
+            _ => return false,
+        }
         let stays = |results: &Results| results.is_root(item) || results.is_kept(item);
         !self.results.as_ref().is_none_or(stays) && self.ignored_by(item).is_none()
     }
@@ -831,6 +971,7 @@ impl MainWindow {
         };
         let Row { item, is_open, .. } = self.rows[place];
         let last = self.rows.len() - 1;
+        let is_folder = matches!(item, Item::Folder(_) | Item::Block(_) | Item::Inside(..));
         let to = match &key.key[..] {
             "up" => place.saturating_sub(1),
             "down" => (place + 1).min(last),
@@ -838,18 +979,14 @@ impl MainWindow {
             "pagedown" => (place + 10).min(last),
             "home" => 0,
             "end" => last,
-            "left" => match item {
-                Item::Folder(folder) if is_open => return self.toggle_folder(folder, true, cx),
-                _ => {
-                    let depth = self.rows[place].depth;
-                    let above = self.rows[..place].iter().rposition(|row| row.depth < depth);
-                    above.unwrap_or(place)
-                }
-            },
-            "right" => match item {
-                Item::Folder(folder) if !is_open => return self.toggle_folder(folder, false, cx),
-                _ => (place + 1).min(last),
-            },
+            "left" if is_folder && is_open => return self.toggle(item, true, cx),
+            "left" => {
+                let depth = self.rows[place].depth;
+                let above = self.rows[..place].iter().rposition(|row| row.depth < depth);
+                above.unwrap_or(place)
+            }
+            "right" if is_folder && !is_open => return self.toggle(item, false, cx),
+            "right" => (place + 1).min(last),
             // A button has its own use of this key.
             "enter" if self.focus.is_focused(window) => return self.activate(item, is_open, cx),
             "space" if self.focus.is_focused(window) => return self.show_large(window, cx),
@@ -857,27 +994,39 @@ impl MainWindow {
             _ => return,
         };
         cx.stop_propagation();
+        // Some lines only say more about the one above them.
+        let is_line = |row: &Row| row.item.owner() != row.item;
+        let mut to = to;
+        while to > place && to < last && is_line(&self.rows[to]) {
+            to += 1;
+        }
+        while is_line(&self.rows[to]) {
+            to -= 1;
+        }
         self.selected = Some(self.rows[to].item);
-        self.list.scroll_to_item(to, ScrollStrategy::Nearest);
+        match self.mode {
+            Mode::Missing => self.list.scroll_to_item(to, ScrollStrategy::Nearest),
+            Mode::Duplicates => self.blocks.scroll_to_item(to, ScrollStrategy::Nearest),
+        }
         cx.notify();
     }
 
     /// Double click, or Enter.
     pub fn activate(&mut self, item: Item, is_open: bool, cx: &mut Context<Self>) {
         match item {
-            Item::Folder(folder) => self.toggle_folder(folder, is_open, cx),
-            Item::File(_) => {
+            Item::File(_) | Item::Set(_) => {
                 if let Some(path) = self.path_of(item) {
                     self.open(&path, cx);
                 }
             }
+            _ => self.toggle(item, is_open, cx),
         }
     }
 
     // The pictures.
 
     pub fn show_large(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(Item::File(_)) = self.selected {
+        if self.selected.is_some_and(Item::is_file) {
             self.is_large = true;
             self.focus.focus(window, cx);
             cx.notify();
@@ -917,7 +1066,7 @@ impl MainWindow {
         let Some(place) = self.position() else {
             return [None, None];
         };
-        let is_file = |item: &Item| matches!(item, Item::File(_));
+        let is_file = |item: &Item| item.is_file() && item.owner() == *item;
         let mut before = self.rows[..place].iter().rev().map(|row| row.item);
         let mut after = self.rows[place + 1..].iter().map(|row| row.item);
         [before.find(is_file), after.find(is_file)]
@@ -933,9 +1082,7 @@ impl MainWindow {
             let [before, after] = self.files_around();
             items.extend(after.into_iter().chain(before));
         }
-        let files = items
-            .into_iter()
-            .filter(|item| matches!(item, Item::File(_)));
+        let files = items.into_iter().filter(|item| item.is_file());
         let files = files.filter_map(|item| {
             let path = self.path_of(item)?;
             let shown = self.session.shown(&path);
@@ -947,7 +1094,7 @@ impl MainWindow {
 
     /// Before each drawing.
     pub fn prepare(&mut self, layout: Layout, cx: &mut Context<Self>) {
-        self.is_large &= matches!(self.selected, Some(Item::File(_))) && self.results.is_some();
+        self.is_large &= self.selected.is_some_and(Item::is_file) && self.answers().is_some();
         self.read_pictures(layout.right.is_some(), cx);
     }
 
@@ -1077,6 +1224,7 @@ fn scan(
             .chain(session.rules())
             .collect(),
         threads: available_parallelism().map_or(4, |cores| cores.get().min(16)),
+        duplicates: true,
         cache,
     };
     watch(&options, progress, |news| {
@@ -1086,6 +1234,7 @@ fn scan(
                 Message::First(Box::new((session.clone(), results)))
             }
             News::Files(answers) => Message::Answers(answers),
+            News::Twins(from, sets) => Message::Twins(from, sets),
         };
         // Nobody listens after a stop.
         let _ = tell.send(message);

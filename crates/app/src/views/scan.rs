@@ -114,6 +114,14 @@ pub fn note(scan: &Scan) -> String {
         };
     }
     let percents = (scan.share_done() * 100.) as u32;
+    if scan.progress.is_answered() {
+        // Everything is known about what is on both sides.
+        let left = scan
+            .time_left()
+            .map(|left| time_left::text(left).to_lowercase());
+        let left = left.map(|left| format!(", {left}")).unwrap_or_default();
+        return format!("Now comparing the files of the same side: {percents}%{left}");
+    }
     let left = match scan.time_left() {
         Some(left) => time_left::text(left).to_lowercase(),
         None => "reading the files that look identical".into(),

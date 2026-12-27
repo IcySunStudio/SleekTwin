@@ -1,14 +1,15 @@
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::Hash as Key;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::Ordering::Relaxed;
 
 use crate::cache::Cache;
 use crate::identity::{Identity, is_same_place};
 use crate::list::{Found, Problem, Side, list};
 use crate::read::{Content, Hash, Part, Reading};
-use crate::report::{Copies, FileResult, Report, Status};
+use crate::report::{Copies, FileResult, Report, Status, Twin, Twins};
 use crate::{Error, Options, Progress, Rule, display_path};
 
 /// What a check says on the way.
@@ -18,6 +19,8 @@ pub enum News {
     First(Report),
     /// The final answer of some files, with their place in the report.
     Files(Vec<(usize, Status)>),
+    /// These take the place of the twins of the report, from this one on. There can be more of them.
+    Twins(usize, Vec<Vec<Twins>>),
 }
 
 /// What is only known at the end of a check.
@@ -30,26 +33,13 @@ pub struct End {
     pub cache_problem: Option<String>,
 }
 
-impl Report {
-    pub fn finish(&mut self, end: End) {
-        self.reference_problems = end.reference_problems;
-        self.bytes_read = end.bytes_read;
-        self.bytes_cached = end.bytes_cached;
-        self.cache_problem = end.cache_problem;
-    }
-}
-
 /// Looks in Reference for every file of Cleanup.
 pub fn check(options: &Options, progress: &Progress) -> Result<Report, Error> {
     let mut report = None;
     let end = watch(options, progress, |news| match (news, &mut report) {
         (News::First(first), report) => *report = Some(first),
-        (News::Files(files), Some(report)) => {
-            for (file, status) in files {
-                report.files[file].status = status;
-            }
-        }
-        (News::Files(_), None) => {}
+        (news, Some(report)) => report.learn(news),
+        (_, None) => {}
     })?;
     let mut report = report.expect("the first answers always come");
     report.finish(end);
@@ -90,6 +80,15 @@ pub fn watch(
         inside.fold((0, 0), |(files, bytes), f| (files + 1, bytes + f.size))
     });
     let reference_totals = reference_totals.collect();
+    let mut reference_folders = BTreeMap::new();
+    for file in &theirs.files {
+        if let Some(folder) = file.path.parent() {
+            match reference_folders.get_mut(folder) {
+                Some(files) => *files += 1,
+                None => _ = reference_folders.insert(folder.to_path_buf(), 1),
+            }
+        }
+    }
     let mut cache = Cache::open(options.cache.as_deref());
     let there = ours.files.iter().chain(&theirs.files);
     cache.forget_all_but(
@@ -101,15 +100,19 @@ pub fn watch(
         ..End::default()
     };
     let mut search = Search {
-        ours: &ours.files,
-        theirs: &theirs.files,
+        files: Files {
+            ours: &ours.files,
+            theirs: &theirs.files,
+            duplicates: options.duplicates,
+        },
         threads: options.threads,
         cache: &mut cache,
         progress,
         end: &mut end,
         unread: HashMap::new(),
     };
-    let (statuses, groups) = search.compare()?;
+    let mut twins = Vec::new();
+    let (statuses, groups, rest) = search.compare(&mut twins)?;
 
     // Each file with its place in the list of Cleanup, if it has one.
     let mut files: Vec<(FileResult, Option<usize>)> = Vec::new();
@@ -156,23 +159,44 @@ pub fn watch(
             places[*file] = place;
         }
     }
+    let placed = |mut sets: Vec<Twins>| {
+        let files = sets.iter_mut().flat_map(|set| &mut set.cleanup);
+        files.for_each(|file| *file = places[*file]);
+        sets
+    };
+    let known = twins.len();
     tell(News::First(Report {
         cleanup,
         reference,
         files: files.into_iter().map(|(result, _)| result).collect(),
         rules: options.ignore.clone(),
         reference_totals,
+        reference_folders,
+        twins: twins.into_iter().map(placed).collect(),
         reference_problems: search.end.reference_problems.clone(),
         bytes_read: 0,
         bytes_cached: 0,
         cache_problem: None,
     }));
 
-    search.confirm(groups, |answers| {
+    search.confirm(groups, |group, answers, sets| {
         let answers = answers.into_iter();
         let answers = answers.map(|(file, status)| (places[file], status));
         tell(News::Files(answers.collect()));
+        if options.duplicates {
+            tell(News::Twins(group, vec![placed(sets)]));
+        }
     })?;
+    if options.duplicates {
+        progress.is_answered.store(true, Relaxed);
+        let mut twins = Vec::new();
+        let groups = search.compare_each_side(rest, known, &mut twins)?;
+        let sets = twins.into_iter().map(placed).collect();
+        tell(News::Twins(known, sets));
+        search.confirm(groups, |group, _, sets| {
+            tell(News::Twins(group, vec![placed(sets)]));
+        })?;
+    }
     end.cache_problem = cache.problem;
     Ok(end)
 }
@@ -211,8 +235,7 @@ fn is_ignored(folder: &Path, outer: &Path, rules: &[Rule]) -> bool {
 }
 
 struct Search<'a> {
-    ours: &'a [Found],
-    theirs: &'a [Found],
+    files: Files<'a>,
     threads: usize,
     cache: &'a mut Cache,
     progress: &'a Progress,
@@ -221,25 +244,187 @@ struct Search<'a> {
     unread: HashMap<u64, PathBuf>,
 }
 
-/// Files that look identical, by their place on each side.
+/// Everything that was listed.
+#[derive(Clone, Copy)]
+struct Files<'a> {
+    ours: &'a [Found],
+    theirs: &'a [Found],
+    /// Whether to look for twins.
+    duplicates: bool,
+}
+
+/// Files that have the same size and the same content, or part of it, by their place on each side.
 #[derive(Default)]
+struct Look {
+    ours: Vec<(usize, Identity)>,
+    theirs: Vec<(usize, Identity)>,
+}
+
+/// By size and content.
+type Looks = Vec<((u64, Hash), Look)>;
+
+/// Files to read in full, because they look identical.
 struct Group {
+    /// The place of their twins in the report.
+    twins: usize,
     ours: Vec<usize>,
     theirs: Vec<usize>,
 }
 
+type Groups = Vec<Group>;
+
+/// The files that could not be read, and why.
+type Failed = Vec<(usize, String)>;
+
+impl Files<'_> {
+    /// What has to be read in full. The twins that are already known are added to the ones of the report,
+    /// where the first one added here has the place `from`.
+    fn groups(&self, looks: Looks, from: usize, twins: &mut Vec<Vec<Twins>>) -> Groups {
+        let mut groups = Vec::new();
+        for ((size, _), look) in looks {
+            let is_sure = Part::Ends.is_whole(size);
+            let is_on_both_sides = !look.ours.is_empty() && !look.theirs.is_empty();
+            let sets: Vec<Twins> = self.twins(size, &look, is_sure).into_iter().collect();
+            if !is_sure && (is_on_both_sides || !sets.is_empty()) {
+                let places = |files: Vec<(usize, Identity)>| files.into_iter().map(|(i, _)| i);
+                groups.push(Group {
+                    twins: from + twins.len(),
+                    ours: places(look.ours).collect(),
+                    theirs: places(look.theirs).collect(),
+                });
+                if self.duplicates {
+                    twins.push(sets);
+                }
+            } else if !sets.is_empty() {
+                twins.push(sets);
+            }
+        }
+        groups
+    }
+
+    /// These files, if there are still several without those that lead to another one of them.
+    fn twins(&self, size: u64, look: &Look, is_sure: bool) -> Option<Twins> {
+        if !self.duplicates || look.ours.len() + look.theirs.len() < 2 {
+            return None;
+        }
+        let theirs = look.theirs.iter().map(|(i, id)| (&self.theirs[*i], id));
+        let ours = look.ours.iter().map(|(i, id)| (&self.ours[*i], id));
+        let all: Vec<(&Found, &Identity)> = theirs.chain(ours).collect();
+        let copies = all.iter().map(|(file, id)| (file.path.clone(), **id));
+        let copies = SameContent::new(copies.collect());
+        let is_first = |place: usize| {
+            let (file, identity) = all[place];
+            copies.itself(&file.path, identity).iter().min() == Some(&place)
+        };
+        let theirs = look.theirs.iter().enumerate();
+        let theirs = theirs.filter(|(place, _)| is_first(*place));
+        let reference: Vec<Twin> = theirs
+            .map(|(_, (i, _))| Twin {
+                path: self.theirs[*i].path.clone(),
+                modified: self.theirs[*i].modified,
+            })
+            .collect();
+        let ours = look.ours.iter().enumerate();
+        let ours = ours.filter(|(place, _)| is_first(look.theirs.len() + place));
+        let cleanup: Vec<usize> = ours.map(|(_, (i, _))| *i).collect();
+        (cleanup.len() + reference.len() > 1).then_some(Twins {
+            size,
+            cleanup,
+            reference,
+            is_sure,
+        })
+    }
+
+    fn size(&self, group: &Group) -> u64 {
+        match group.ours.first() {
+            Some(&i) => self.ours[i].size,
+            None => self.theirs[group.theirs[0]].size,
+        }
+    }
+
+    fn copies(&self, theirs: &[(usize, Identity)]) -> SameContent {
+        let copies = theirs.iter();
+        SameContent::new(
+            copies
+                .map(|(i, id)| (self.theirs[*i].path.clone(), *id))
+                .collect(),
+        )
+    }
+}
+
 impl Search<'_> {
     /// Compares the sizes, then the start and the end. This is enough to know which files are missing, and
-    /// everything about the small ones. Only the files of the groups are left to read in full.
-    fn compare(&mut self) -> Result<(Vec<Status>, Vec<Group>), Error> {
+    /// everything about the small ones. Only the files of the groups are left to read in full. The last
+    /// groups can wait: their files are all on the same side.
+    fn compare(
+        &mut self,
+        twins: &mut Vec<Vec<Twins>>,
+    ) -> Result<(Vec<Status>, Groups, Groups), Error> {
         // Only files of the same size can be identical.
-        let sizes = |files: &[Found]| {
-            let files = files.iter().enumerate().filter(|(_, f)| f.size > 0);
-            files.map(|(i, f)| (f.size, i)).collect()
+        let (left, right) = in_both(sizes(self.files.ours), sizes(self.files.theirs));
+        let (looks, ours_failed, theirs_failed) = self.look(&left, &right)?;
+        for (i, reason) in theirs_failed {
+            let file = &self.files.theirs[i];
+            self.unread.insert(file.size, file.path.clone());
+            self.end.problem(file, reason);
+        }
+        let empty_or_missing = |file: &Found| match file.size {
+            0 => Status::Empty,
+            _ => Status::Missing,
         };
-        let (left, right) = in_both(sizes(self.ours), sizes(self.theirs));
-        let files = left.iter().map(|&i| &self.ours[i]);
-        let files = files.chain(right.iter().map(|&i| &self.theirs[i]));
+        let mut statuses: Vec<Status> = self.files.ours.iter().map(empty_or_missing).collect();
+        for (i, reason) in ours_failed {
+            statuses[i] = Status::CantTell(reason);
+        }
+        for ((size, _), look) in &looks {
+            let copies = match look.theirs.is_empty() || !Part::Ends.is_whole(*size) {
+                true => None,
+                false => Some(self.files.copies(&look.theirs)),
+            };
+            for (i, identity) in &look.ours {
+                statuses[*i] = match &copies {
+                    Some(copies) => copies.status(&self.files.ours[*i].path, identity),
+                    None if look.theirs.is_empty() => no_copy(self.unread.get(size)),
+                    None => Status::Unread,
+                };
+            }
+        }
+        let groups = self.files.groups(looks, 0, twins);
+        let (groups, rest) = groups
+            .into_iter()
+            .partition(|group| !group.ours.is_empty() && !group.theirs.is_empty());
+        Ok((statuses, groups, rest))
+    }
+
+    /// The files that have copies on their own side only. `rest` is what is already known of them, and
+    /// `from` is the place in the report of what is found here.
+    fn compare_each_side(
+        &mut self,
+        mut rest: Groups,
+        from: usize,
+        twins: &mut Vec<Vec<Twins>>,
+    ) -> Result<Groups, Error> {
+        let (ours, theirs) = (sizes(self.files.ours), sizes(self.files.theirs));
+        let several = |files: &[(u64, usize)], other: &[(u64, usize)]| -> Vec<usize> {
+            let other: HashSet<u64> = other.iter().map(|&(size, _)| size).collect();
+            let mut count: HashMap<u64, usize> = HashMap::new();
+            files
+                .iter()
+                .for_each(|(size, _)| *count.entry(*size).or_default() += 1);
+            let files = files.iter();
+            let files = files.filter(|(size, _)| count[size] > 1 && !other.contains(size));
+            files.map(|&(_, i)| i).collect()
+        };
+        // Those that cannot be read are left out: this says nothing about the files of Cleanup.
+        let (looks, _, _) = self.look(&several(&ours, &theirs), &several(&theirs, &ours))?;
+        rest.extend(self.files.groups(looks, from, twins));
+        Ok(rest)
+    }
+
+    /// Reads the start and the end of these files.
+    fn look(&mut self, left: &[usize], right: &[usize]) -> Result<(Looks, Failed, Failed), Error> {
+        let files = left.iter().map(|&i| &self.files.ours[i]);
+        let files = files.chain(right.iter().map(|&i| &self.files.theirs[i]));
         let reading = Reading::new(Part::Ends, files.collect(), self.cache, self.progress)?;
 
         // First those that were read before: it is quick. One at a time is for hard disks: follow the
@@ -257,75 +442,56 @@ impl Search<'_> {
             contents[i] = content;
         })?;
 
-        let mut groups: HashMap<(u64, Hash), Group> = HashMap::new();
-        let mut copies: HashMap<(u64, Hash), Vec<_>> = HashMap::new();
-        let (our_contents, their_contents) = contents.split_at(left.len());
-        for (&i, content) in right.iter().zip(their_contents) {
-            let file = &self.theirs[i];
+        let mut looks: HashMap<(u64, Hash), Look> = HashMap::new();
+        let [mut ours_failed, mut theirs_failed] = [Vec::new(), Vec::new()];
+        for (file, content) in contents.into_iter().enumerate() {
+            let size = reading.files[file].size;
+            let (i, is_ours) = match file.checked_sub(left.len()) {
+                None => (left[file], true),
+                Some(file) => (right[file], false),
+            };
             match content {
-                Ok(content) if Part::Ends.is_whole(file.size) => {
-                    let copies = copies.entry((file.size, content.hash)).or_default();
-                    copies.push((file.path.clone(), content.identity));
-                }
                 Ok(content) => {
-                    let group = groups.entry((file.size, content.hash)).or_default();
-                    group.theirs.push(i);
+                    let look = looks.entry((size, content.hash)).or_default();
+                    let side = if is_ours {
+                        &mut look.ours
+                    } else {
+                        &mut look.theirs
+                    };
+                    side.push((i, content.identity));
                 }
-                Err(reason) => {
-                    self.unread.insert(file.size, file.path.clone());
-                    self.end.problem(file, reason.clone());
-                }
+                Err(reason) if is_ours => ours_failed.push((i, reason)),
+                Err(reason) => theirs_failed.push((i, reason)),
             }
         }
-        let copies = copies.into_iter();
-        let copies: HashMap<_, _> = copies.map(|(key, c)| (key, SameContent::new(c))).collect();
-
-        let empty_or_missing = |file: &Found| match file.size {
-            0 => Status::Empty,
-            _ => Status::Missing,
-        };
-        let mut statuses: Vec<Status> = self.ours.iter().map(empty_or_missing).collect();
-        for (&i, content) in left.iter().zip(our_contents) {
-            let file = &self.ours[i];
-            statuses[i] = match content {
-                Err(reason) => Status::CantTell(reason.clone()),
-                Ok(content) => {
-                    let key = (file.size, content.hash);
-                    if let Some(group) = groups.get_mut(&key) {
-                        group.ours.push(i);
-                        Status::Unread
-                    } else if let Some(copies) = copies.get(&key) {
-                        copies.status(&file.path, &content.identity)
-                    } else {
-                        no_copy(self.unread.get(&file.size))
-                    }
-                }
-            };
+        let mut looks: Looks = looks.into_iter().collect();
+        for (_, look) in &mut looks {
+            look.ours.sort_by_key(|&(i, _)| &self.files.ours[i].path);
+            look.theirs
+                .sort_by_key(|&(i, _)| &self.files.theirs[i].path);
         }
-        let groups = groups.into_values().filter(|group| !group.ours.is_empty());
-        Ok((statuses, groups.collect()))
+        // Folder after folder, so that the answers of the folders come one after the other.
+        looks.sort_by_key(|(_, look)| match look.ours.first() {
+            Some(&(i, _)) => (0, &self.files.ours[i].path),
+            None => (1, &self.files.theirs[look.theirs[0].0].path),
+        });
+        Ok((looks, ours_failed, theirs_failed))
     }
 
-    /// Reads in full the files that look identical, and tells the answers of each group once all its files
-    /// are read.
+    /// Reads in full the files that look identical, and tells the answers and the twins of each group once
+    /// all its files are read. Without files of Reference, there are only twins.
     fn confirm(
         &mut self,
-        mut groups: Vec<Group>,
-        mut tell: impl FnMut(Vec<(usize, Status)>),
+        groups: Groups,
+        mut tell: impl FnMut(usize, Vec<(usize, Status)>, Vec<Twins>),
     ) -> Result<(), Error> {
-        // Folder after folder, so that the answers of the folders come one after the other.
-        for group in &mut groups {
-            group.ours.sort_by_key(|&i| &self.ours[i].path);
-        }
-        groups.sort_by_key(|group| &self.ours[group.ours[0]].path);
-
         let mut files = Vec::new();
         let mut group_of = Vec::new();
         let mut ranges = Vec::with_capacity(groups.len());
         for (i, group) in groups.iter().enumerate() {
             let start = files.len();
-            files.extend(group.ours.iter().map(|&i| &self.ours[i]));
-            files.extend(group.theirs.iter().map(|&i| &self.theirs[i]));
+            files.extend(group.ours.iter().map(|&i| &self.files.ours[i]));
+            files.extend(group.theirs.iter().map(|&i| &self.files.theirs[i]));
             group_of.resize(files.len(), i);
             ranges.push(start..files.len());
         }
@@ -341,8 +507,8 @@ impl Search<'_> {
 
         let mut left: Vec<usize> = ranges.iter().map(ExactSizeIterator::len).collect();
         let mut contents: Vec<_> = order.iter().map(|_| None).collect();
-        let (threads, progress) = (self.threads, self.progress);
-        let (ours, theirs, unread) = (self.ours, self.theirs, &self.unread);
+        let (threads, progress, files) = (self.threads, self.progress, self.files);
+        let unread = &self.unread;
         let end = &mut *self.end;
         reading.run(&order, threads, self.cache, progress, |i, content| {
             end.count(&content, Part::Whole);
@@ -352,42 +518,62 @@ impl Search<'_> {
             if left[group] > 0 {
                 return;
             }
+            let contents = &mut contents[ranges[group].clone()];
+            let mut contents = contents.iter_mut().filter_map(Option::take);
             let Group {
-                ours: our_files,
-                theirs: their_files,
+                twins,
+                ours,
+                theirs,
             } = &groups[group];
-            let mut contents = contents[ranges[group].clone()]
-                .iter_mut()
-                .filter_map(Option::take);
-            let our_contents: Vec<_> = contents.by_ref().take(our_files.len()).collect();
-            let mut copies: HashMap<Hash, Vec<_>> = HashMap::new();
-            let mut unread = unread.get(&ours[our_files[0]].size);
-            for (&i, content) in their_files.iter().zip(contents) {
-                let file = &theirs[i];
+            let both = !ours.is_empty() && !theirs.is_empty();
+            let size = files.size(&groups[group]);
+            let mut looks: HashMap<Hash, Look> = HashMap::new();
+            let mut answers = Vec::new();
+            for (&i, content) in ours.iter().zip(contents.by_ref()) {
                 match content {
                     Ok(content) => {
-                        let copies = copies.entry(content.hash).or_default();
-                        copies.push((file.path.clone(), content.identity));
+                        let look = looks.entry(content.hash).or_default();
+                        look.ours.push((i, content.identity));
                     }
-                    Err(reason) => {
-                        unread = Some(&file.path);
-                        end.problem(file, reason);
-                    }
+                    Err(reason) => answers.push((i, Status::CantTell(reason))),
                 }
             }
-            let copies = copies.into_iter();
-            let copies: HashMap<_, _> = copies.map(|(key, c)| (key, SameContent::new(c))).collect();
-            let answers = our_files.iter().zip(our_contents).map(|(&i, content)| {
-                let status = match content {
-                    Err(reason) => Status::CantTell(reason),
-                    Ok(content) => match copies.get(&content.hash) {
-                        Some(copies) => copies.status(&ours[i].path, &content.identity),
-                        None => no_copy(unread),
-                    },
-                };
-                (i, status)
-            });
-            tell(answers.collect());
+            let mut unread = unread.get(&size);
+            for (&i, content) in theirs.iter().zip(contents) {
+                match content {
+                    Ok(content) => {
+                        let look = looks.entry(content.hash).or_default();
+                        look.theirs.push((i, content.identity));
+                    }
+                    Err(reason) if both => {
+                        unread = Some(&files.theirs[i].path);
+                        end.problem(&files.theirs[i], reason);
+                    }
+                    // This says nothing about the files of Cleanup.
+                    Err(_) => {}
+                }
+            }
+            // By path: the same check always gives the same order, whatever the order on the disk.
+            let first = |look: &Look| {
+                let ours = look.ours.first().map(|&(i, _)| &files.ours[i].path);
+                ours.or_else(|| look.theirs.first().map(|&(i, _)| &files.theirs[i].path))
+            };
+            let mut looks: Vec<Look> = looks.into_values().collect();
+            looks.sort_by(|a, b| first(a).cmp(&first(b)));
+            for look in looks.iter().filter(|_| both) {
+                let copies = files.copies(&look.theirs);
+                answers.extend(look.ours.iter().map(|(i, identity)| {
+                    let status = match look.theirs.is_empty() {
+                        true => no_copy(unread),
+                        false => copies.status(&files.ours[*i].path, identity),
+                    };
+                    (*i, status)
+                }));
+            }
+            answers.sort_by_key(|&(i, _)| &files.ours[i].path);
+            let looks = looks.iter();
+            let sets = looks.filter_map(|look| files.twins(size, look, true));
+            tell(*twins, answers, sets.collect());
         })
     }
 }
@@ -483,6 +669,12 @@ impl SameContent {
             None => Status::SameFile(self.paths[0].clone()),
         }
     }
+}
+
+/// The size and the place of the files, without the empty ones.
+fn sizes(files: &[Found]) -> Vec<(u64, usize)> {
+    let files = files.iter().enumerate().filter(|(_, f)| f.size > 0);
+    files.map(|(i, f)| (f.size, i)).collect()
 }
 
 /// Keeps the files whose key exists on both sides.

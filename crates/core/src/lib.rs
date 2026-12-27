@@ -23,7 +23,7 @@ pub use compare::{End, News, check, watch};
 pub use folders::{cache_folder, create_private, settings_folder};
 pub use ignore::Rule;
 pub use list::{Problem, is_online_only};
-pub use report::{Answer, Copies, FileResult, Report, Status, Totals};
+pub use report::{Answer, Copies, FileResult, Report, Status, Totals, Twin, Twins};
 
 pub struct Options {
     /// The folders you would like to empty.
@@ -34,6 +34,9 @@ pub struct Options {
     pub ignore: Vec<Rule>,
     /// How many files are read at the same time. 1 is best for a hard disk.
     pub threads: usize,
+    /// Also looks for every file that exists more than once, whatever the side. Once the other answers are
+    /// given: it does not delay them.
+    pub duplicates: bool,
     /// The folder of the cache, usually [`cache_folder`]. Without it, every file is read again.
     pub cache: Option<PathBuf>,
 }
@@ -53,6 +56,7 @@ pub enum Phase {
 pub struct Progress {
     phase: AtomicU8,
     cancelled: AtomicBool,
+    is_answered: AtomicBool,
     pub files_found: AtomicU64,
     /// Of the current phase, like the three below.
     pub files_done: AtomicU64,
@@ -72,6 +76,12 @@ impl Progress {
             1 => Phase::Comparing,
             _ => Phase::Confirming,
         }
+    }
+
+    /// Whether the answer of every file of Cleanup is known. The phases then start again, for the files that
+    /// only have copies on their own side.
+    pub fn is_answered(&self) -> bool {
+        self.is_answered.load(Relaxed)
     }
 
     pub fn cancel(&self) {

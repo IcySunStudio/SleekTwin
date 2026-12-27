@@ -21,7 +21,7 @@ use crate::preview::Preview;
 use crate::results::{Filter, Item, Results};
 use crate::session::{Side, name};
 use crate::store::Store;
-use crate::window::{MainWindow, Message, ScanAction};
+use crate::window::{MainWindow, Message, Mode, ScanAction};
 
 struct App<'a> {
     disk: TempDir,
@@ -541,6 +541,7 @@ fn slow_scan(app: &mut App) -> (Sender<Message>, Results, Vec<(usize, Status)>) 
         reference: vec![app.path("Photos")],
         ignore: Vec::new(),
         threads: 1,
+        duplicates: true,
         cache: None,
     };
     let session = app.read(|w| w.folders_to_scan().clone());
@@ -548,6 +549,7 @@ fn slow_scan(app: &mut App) -> (Sender<Message>, Results, Vec<(usize, Status)>) 
     let end = watch(&options, &Progress::default(), |news| match news {
         News::First(report) => first = Some(Results::first(session.clone(), report)),
         News::Files(answers) => after.extend(answers),
+        News::Twins(..) => {}
     });
     let (tell, news) = channel();
     app.window.update(app.cx, |window, cx| {
@@ -783,10 +785,10 @@ fn what_is_ignored_during_a_pause_is_not_read(cx: &mut TestAppContext) {
     app.wait(60_000);
     assert_eq!(app.action(), ScanAction::Resume);
 
-    // Nothing is left to read once both are ignored.
+    // Nothing is left to read once both are ignored, but there can be other duplicates.
     app.press("i");
     app.press("i");
-    assert_eq!(app.action(), ScanAction::ScanAgain);
+    assert_eq!(app.action(), ScanAction::Resume);
     assert_eq!(app.headline().unwrap(), "2 files are not in Reference");
 }
 
@@ -917,4 +919,208 @@ fn the_sides_can_be_resized(cx: &mut TestAppContext) {
     // A double click goes back to the usual width.
     app.pull(point(px(310.), px(400.)), 0., 2);
     assert_eq!(app.sides(), (280., Some(370.)));
+}
+
+/// Two backups of the same phone, with one photo that exists twice in the last one.
+fn app_with_backups(cx: &mut TestAppContext) -> App<'_> {
+    let mut app = App::open(cx);
+    let files = [
+        (
+            "11",
+            &["Old/Camera/a.jpg", "New/Camera/a.jpg", "Sorted/Beach/a.jpg"][..],
+        ),
+        (
+            "222",
+            &[
+                "Old/Camera/07/b.jpg",
+                "New/Camera/07/b.jpg",
+                "Sorted/Lake/b.jpg",
+            ],
+        ),
+        (
+            "3333",
+            &[
+                "Old/Camera/07/c.jpg",
+                "New/Camera/07/c.jpg",
+                "Sorted/Lake/c.jpg",
+            ],
+        ),
+        ("5", &["New/Camera/twice.jpg", "New/Camera/twice (1).jpg"]),
+        ("only here", &["New/Camera/z.jpg"]),
+    ];
+    for (content, paths) in files {
+        for path in paths {
+            let path = app.path(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, content).unwrap();
+        }
+    }
+    app.drop_on("cleanup", &["Old", "New"]);
+    app
+}
+
+impl App<'_> {
+    /// What the top of the window says.
+    fn title(&mut self) -> String {
+        self.read(|w| w.headline_text().0)
+    }
+}
+
+#[gpui_kit::test]
+fn one_scan_answers_both_questions(cx: &mut TestAppContext) {
+    let mut app = app_with_backups(cx);
+    app.drop_on("reference", &["Sorted"]);
+    app.click("scan");
+    assert_eq!(app.title(), "3 files are not in Reference");
+    app.press("down");
+    app.press("down");
+    let selected = app.selected();
+
+    app.click("mode-duplicates");
+    assert_eq!(app.title(), "19 bytes can be freed");
+    assert!(!app.shows("sort-name") && app.shows("kind-both") && !app.shows("filter-safe"));
+    // Only the files have a name of their own here: the block of the two backups is closed.
+    assert_eq!(
+        app.rows(),
+        ["twice (1).jpg", "twice (1).jpg", "twice (1).jpg"][..1]
+    );
+
+    // The keys go from one block to the next, over the lines that only say where they are.
+    app.press("home");
+    app.press("right");
+    app.press("down");
+    app.press("right");
+    app.press("down");
+    assert_eq!(app.selected(), "c.jpg");
+    app.press("down");
+    app.press("down");
+    assert_eq!(app.selected(), "a.jpg");
+    app.press("down");
+    assert_eq!(app.selected(), "twice (1).jpg");
+    app.press("up");
+    app.press("left");
+    app.press("left");
+    let is_block = app.read(|w| matches!(w.selected, Some(Item::Block(_))) && !w.rows[0].is_open);
+    assert!(is_block);
+
+    app.click("kind-cleanup");
+    assert_eq!(app.selected(), "twice (1).jpg");
+    assert_eq!(app.answer("twice (1).jpg"), "Keep one");
+    app.click("kind-reference");
+    assert!(app.read(|w| w.rows.is_empty()));
+    app.click("kind-all");
+    app.click("as-files");
+    assert_eq!(app.rows(), ["c.jpg", "b.jpg", "a.jpg", "twice (1).jpg"]);
+
+    // Each question keeps its own place.
+    app.click("mode-missing");
+    assert_eq!(app.selected(), selected);
+    assert_eq!(app.title(), "3 files are not in Reference");
+}
+
+#[gpui_kit::test]
+fn duplicates_do_not_need_a_reference(cx: &mut TestAppContext) {
+    let mut app = app_with_backups(cx);
+    assert_eq!(app.title(), "Add a Reference folder");
+    assert!(!app.read(MainWindow::can_scan));
+    app.click("mode-duplicates");
+    assert_eq!(app.title(), "Ready to scan");
+    app.click("scan");
+    assert_eq!(app.title(), "10 bytes can be freed");
+    assert_eq!(app.action(), ScanAction::ScanAgain);
+    // Every file would look missing.
+    app.click("mode-missing");
+    assert_eq!(app.title(), "Add a Reference folder");
+    assert!(app.read(|w| w.rows.is_empty()) && !app.shows("rows"));
+    assert!(!app.read(MainWindow::can_scan));
+
+    // With other folders, there is something else to find.
+    app.drop_on("reference", &["Sorted"]);
+    assert_eq!(app.title(), "The folders have changed");
+    app.click("scan");
+    assert_eq!(app.title(), "3 files are not in Reference");
+}
+
+#[gpui_kit::test]
+fn ignoring_a_duplicate_keeps_all_its_copies(cx: &mut TestAppContext) {
+    let mut app = app_with_backups(cx);
+    app.drop_on("reference", &["Sorted"]);
+    app.click("scan");
+    app.click("mode-duplicates");
+    app.click("as-files");
+    let rows = app.rows();
+    app.press("down");
+    assert_eq!(app.selected(), "b.jpg");
+    app.press("i");
+    let text = app.read(|w| w.toast.as_ref().unwrap().text.clone());
+    assert_eq!(text, "b.jpg and its copies are ignored for now (2 files).");
+    assert_eq!(app.rows(), ["c.jpg", "a.jpg", "twice (1).jpg"]);
+    assert_eq!(app.selected(), "a.jpg");
+    assert_eq!(app.title(), "13 bytes can be freed");
+    // The other question follows.
+    let ignored = app.read(|w| w.results.as_ref().unwrap().totals().ignored);
+    assert_eq!(ignored, 2);
+    app.press("secondary-z");
+    assert_eq!((app.rows(), app.selected()), (rows, "b.jpg".into()));
+    assert_eq!(app.title(), "19 bytes can be freed");
+    // A block is not one file: only its files can be ignored.
+    app.click("as-blocks");
+    app.press("home");
+    app.press("i");
+    assert_eq!(app.title(), "19 bytes can be freed");
+}
+
+/// They are only shown to know that they exist.
+#[gpui_kit::test]
+fn copies_in_reference_only_come_last(cx: &mut TestAppContext) {
+    let mut app = app_with_backups(cx);
+    for folder in ["Beach", "Lake"] {
+        fs::write(app.path(&format!("Sorted/{folder}/r.jpg")), "much larger").unwrap();
+    }
+    app.drop_on("reference", &["Sorted"]);
+    app.click("scan");
+    app.click("mode-duplicates");
+    app.click("as-files");
+    app.press("down");
+    assert!(app.shows("ignore-selected"));
+    app.press("end");
+    assert_eq!(app.selected(), "r.jpg");
+    assert_eq!(app.answer("r.jpg"), "Always kept");
+    assert!(!app.shows("ignore-selected"));
+    let rows = app.rows();
+    app.press("i");
+    assert_eq!(app.rows(), rows);
+    assert_eq!(app.title(), "19 bytes can be freed");
+}
+
+#[gpui_kit::test]
+fn duplicates_follow_the_scan(cx: &mut TestAppContext) {
+    let mut app = app_with_video(cx);
+    app.click("mode-duplicates");
+    let (tell, results, _) = slow_scan(&mut app);
+    app.begins(&tell, results);
+    assert_eq!(app.title(), "12 bytes can be freed so far");
+    assert_eq!(app.answer("v.mp4"), "Checking…");
+    let from = app.read(|w| {
+        let twins = &w.results.as_ref().unwrap().report().twins;
+        let from = twins.iter().position(|sets| !sets[0].is_sure).unwrap();
+        (from, twins[from].clone())
+    });
+    // The rows stay where they are when the answers come.
+    let rows = app.read(|w| w.rows.clone());
+    let (from, mut sets) = from;
+    sets[0].is_sure = true;
+    tell.send(Message::Twins(from, vec![sets])).unwrap();
+    app.wait(100);
+    assert_eq!(app.answer("v.mp4"), "✓ Safe to delete");
+    assert_eq!(app.title(), "300.0 KB can be freed so far");
+    assert!(app.read(|w| w.rows == rows && w.mode == Mode::Duplicates));
+
+    app.click("pause");
+    assert_eq!(app.title(), "300.0 KB can be freed so far");
+    let note = app.read(|w| w.headline_text().1);
+    assert_eq!(note, "Paused at 0%.");
+    app.click("resume");
+    assert_eq!(app.title(), "300.0 KB can be freed");
+    assert_eq!(app.action(), ScanAction::ScanAgain);
 }

@@ -50,10 +50,12 @@ The answer is given for the largest possible folder first. It is what makes the 
 and to act on. Each file also has its own answer, visible by opening the folder or in the list.
 
 - Missing files: a folder is safe to delete when everything inside it is, wherever the copies are.
-- Duplicates: identical folders are one result. The files inside them are not listed again.
+- Duplicates: files that have copies in the same places are one result, and so are identical folders.
 - When a folder is only partly safe, the answers of its subfolders and files show where to look.
 
 ## Two modes
+
+One scan answers both questions, and switching from one to the other does not scan again.
 
 **Missing files**: "Is everything already in Reference?"
 
@@ -70,9 +72,26 @@ and to act on. Each file also has its own answer, visible by opening the folder 
 
 **Duplicates**: "What exists more than once?"
 
-- Results are groups of identical files or folders. Each copy says whether it is in Cleanup or
-  Reference.
-- The preview shows the content once, then every copy with its path and date.
+- Reference is optional here.
+- `Folders` puts together the files that have copies in the same folders of Cleanup. They are one block,
+  such as `640 identical files`, with one line for each of these folders. Nobody goes through 640 results
+  one by one.
+
+  | Files | Blocks |
+  |---|---|
+  | The same subfolders in each copy, at any depth | The same block |
+  | Somewhere else in one of the copies | Another block |
+  | A folder of Cleanup identical to one of Reference, subfolders included | Its own block, such as `Ski trip, identical folders` |
+  | Several copies in the same folder, such as `a.jpg` and `a (1).jpg` | One block for that folder |
+
+- A block only counts the files that these folders have in common: `640 of 910 files`. Opening it shows all
+  of them, in their subfolders.
+- Reference is usually sorted in another way. Its line then says `spread over 22 subfolders`, and the
+  details list them.
+- `List` shows each file with all its copies.
+- What frees the most space comes first. Copies that are only in Reference are listed too, because they are
+  good to know, but last and with `Nothing to free`.
+- Ignoring a file here ignores all its copies in Cleanup, for both questions.
 
 ## Statuses
 
@@ -87,6 +106,8 @@ and to act on. Each file also has its own answer, visible by opening the folder 
 | | `Safe, keep Photos` | The same, but `Photos` is in Reference, inside this folder |
 | | `System leftover` | Not checked, nothing to lose |
 | Duplicates | `Always kept` | In Reference |
+| | `Safe to delete`, `640 files safe` | There is a copy in Reference, compared in full |
+| | `Keep one` | All the copies are in Cleanup. Nothing says yet which one to keep |
 | | `Last copy, kept` | No other copy would remain |
 | | `To Recycle Bin` | Selected for deletion |
 
@@ -101,6 +122,8 @@ Names and dates never prove that two files are identical. Only the content does.
 - Results appear after step 2, when missing files are already certain. Full reading continues in the
   background and turns `Checking…` into `Safe to delete`, starting with the ticked items. It can be
   paused.
+- The files that have no copy on the other side are compared last, with those of their own side. Only
+  Duplicates needs them, so the answers of Missing files do not wait.
 - There is no choice between a quick and a full check.
 - Results are kept in a cache. A file is read again if its path, size or dates changed. The disk
   also keeps its own date of the last change, so an edit is seen even if a program puts the old date back.
@@ -124,7 +147,7 @@ Known limit: some online drives give no identity. SleekTwin then cannot see that
 folder of this computer.
 
 A hard link is a second name for the same content, in another place. Deleting one of them loses
-nothing, but frees no space.
+nothing, but frees no space. Known limit: Duplicates counts it as space to free.
 
 ## Deletion
 
@@ -237,7 +260,8 @@ The [mockup](mockup) is the model.
 - Every change of the folders, or of what is ignored in them, can be undone.
 - The two sides can be made larger or smaller with the mouse. The widths are remembered, and a double
   click goes back to the usual one.
-- In a small window, the dates disappear first, then the details of the selected row.
+- In a small window, the dates disappear first, then the details of the selected row. The name filter goes on
+  a second line.
 - A scan has its own screen: how much is done, the time left, and the three steps. While files are being
   listed, their total is not known, so the screen shows how many are found instead of a percentage.
 - The time left comes from the reading speed of the last 30 seconds. Files that do not have to be read

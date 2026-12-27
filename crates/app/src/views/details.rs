@@ -64,6 +64,9 @@ impl MainWindow {
         colors: &Colors,
         cx: &mut Context<Self>,
     ) -> Option<Vec<AnyElement>> {
+        if !matches!(item, Item::Folder(_) | Item::File(_)) {
+            return self.duplicates_details(item, colors, cx);
+        }
         let results = self.results.as_ref()?;
         let path = results.path(item);
         let twin = results.twin(item, &self.session);
@@ -122,31 +125,14 @@ impl MainWindow {
                 let picture = file_icon(path, colors).size(px(24.)).into_any_element();
                 (picture, kind)
             }
+            _ => return None,
         };
-        let title = div()
-            .flex()
-            .gap(px(10.))
-            .child(picture)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .id("selected")
-                            .test_support()
-                            .text_size(px(15.))
-                            .line_height(px(20.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(name(path)),
-                    )
-                    .child(div().text_color(colors.muted).child(kind)),
-            )
-            .into_any_element();
+        let title = title(picture, name(path), kind, colors);
         let mut parts = vec![title];
         parts.extend(self.share_found(item, colors));
         let shown = self.session.shown(path);
         let here = Location {
+            index: 0,
             side: Side::Cleanup,
             title: "Cleanup",
             text: shown.display().to_string(),
@@ -161,15 +147,16 @@ impl MainWindow {
                 None => twin.name,
             };
             let (words, color) = match (&item, twin.differs.is_empty()) {
-                (Item::File(_), true) => ("Same content, same name".into(), colors.muted),
-                (Item::File(_), false) => ("Same content, name differs".into(), colors.orange_ink),
                 (Item::Folder(_), true) => (capitalized(&twin.note), colors.muted),
                 (Item::Folder(_), false) => {
                     let words = format!("{}, {}", twin.note, twin.differs);
-                    (words, colors.orange_ink)
+                    (capitalized(&words), colors.orange_ink)
                 }
+                (_, true) => ("Same content, same name".into(), colors.muted),
+                (_, false) => ("Same content, name differs".into(), colors.orange_ink),
             };
             let there = Location {
+                index: 0,
                 side: Side::Reference,
                 title: "Reference, always kept",
                 text,
@@ -191,23 +178,30 @@ impl MainWindow {
                     }))
                     .into_any_element(),
             );
-        } else if self.can_ignore(item) {
-            let key = Keystroke::parse("i").ok().map(Kbd::new);
-            parts.push(
-                button("ignore-selected", "Ignore for now")
-                    .outline()
-                    .h(px(34.))
-                    .w_full()
-                    .children(key)
-                    .tooltip("Until its folder is removed from Cleanup")
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.focus.focus(window, cx);
-                        this.ignore(item, cx);
-                    }))
-                    .into_any_element(),
-            );
+        } else {
+            parts.extend(self.ignore_button(item, cx));
         }
         Some(parts)
+    }
+
+    pub fn ignore_button(&self, item: Item, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.can_ignore(item) {
+            return None;
+        }
+        let key = Keystroke::parse("i").ok().map(Kbd::new);
+        Some(
+            button("ignore-selected", "Ignore for now")
+                .outline()
+                .h(px(34.))
+                .w_full()
+                .children(key)
+                .tooltip("Until its folder is removed from Cleanup")
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.focus.focus(window, cx);
+                    this.ignore(item, cx);
+                }))
+                .into_any_element(),
+        )
     }
 
     /// The copies in Reference besides the one above. They have the same content, so there is no `Open`.
@@ -219,14 +213,38 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let results = self.results.as_ref().filter(|_| count > 0)?;
+        let title = match count {
+            1 => "1 more copy in Reference".into(),
+            n => format!("{} more copies in Reference", number(n as u64)),
+        };
+        let lines = results.other_copies(item).map(|copy| {
+            let folder = place(
+                &self.session,
+                Side::Reference,
+                copy.parent().unwrap_or(copy),
+            );
+            (name(copy), folder, copy.to_path_buf())
+        });
+        Some(self.few("other-copies", item, title, lines.collect(), colors, cx))
+    }
+
+    /// Some files or folders of Reference, with a note under each. Only a few of them until a click.
+    pub fn few(
+        &self,
+        id: &'static str,
+        item: Item,
+        title: String,
+        lines: Vec<(String, String, PathBuf)>,
+        colors: &Colors,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let count = lines.len();
         let shown = match self.all_copies_of == Some(item) {
             true => MANY_COPIES,
             false if count == FEW_COPIES + 1 => count, // One line either way.
             false => FEW_COPIES,
         };
-        let row = |(i, copy): (usize, &Path)| {
-            let folder = copy.parent().unwrap_or(copy);
-            let path = copy.to_path_buf();
+        let row = |(i, (name, note, path)): (usize, (String, String, PathBuf))| {
             let show = button(("show-copy", i), "Show")
                 .outline()
                 .h(px(26.))
@@ -240,22 +258,13 @@ impl MainWindow {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .child(div().truncate().child(name(copy)))
-                        .child(small(colors).truncate().child(place(
-                            &self.session,
-                            Side::Reference,
-                            folder,
-                        ))),
+                        .child(div().truncate().child(name))
+                        .child(small(colors).truncate().child(note)),
                 )
                 .child(show)
         };
-        let copies = results.other_copies(item).take(shown).enumerate();
-        let rows: Vec<_> = copies.map(row).collect();
+        let rows: Vec<_> = lines.into_iter().take(shown).enumerate().map(row).collect();
         let hidden = count - rows.len();
-        let title = match count {
-            1 => "1 more copy in Reference".into(),
-            n => format!("{} more copies in Reference", number(n as u64)),
-        };
         let more = match (hidden, shown) {
             (0, _) => None,
             (_, MANY_COPIES) => {
@@ -281,21 +290,19 @@ impl MainWindow {
                     .into_any_element(),
             ),
         };
-        Some(
-            div()
-                .id("other-copies")
-                .test_support()
-                .p(px(12.))
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .rounded(px(8.))
-                .bg(colors.soft)
-                .child(small(colors).text_color(colors.blue_ink).child(title))
-                .children(rows)
-                .children(more)
-                .into_any_element(),
-        )
+        div()
+            .id(id)
+            .test_support()
+            .p(px(12.))
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .rounded(px(8.))
+            .bg(colors.soft)
+            .child(small(colors).text_color(colors.blue_ink).child(title))
+            .children(rows)
+            .children(more)
+            .into_any_element()
     }
 
     /// How much of a folder is in Reference.
@@ -358,23 +365,53 @@ impl MainWindow {
     }
 }
 
+/// The name of what is selected, and what it is.
+pub fn title(picture: AnyElement, name: String, kind: String, colors: &Colors) -> AnyElement {
+    div()
+        .flex()
+        .gap(px(10.))
+        .child(picture)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    div()
+                        .id("selected")
+                        .test_support()
+                        .text_size(px(15.))
+                        .line_height(px(20.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(name),
+                )
+                .child(div().text_color(colors.muted).child(kind)),
+        )
+        .into_any_element()
+}
+
 /// Where a folder or a file is, on one side.
-struct Location {
-    side: Side,
-    title: &'static str,
-    text: String,
-    note: String,
-    note_color: Hsla,
+pub struct Location {
+    /// When there are several on the same side.
+    pub index: usize,
+    pub side: Side,
+    pub title: &'static str,
+    pub text: String,
+    pub note: String,
+    pub note_color: Hsla,
     /// To open it, when there is only one place.
-    path: Option<PathBuf>,
+    pub path: Option<PathBuf>,
 }
 
 impl Location {
-    fn draw(self, colors: &Colors, cx: &mut Context<MainWindow>) -> AnyElement {
+    pub fn draw(self, colors: &Colors, cx: &mut Context<MainWindow>) -> AnyElement {
         let (line, ink, _) = colors.side(self.side);
         let action = |what, label, run: fn(&MainWindow, &Path, &mut Context<MainWindow>)| {
             let path = self.path.clone().unwrap_or_default();
-            let id = SharedString::from(format!("{what}-{}", self.side.name()));
+            let id = match self.index {
+                0 => format!("{what}-{}", self.side.name()),
+                i => format!("{what}-{}-{i}", self.side.name()),
+            };
+            let id = SharedString::from(id);
             div().flex_1().child(
                 button(id, label)
                     .outline()
