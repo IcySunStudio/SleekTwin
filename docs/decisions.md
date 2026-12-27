@@ -241,12 +241,14 @@ next one is shown, and `Undo` brings it back.
 | `photos/export` | Every path that ends that way |
 | `E:\Old`, or `/home/you/old` on Linux | Only that folder |
 
-- While you type, the window says what the rule means, and how many files of Cleanup it ignores.
+- While you type, the window says what the rule means, how many files of Cleanup it ignores, and whether
+  adding it needs a new scan or stops the current one.
 - `Always ignore…`, in the right-click menu, opens the window with the name already there. Nothing is added
   until `Add`.
 - A new rule applies at once. It needs a new scan when it leaves out a copy in Reference, because a file could
   then be missing. During a scan, it stops it. Removing a rule needs a new scan too, because these files may
   never have been read, unless it was added since the last one.
+- When a new scan is needed, the window has a button for it, next to `Done`.
 - `/` and `\` both work. Upper and lower case are the same on Windows and different on Linux. A rule that
   would ignore everything is refused, such as `*` or a whole drive.
 - System leftovers are only files. A folder named `Thumbs.db` is checked. Upper and lower case are the

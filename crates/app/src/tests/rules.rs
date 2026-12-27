@@ -68,13 +68,19 @@ fn a_rule_says_what_it_does_before_it_is_added(cx: &mut TestAppContext) {
 fn a_rule_that_leaves_out_a_copy_needs_a_scan(cx: &mut TestAppContext) {
     let mut app = App::with_results(cx);
     app.click("edit-rules");
+    assert!(!app.shows("scan-from-rules"));
     app.write("2026");
+    // It is said while the results are still there.
+    let what = "Every file or folder named “2026”. It leaves out copies in Reference, so a new scan is \
+                needed.";
+    assert_eq!(app.draft(), Draft::Ready(what.into()));
+    assert_eq!(app.title(), "2 files are not in Reference");
     app.click("add-rule");
     assert_eq!(app.headline(), None);
     assert_eq!(app.title(), "What is ignored has changed");
     assert_eq!(app.counts(), None);
-    app.click("close-rules");
-    app.click("scan");
+    app.click("scan-from-rules");
+    assert!(!app.shows("rules"));
     assert_eq!(app.title(), "4 files are not in Reference");
 
     app.click("edit-rules");
@@ -152,6 +158,9 @@ fn a_new_rule_stops_the_scan(cx: &mut TestAppContext) {
     assert!(app.read(|w| w.scan.is_some() && w.results.is_some()));
     app.click("edit-rules");
     app.write("*.tmp");
+    let what = "Every name that ends with .tmp. None in Cleanup. Adding it stops the scan.";
+    assert_eq!(app.draft(), Draft::Ready(what.into()));
+    assert!(app.read(|w| w.scan.is_some()));
     app.press("enter");
     assert!(app.read(|w| w.scan.is_none() && w.results.is_none()));
     assert_eq!(app.title(), "What is ignored has changed");

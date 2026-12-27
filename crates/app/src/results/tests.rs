@@ -519,6 +519,7 @@ fn the_answers_change_during_a_check_and_the_rows_do_not() {
     // The answers that are still to come do not know about a rule that is added now.
     let mut now = Session::default();
     now.always.added = vec!["nothing".into()];
+    assert_eq!(results.needs_check(&now), Some(Late::NotDone));
     assert!(!results.follow(&now));
 
     results.learn(vec![(1, Status::Empty)]);
@@ -594,6 +595,7 @@ fn a_rule_can_leave_out_a_copy() {
     let mut session = disk.session(&["Phone"], &["Photos"]);
     session.always.added = vec!["Beach".into()];
     let mut results = run(&disk.session(&["Phone"], &["Photos"]));
+    assert_eq!(results.needs_check(&session), Some(Late::Copies));
     assert!(!results.follow(&session));
     let again = run(&session);
     let photo = find(&again, "IMG_3.jpg");
@@ -606,6 +608,32 @@ fn a_rule_can_leave_out_a_copy() {
     let inside = Path::new("Camera").join("IMG_3.jpg");
     session.stop_ignoring(Side::Cleanup, 0, &inside).unwrap();
     assert!(!results.follow(&session));
+}
+
+/// A folder chosen by the user is always listed, even inside another one that leaves it out.
+#[test]
+fn a_rule_does_not_leave_out_a_chosen_folder() {
+    let disk = Disk::new(&[
+        ("Phone/a.jpg", "a"),
+        ("Phone/b.jpg", "b"),
+        ("Photos/Ski/a.jpg", "a"),
+        ("Photos/Ski/Day 2/b.jpg", "b"),
+    ]);
+    for reference in [
+        &["Photos", "Photos/Ski"][..],
+        &["Photos/Ski", "Photos"],
+        &["Photos/Ski"],
+        &["Photos"],
+    ] {
+        for rule in ["Ski", "Day 2", "Photos", "b.jpg"] {
+            let mut session = disk.session(&["Phone"], reference);
+            let mut results = run(&session);
+            session.always.added = vec![rule.into()];
+            let again = run(&session);
+            let is_right = results.totals().missing == again.totals().missing;
+            assert_eq!(results.follow(&session), is_right, "{reference:?} {rule}");
+        }
+    }
 }
 
 #[test]
@@ -621,6 +649,7 @@ fn the_default_rules_need_a_new_check() {
     for turn_off in defaults {
         let mut now = session.clone();
         turn_off(&mut now.always);
+        assert_eq!(results.needs_check(&now), Some(Late::NeverRead));
         assert!(!results.follow(&now));
     }
     let mut now = session;

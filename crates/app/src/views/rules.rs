@@ -15,7 +15,7 @@ use super::folders::small;
 use crate::colors::Colors;
 use crate::rules::{Draft, Rules, meaning};
 use crate::session::Always;
-use crate::window::MainWindow;
+use crate::window::{MainWindow, ScanAction};
 
 /// One of the rules that are there from the start.
 struct Default {
@@ -33,7 +33,8 @@ impl MainWindow {
         let rules = self.rules.as_ref()?;
         let subtitle = "These rules apply to every folder. What you ignore for now is on the left, under its \
              folder.";
-        let is_late = self.rules_changed && self.results.is_none();
+        let is_late =
+            self.rules_changed && self.can_scan() && self.scan_action() == ScanAction::Scan;
         let panel = div()
             .id("rules")
             .test_support()
@@ -90,19 +91,32 @@ impl MainWindow {
                         div()
                             .flex_1()
                             .text_color(colors.muted)
-                            .when(is_late, |this| {
-                                this.child("Scan again to update the results.")
-                            }),
+                            .when(is_late, |this| this.child("A new scan is needed.")),
                     )
                     .child(
                         button("close-rules", "Done")
-                            .primary()
+                            .map(|this| match is_late {
+                                true => this.outline(),
+                                false => this.primary(),
+                            })
                             .h(px(36.))
                             .px(px(18.))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.close_rules(window, cx);
                             })),
-                    ),
+                    )
+                    .when(is_late, |this| {
+                        this.child(
+                            button("scan-from-rules", "Scan again")
+                                .primary()
+                                .h(px(36.))
+                                .px(px(18.))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.close_rules(window, cx);
+                                    this.start_scan(cx);
+                                })),
+                        )
+                    }),
             );
         Some(
             div()
@@ -287,7 +301,7 @@ impl MainWindow {
         });
         section(
             "By default.",
-            "Untick a line to check these files too.",
+            "Untick a line to check these files too. A folder you add yourself is always checked.",
             rows.into(),
             colors,
         )
@@ -307,7 +321,7 @@ fn section(
                 .flex()
                 .gap(px(5.))
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-                .child(div().text_color(colors.muted).child(note)),
+                .child(div().flex_1().text_color(colors.muted).child(note)),
         )
         .children(rows)
 }
