@@ -20,8 +20,8 @@ use crate::results::{Item, Row, before, place};
 use crate::session::{Side, name};
 use crate::window::MainWindow;
 
-/// Between two blocks.
-const GAP: Pixels = px(10.);
+/// Between two blocks, and after the last one.
+pub const GAP: Pixels = px(10.);
 /// How many copies of a file have their own buttons. Some tiny files exist thousands of times.
 const COPIES: usize = 10;
 
@@ -174,6 +174,7 @@ impl MainWindow {
             .child(
                 div()
                     .id(("duplicates", place))
+                    .test_support()
                     .size_full()
                     .px(px(12.))
                     .flex()
