@@ -22,7 +22,7 @@ use crate::kind::Kind;
 use crate::panels::{Layout, Panel};
 use crate::results::{Filter, Item, Results, Row, Sort, Tone, before, place};
 use crate::session::{Side, name};
-use crate::window::MainWindow;
+use crate::window::{MainWindow, Mode};
 
 /// Every row has the same height, so that only those on the screen are drawn.
 const ROW: Pixels = px(48.);
@@ -49,7 +49,9 @@ impl MainWindow {
                     .flex()
                     .flex_col()
                     .child(self.toolbar(colors, cx))
-                    .child(self.columns(with_date, colors, cx))
+                    .when(self.mode == Mode::Missing, |this| {
+                        this.child(self.columns(with_date, colors, cx))
+                    })
                     .child(self.rows(with_date, colors, cx))
                     .child(self.footer(colors)),
             )
@@ -62,17 +64,40 @@ impl MainWindow {
     }
 
     fn toolbar(&self, colors: &Colors, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let shape = |id: &'static str, label: &'static str, as_list: bool, icon: Icon| {
+        let parts = match self.mode {
+            Mode::Missing => self.missing_toolbar(colors, cx),
+            Mode::Duplicates => self.duplicates_toolbar(colors, cx),
+        };
+        div()
+            .flex_shrink_0()
+            .min_h(px(50.))
+            .py(px(9.))
+            .px(px(16.))
+            .flex()
+            // In a small window, the name goes on a second line.
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.))
+            .when(self.mode == Mode::Duplicates, |this| {
+                this.border_b_1().border_color(colors.line)
+            })
+            .children(parts)
+            .child(
+                div().flex_1().min_w(px(130.)).flex().justify_end().child(
+                    div()
+                        .flex_1()
+                        .max_w(px(170.))
+                        .child(Input::new(&self.name).text_size(px(13.)).cleanable(true)),
+                ),
+            )
+    }
+
+    fn missing_toolbar(&self, colors: &Colors, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let shape = |id, label, as_list: bool, icon: Icon| {
             let on = self.view.as_list == as_list;
-            button(id, label)
-                .ghost()
-                .icon(icon)
-                .toggled(on)
-                .h(px(26.))
-                .when(on, |this| this.bg(colors.card))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.change_view(cx, |view| view.as_list = as_list);
-                }))
+            shape(id, label, icon, on, colors).on_click(cx.listener(move |this, _, _, cx| {
+                this.change_view(cx, |view| view.as_list = as_list);
+            }))
         };
         let results = self.results.as_ref();
         let count = |filter| results.map_or(0, |results| results.counts(filter));
@@ -96,54 +121,19 @@ impl MainWindow {
             _ => true,
         });
         let filters = filters.map(|(filter, label, id)| {
-            let count = count(filter);
             let on = self.view.filter == filter;
-            Button::new(id)
-                .outline()
-                .small()
-                .h(px(28.))
-                .text_size(px(13.))
-                .toggled(on)
-                .border_color(if on { colors.ink } else { colors.line })
-                .bg(colors.card)
-                .accessibility_label(format!("{label}, {}", number(count as u64)))
-                .child(
-                    div()
-                        .flex()
-                        .gap(px(5.))
-                        .child(label)
-                        .child(div().text_color(colors.muted).child(number(count as u64))),
-                )
+            chip(id, label, count(filter), on, colors)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.change_view(cx, |view| view.filter = filter);
                 }))
+                .into_any_element()
         });
-        div()
-            .flex_shrink_0()
-            .h(px(50.))
-            .px(px(16.))
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .child(
-                div()
-                    .p(px(2.))
-                    .mr(px(6.))
-                    .flex()
-                    .rounded(px(8.))
-                    .bg(colors.chrome)
-                    .child(shape("as-tree", "Tree", false, Icon::empty().path(TREE)))
-                    .child(shape("as-list", "List", true, IconName::Menu.into())),
-            )
-            .children(filters.collect::<Vec<_>>())
-            .child(
-                div().flex_1().min_w(px(80.)).flex().justify_end().child(
-                    div()
-                        .flex_1()
-                        .max_w(px(170.))
-                        .child(Input::new(&self.name).text_size(px(13.)).cleanable(true)),
-                ),
-            )
+        let shapes = shapes(colors)
+            .child(shape("as-tree", "Tree", false, Icon::empty().path(TREE)))
+            .child(shape("as-list", "List", true, IconName::Menu.into()));
+        let mut parts = vec![shapes.into_any_element()];
+        parts.extend(filters);
+        parts
     }
 
     fn columns(
@@ -228,6 +218,9 @@ impl MainWindow {
                         text => format!("No name contains “{text}” here."),
                     },
                 )),
+                false if self.mode == Mode::Duplicates => {
+                    this.child(self.duplicates_rows(with_date, &colors, cx))
+                }
                 false => this
                     .child(
                         uniform_list("list", self.rows.len(), cx.processor(draw))
@@ -273,12 +266,13 @@ impl MainWindow {
                 let note = note.unwrap_or_default();
                 (("file", file), note, result.size, result.modified)
             }
+            _ => return None,
         };
         let is_hidden = name(path).starts_with('.');
         let arrow = match (item, is_open) {
-            (Item::File(_), _) => None,
             (Item::Folder(_), true) => Some(IconName::ChevronDown),
             (Item::Folder(_), false) => Some(IconName::ChevronRight),
+            _ => None,
         };
         let prefix = match results.is_root(item) {
             true => before(&self.session.shown(path)),
@@ -288,7 +282,7 @@ impl MainWindow {
             .flex()
             .items_center()
             .gap(px(8.))
-            .pl(px(22.) * depth as f32)
+            .pl(px(14.) * depth as f32)
             .child(match arrow {
                 Some(arrow) => div()
                     .id("arrow")
@@ -300,9 +294,7 @@ impl MainWindow {
                     .child(Icon::new(arrow).size(px(14.)).text_color(colors.muted))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        if let Item::Folder(folder) = item {
-                            this.toggle_folder(folder, is_open, cx);
-                        }
+                        this.toggle(item, is_open, cx);
                     }))
                     .into_any_element(),
                 // In a list there is nothing to line up with.
@@ -315,7 +307,7 @@ impl MainWindow {
                     .when(is_hidden, |this| this.opacity(0.45))
                     .child(match item {
                         Item::Folder(_) => icon(FOLDER, colors.orange).into_any_element(),
-                        Item::File(_) => file_icon(path, colors).into_any_element(),
+                        _ => file_icon(path, colors).into_any_element(),
                     }),
             )
             .child(two_lines(
@@ -459,7 +451,13 @@ impl MainWindow {
             .py(px(7.))
             .border_t_1()
             .border_color(colors.line)
-            .child(small(colors).child("Files that exist only in Reference are not listed."))
+            .child(small(colors).child(match self.mode {
+                Mode::Missing => "Files that exist only in Reference are not listed.",
+                Mode::Duplicates => {
+                    "What frees the most space comes first. Copies only in Reference come last: nothing is \
+                     deleted there."
+                }
+            }))
             .children(
                 warnings
                     .into_iter()
@@ -468,7 +466,59 @@ impl MainWindow {
     }
 }
 
-fn entry(
+/// The two ways to show the results, side by side.
+pub fn shapes(colors: &Colors) -> Div {
+    div()
+        .p(px(2.))
+        .mr(px(6.))
+        .flex()
+        .rounded(px(8.))
+        .bg(colors.chrome)
+}
+
+pub fn shape(
+    id: &'static str,
+    label: &'static str,
+    icon: Icon,
+    on: bool,
+    colors: &Colors,
+) -> Button {
+    button(id, label)
+        .ghost()
+        .icon(icon)
+        .toggled(on)
+        .h(px(26.))
+        .when(on, |this| this.bg(colors.card))
+}
+
+/// A filter, with how many there are.
+pub fn chip(
+    id: &'static str,
+    label: &'static str,
+    count: usize,
+    on: bool,
+    colors: &Colors,
+) -> Button {
+    let count = number(count as u64);
+    Button::new(id)
+        .outline()
+        .small()
+        .h(px(28.))
+        .text_size(px(13.))
+        .toggled(on)
+        .border_color(if on { colors.ink } else { colors.line })
+        .bg(colors.card)
+        .accessibility_label(format!("{label}, {count}"))
+        .child(
+            div()
+                .flex()
+                .gap(px(5.))
+                .child(label)
+                .child(div().text_color(colors.muted).child(count)),
+        )
+}
+
+pub fn entry(
     window: &Entity<MainWindow>,
     label: &'static str,
     run: impl Fn(&mut MainWindow, &mut Context<MainWindow>) + 'static,
@@ -498,7 +548,7 @@ fn cells(with_date: bool, cells: [AnyElement; 6]) -> impl IntoElement {
         .when(with_date, |this| this.child(fixed(80.).child(date)))
         .child(fixed(18.).child(sign))
         .child(shared(176., 1.).child(twin))
-        .child(fixed(140.).child(status))
+        .child(fixed(156.).child(status))
 }
 
 /// A name, with the start of its path before it, something to add after it, and a note under it.
