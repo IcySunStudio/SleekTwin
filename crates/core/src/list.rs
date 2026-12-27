@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::SystemTime;
 
-use walkdir::WalkDir;
+use walkdir::{DirEntry, WalkDir};
 
 use crate::{Error, Progress, Rule};
 
@@ -17,6 +17,8 @@ pub struct Found {
     pub modified: Option<SystemTime>,
     /// The content is not on this computer: reading it would download it.
     pub online_only: bool,
+    /// In a hidden folder. The one that the user chose does not count.
+    pub in_hidden: bool,
 }
 
 /// Something that could not be checked, and why.
@@ -40,6 +42,8 @@ pub struct Listing {
     /// Only for Cleanup.
     pub ignored: Vec<Ignored>,
     pub problems: Vec<Problem>,
+    /// The folders of the system, and their rule. Nothing inside them was listed.
+    pub system: Vec<(PathBuf, usize)>,
 }
 
 pub enum Side<'a> {
@@ -71,6 +75,8 @@ fn list_one(
 ) -> Result<(), Error> {
     // The ignored folder being listed, and the rule.
     let mut inside: Option<(PathBuf, usize)> = None;
+    // The hidden folder being listed.
+    let mut hidden: Option<PathBuf> = None;
     let mut entries = WalkDir::new(folder).follow_links(false).into_iter();
     while let Some(entry) = entries.next() {
         progress.stop_if_cancelled()?;
@@ -78,6 +84,7 @@ fn list_one(
         let path = entry.as_ref().map_or_else(|e| e.path(), |e| Some(e.path()));
         if let Some(path) = path {
             inside = inside.filter(|(folder, _)| path.starts_with(folder));
+            hidden = hidden.filter(|folder| path.starts_with(folder));
         }
         let ignored_by = inside.as_ref().filter(|_| path.is_some());
         let ignored_by = ignored_by.map(|&(_, rule)| rule);
@@ -109,6 +116,13 @@ fn list_one(
             let matches = |rule: &Rule| rule.matches(entry.path(), kind.is_file());
             rules.iter().position(matches).filter(|_| !is_chosen)
         });
+        if let Some(rule) = rule.filter(|&rule| rules[rule].is_system()) {
+            if kind.is_dir() {
+                entries.skip_current_dir();
+            }
+            listing.system.push((entry.into_path(), rule));
+            continue;
+        }
         if let Side::Reference { cleanup } = side
             && !is_chosen
             && (rule.is_some()
@@ -121,6 +135,9 @@ fn list_one(
             continue;
         }
         if kind.is_dir() {
+            if hidden.is_none() && !is_chosen && is_hidden(&entry) {
+                hidden = Some(entry.path().to_path_buf());
+            }
             if ignored_by.is_none() {
                 inside = rule.map(|rule| (entry.into_path(), rule));
             }
@@ -148,6 +165,7 @@ fn list_one(
                         size: metadata.len(),
                         modified: metadata.modified().ok(),
                         online_only: is_online_only(&metadata),
+                        in_hidden: hidden.is_some(),
                         path: entry.into_path(),
                     });
                     continue;
@@ -175,6 +193,20 @@ fn is_recycle_bin(path: &Path) -> bool {
     ) || name.starts_with(".trash-") // Linux, on other drives
         || name.starts_with(".trashed-") // Android, one per file
         || path.ends_with(".local/share/Trash")
+}
+
+/// With a name that starts with a dot, or hidden by Windows.
+fn is_hidden(folder: &DirEntry) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_HIDDEN;
+        let attributes = folder.metadata().map_or(0, |m| m.file_attributes());
+        if attributes & FILE_ATTRIBUTE_HIDDEN != 0 {
+            return true;
+        }
+    }
+    folder.file_name().to_string_lossy().starts_with('.')
 }
 
 /// Reading such a file would download it.
