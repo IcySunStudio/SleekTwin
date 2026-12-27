@@ -14,13 +14,14 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{TitleBar, VirtualListScrollHandle};
 use gpui_kit::*;
 use jiff::ZonedDateTime;
-use sleektwin_core::{End, Error, News, Options, Phase, Progress, Rule, Status, Twins, watch};
+use sleektwin_core::{End, Error, News, Options, Phase, Progress, Status, Twins, watch};
 
 use crate::colors;
 use crate::duplicates;
 use crate::panels::{Layout, Panel, Widths};
 use crate::preview::Previews;
 use crate::results::{Filter, Item, Results, Row, Sort, View};
+use crate::rules::Rules;
 use crate::session::{Effect, How, Place, Session, Side, name};
 use crate::store::{Settings, Store};
 use crate::time_left::Speed;
@@ -73,6 +74,10 @@ pub struct MainWindow {
     pub previews: Previews,
     /// The selected file is shown in large, over everything else.
     pub is_large: bool,
+    /// The window for what is always ignored, when it is open.
+    pub rules: Option<Rules>,
+    /// The results have left the screen because these rules have changed.
+    pub rules_changed: bool,
     pub widths: Widths,
     pub resizing: Option<Resizing>,
     /// The folders opened without any filter, while there is one.
@@ -219,6 +224,8 @@ impl MainWindow {
             all_copies_of: None,
             previews: Previews::default(),
             is_large: false,
+            rules: None,
+            rules_changed: false,
             widths,
             resizing: None,
             opened: HashMap::new(),
@@ -231,7 +238,7 @@ impl MainWindow {
     // The folders.
 
     /// Changes the folders, or what is ignored in them. The results stay if they are still right.
-    fn change(
+    pub fn change(
         &mut self,
         cx: &mut Context<Self>,
         toast: Option<String>,
@@ -243,6 +250,8 @@ impl MainWindow {
         if self.session == before {
             return;
         }
+        let has_answers = self.results.is_some() || self.scan.is_some();
+        let has_new_rules = self.session.always != before.always;
         // Ignoring something more does not stop a scan. Other folders do.
         if !self.is_scan_right() {
             self.drop_scan(cx);
@@ -262,6 +271,9 @@ impl MainWindow {
         });
         if self.undo.len() > UNDO {
             self.undo.remove(0);
+        }
+        if has_answers && self.results.is_none() {
+            self.rules_changed = has_new_rules;
         }
         self.problem = None;
         self.toast = None;
@@ -313,7 +325,7 @@ impl MainWindow {
     pub fn start_over(&mut self, cx: &mut Context<Self>) {
         let text = "Both lists were emptied. Your files are not touched.";
         self.change(cx, Some(text.into()), |session| {
-            *session = Session::default();
+            *session = session.emptied();
         });
     }
 
@@ -589,6 +601,7 @@ impl MainWindow {
             _tasks: [end, show],
         });
         self.problem = None;
+        self.rules_changed = false;
         self.toast = None;
         self.previews.clear(cx);
         self.refresh(cx);
@@ -963,8 +976,12 @@ impl MainWindow {
             }
             _ => return false,
         }
-        let stays = |results: &Results| results.is_root(item) || results.is_kept(item);
-        !self.results.as_ref().is_none_or(stays) && self.ignored_by(item).is_none()
+        let stays = |results: &Results| {
+            results.is_root(item) || results.is_kept(item) || results.is_system(item)
+        };
+        !self.results.as_ref().is_none_or(stays)
+            && self.ignored_by(item).is_none()
+            && self.rule_of(item).is_none()
     }
 
     /// The Cleanup folder, and the path in it, that keep this item ignored for now.
@@ -979,6 +996,12 @@ impl MainWindow {
 
     pub fn press(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) {
         let modifiers = key.modifiers;
+        if self.rules.is_some() {
+            if key.key == "escape" {
+                self.close_rules(window, cx);
+            }
+            return;
+        }
         if modifiers.secondary(cx) && key.key == "z" {
             return self.undo(cx);
         }
@@ -1058,11 +1081,17 @@ impl MainWindow {
     // The pictures.
 
     pub fn show_large(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.selected.is_some_and(Item::is_file) {
+        if self.selected.is_some_and(|item| self.has_content(item)) {
             self.is_large = true;
             self.focus.focus(window, cx);
             cx.notify();
         }
+    }
+
+    /// Whether it is a file that can be shown.
+    pub fn has_content(&self, item: Item) -> bool {
+        let is_system = |results: &Results| results.is_system(item);
+        item.is_file() && !self.results.as_ref().is_some_and(is_system)
     }
 
     pub fn close_large(&mut self, cx: &mut Context<Self>) {
@@ -1098,7 +1127,7 @@ impl MainWindow {
         let Some(place) = self.position() else {
             return [None, None];
         };
-        let is_file = |item: &Item| item.is_file() && item.owner() == *item;
+        let is_file = |item: &Item| self.has_content(*item) && item.owner() == *item;
         let mut before = self.rows[..place].iter().rev().map(|row| row.item);
         let mut after = self.rows[place + 1..].iter().map(|row| row.item);
         [before.find(is_file), after.find(is_file)]
@@ -1114,7 +1143,7 @@ impl MainWindow {
             let [before, after] = self.files_around();
             items.extend(after.into_iter().chain(before));
         }
-        let files = items.into_iter().filter(|item| item.is_file());
+        let files = items.into_iter().filter(|item| self.has_content(*item));
         let files = files.filter_map(|item| {
             let path = self.path_of(item)?;
             let shown = self.session.shown(&path);
@@ -1126,7 +1155,8 @@ impl MainWindow {
 
     /// Before each drawing.
     pub fn prepare(&mut self, layout: Layout, cx: &mut Context<Self>) {
-        self.is_large &= self.selected.is_some_and(Item::is_file) && self.answers().is_some();
+        let has_content = self.selected.is_some_and(|item| self.has_content(item));
+        self.is_large &= has_content && self.answers().is_some();
         self.read_pictures(layout.right.is_some(), cx);
     }
 
@@ -1251,18 +1281,16 @@ fn scan(
     let options = Options {
         cleanup: folders(Side::Cleanup).collect(),
         reference: folders(Side::Reference).collect(),
-        ignore: Rule::leftovers()
-            .into_iter()
-            .chain(session.rules())
-            .collect(),
+        ignore: session.rules(),
         threads: available_parallelism().map_or(4, |cores| cores.get().min(16)),
         duplicates: true,
+        skip_hidden: session.always.hidden,
         cache,
     };
     watch(&options, progress, |news| {
         let message = match news {
             News::First(report) => {
-                let results = Results::first(session.clone(), report);
+                let results = Results::first(session.clone(), *report);
                 Message::First(Box::new((session.clone(), results)))
             }
             News::Files(answers) => Message::Answers(answers),
