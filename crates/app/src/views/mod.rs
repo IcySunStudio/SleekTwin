@@ -5,6 +5,7 @@ pub mod duplicates;
 mod folders;
 mod picture;
 mod rows;
+mod rules;
 pub mod scan;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
@@ -74,7 +75,8 @@ impl Render for MainWindow {
                         self.edge(Panel::Left, &colors, cx)
                             .left(px(layout.left - 4.)),
                     )
-                    .children(self.large(&colors, cx)),
+                    .children(self.large(&colors, cx))
+                    .children(self.rules_window(&colors, cx)),
             )
     }
 }
@@ -188,7 +190,10 @@ impl MainWindow {
                 (title, format!("Then s{to_see}"))
             }
             _ if self.last_scan.is_some() => (
-                "The folders have changed".into(),
+                match self.rules_changed {
+                    true => "What is ignored has changed".into(),
+                    false => "The folders have changed".into(),
+                },
                 format!("S{to_see} Files already read are not read again."),
             ),
             _ => (
