@@ -5,7 +5,7 @@ use gpui_kit::*;
 use sleektwin_core::Rule;
 use sleektwin_core::text::files;
 
-use crate::results::{Item, Results};
+use crate::results::{Item, Late, Results};
 use crate::session::Always;
 use crate::window::MainWindow;
 
@@ -57,6 +57,9 @@ impl MainWindow {
             _typing: typing,
         });
         self.count_rules();
+        if let Some(results) = &self.results {
+            results.names_away(); // So that the first letter is not slower than the others.
+        }
         self.read_draft(cx);
     }
 
@@ -74,13 +77,32 @@ impl MainWindow {
         rules.draft = match Rule::new(&text) {
             _ if text.trim().is_empty() => Draft::Empty,
             Ok(rule) => {
-                let count = self.results.as_ref().map(|r| r.count_covered(&rule));
-                let effect = match count {
+                let results = self.results.as_ref();
+                let mut now = self.session.clone();
+                now.always.add(text.trim().to_string());
+                let late = results.and_then(|results| results.needs_check(&now));
+                let is_late = late.is_some() || (results.is_none() && now != self.session);
+                let count = results.map(|results| results.count_covered(&rule));
+                let ignores = match count {
                     None => String::new(),
+                    // It would be strange to say so, and then what it does.
+                    Some(0) if late == Some(Late::Copies) => String::new(),
                     Some(0) => " None in Cleanup.".into(),
                     Some(count) => format!(" Ignores {} in Cleanup.", files(count)),
                 };
-                Draft::Ready(format!("{}.{effect}", meaning(&rule)))
+                // The user should know before losing the results.
+                let then = match late {
+                    _ if self.scan.is_some() && is_late => " Adding it stops the scan.",
+                    Some(Late::Copies) if count == Some(0) => {
+                        " It leaves out copies in Reference, so a new scan is needed."
+                    }
+                    Some(Late::Copies) => {
+                        " It also leaves out copies in Reference, so a new scan is needed."
+                    }
+                    Some(_) => " A new scan is needed.",
+                    None => "",
+                };
+                Draft::Ready(format!("{}.{ignores}{then}", meaning(&rule)))
             }
             Err(why) => Draft::Refused(why),
         };
@@ -109,11 +131,7 @@ impl MainWindow {
             return;
         }
         input.update(cx, |input, cx| input.set_value("", window, cx));
-        self.change_rules(cx, |always| {
-            if !always.added.contains(&text) {
-                always.added.push(text);
-            }
-        });
+        self.change_rules(cx, |always| always.add(text));
         self.read_draft(cx);
     }
 

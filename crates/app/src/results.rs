@@ -3,9 +3,10 @@
 //! Nothing here draws anything. A file ignored after the check only changes the totals of the folders
 //! around it, so going through a long list stays fast.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::cmp::{Ordering, Reverse};
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -138,10 +139,23 @@ pub struct Results {
     bytes_found: u64,
     duplicates: Duplicates,
     copies: RefCell<HashMap<usize, Arc<Copies>>>,
+    /// The names of the copies in Reference and of the folders around them, each one once.
+    away: OnceCell<HashSet<String>>,
     /// Only during the check.
     first_ranks: Option<Ranks>,
     /// How much of the check was done, from 0 to 1, when the user paused it.
     paused_at: Option<f32>,
+}
+
+/// Why the results cannot follow a change in what is ignored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Late {
+    /// Some files are not ignored any more, or the folders are others.
+    NeverRead,
+    /// The check is not finished.
+    NotDone,
+    /// Copies in Reference do not count any more.
+    Copies,
 }
 
 /// What is always ignored now, and was not during the check.
@@ -184,6 +198,7 @@ impl Results {
             folder_order: order(&folder_names),
             bytes_found: 0,
             copies: RefCell::default(),
+            away: OnceCell::new(),
             first_ranks: None,
             paused_at: None,
             checked,
@@ -271,6 +286,7 @@ impl Results {
 
     /// The twins of some groups, from this one on. Returns whether other rows have to be shown.
     pub fn learn_twins(&mut self, from: usize, groups: Vec<Vec<Twins>>) -> bool {
+        self.away.take();
         self.report.learn(News::Twins(from, groups.clone()));
         let ground = Ground {
             report: &self.report,
@@ -293,6 +309,7 @@ impl Results {
 
     /// The final answers of some files.
     pub fn learn(&mut self, answers: Vec<(usize, Status)>) {
+        self.away.take();
         for (file, status) in answers {
             self.count(file, false);
             self.report.files[file].status = status;
@@ -401,40 +418,11 @@ impl Results {
 
     /// Follows what is ignored now. Returns false when only a new check can answer.
     pub fn follow(&mut self, now: &Session) -> bool {
-        if !self.checked.answers_for(now) {
+        let Ok((since, ignored)) = self.look_ahead(now) else {
             return false;
-        }
-        let always = &now.always.added;
-        let since = always
-            .iter()
-            .filter(|rule| !self.checked.always.added.contains(rule));
-        let since: Vec<String> = since.cloned().collect();
-        if since != self.since.rules {
-            // The answers that are still to come do not know about it.
-            if self.is_checking() || self.report.files.iter().any(|f| f.status == Status::Unread) {
-                return false;
-            }
-            self.since = self.left_out_since(since);
-        }
-        let mut ignored = vec![false; self.report.files.len()];
-        for &(file, _) in &self.since.files {
-            ignored[file] = true;
-        }
-        for folder in now.folders(Side::Cleanup) {
-            for path in folder.ignored.iter().map(|i| folder.real.join(&i.path)) {
-                for file in self.files_in(&path) {
-                    ignored[file] = !is_left_out(&self.report.files[file].status);
-                }
-            }
-        }
-        let is_doubtful = self.since.doubtful.iter().any(|&file| !ignored[file]);
-        let mut twins = self.since.doubtful_twins.iter();
-        if is_doubtful
-            || twins.any(|(ours, theirs)| {
-                ours.iter().filter(|&&file| !ignored[file]).count() + theirs > 1
-            })
-        {
-            return false;
+        };
+        if let Some(since) = since {
+            self.since = since;
         }
         let mut changed = Vec::new();
         for (file, ignored) in ignored.into_iter().enumerate() {
@@ -458,8 +446,54 @@ impl Results {
         true
     }
 
+    /// Why only a new check can answer, if this is what is ignored.
+    pub fn needs_check(&self, now: &Session) -> Option<Late> {
+        self.look_ahead(now).err()
+    }
+
+    /// The rules added since the check, when they are not those of now, and the ignored files.
+    fn look_ahead(&self, now: &Session) -> Result<(Option<Since>, Vec<bool>), Late> {
+        if !self.checked.answers_for(now) {
+            return Err(Late::NeverRead);
+        }
+        let always = &now.always.added;
+        let rules = always
+            .iter()
+            .filter(|rule| !self.checked.always.added.contains(rule));
+        let rules: Vec<String> = rules.cloned().collect();
+        let mut new = None;
+        if rules != self.since.rules {
+            // The answers that are still to come do not know about it.
+            if self.is_checking() || self.report.files.iter().any(|f| f.status == Status::Unread) {
+                return Err(Late::NotDone);
+            }
+            new = Some(self.left_out_since(rules));
+        }
+        let since = new.as_ref().unwrap_or(&self.since);
+        let mut ignored = vec![false; self.report.files.len()];
+        for &(file, _) in &since.files {
+            ignored[file] = true;
+        }
+        for folder in now.folders(Side::Cleanup) {
+            for path in folder.ignored.iter().map(|i| folder.real.join(&i.path)) {
+                for file in self.files_in(&path) {
+                    ignored[file] = !is_left_out(&self.report.files[file].status);
+                }
+            }
+        }
+        let is_doubtful = since.doubtful.iter().any(|&file| !ignored[file]);
+        let mut twins = since.doubtful_twins.iter();
+        let has_twins = |(ours, theirs): &(Vec<usize>, usize)| {
+            ours.iter().filter(|&&file| !ignored[file]).count() + theirs > 1
+        };
+        match is_doubtful || twins.any(has_twins) {
+            true => Err(Late::Copies),
+            false => Ok((new, ignored)),
+        }
+    }
+
     /// What these rules leave out of the results.
-    fn left_out_since(&self, texts: Vec<String>) -> Since {
+    fn left_out_since<'a>(&'a self, texts: Vec<String>) -> Since {
         let rules = texts.iter().enumerate();
         let rules = rules.filter_map(|(i, text)| Some((i, Rule::new(text).ok()?.resolved())));
         let rules: Vec<(usize, Rule)> = rules.collect();
@@ -477,21 +511,28 @@ impl Results {
         }
         since.files.sort_unstable();
         since.files.dedup_by_key(|(file, _)| *file);
-        let is_covered = |copy: &Path| {
-            let around = self
-                .report
-                .reference
-                .iter()
-                .find(|folder| copy.starts_with(folder));
-            let Some(around) = around else {
-                return false;
-            };
-            rules.iter().any(|(_, rule)| rule.covers(copy, around))
+        // The user sees this while typing, and most of the rules have nothing to do with Reference.
+        let names = self.names_away();
+        if !names
+            .iter()
+            .any(|name| rules.iter().any(|(_, rule)| rule.may_match(name)))
+        {
+            return since;
+        }
+        // Thousands of files are in the same folder: what is around them is only looked at once.
+        let mut folders: HashMap<&OsStr, bool> = HashMap::new();
+        let mut is_covered = |copy: &'a Path| {
+            let around = copy.parent().unwrap_or(copy);
+            let is_inside = folders.entry(around.as_os_str()).or_insert_with(|| {
+                let mut inside = around.ancestors().take_while(|f| !self.is_reference(f));
+                inside.any(|folder| rules.iter().any(|(_, rule)| rule.matches(folder, false)))
+            });
+            *is_inside || rules.iter().any(|(_, rule)| rule.matches(copy, true))
         };
         for (i, file) in self.report.files.iter().enumerate() {
             if let Status::Safe(copies) = &file.status {
                 let mut copies = std::iter::once(copies.closest()).chain(copies.others());
-                if copies.any(is_covered) {
+                if copies.any(&mut is_covered) {
                     since.doubtful.push(i);
                 }
             }
@@ -503,6 +544,45 @@ impl Results {
             }
         }
         since
+    }
+
+    /// It takes some time, but only once.
+    pub fn names_away(&self) -> &HashSet<String> {
+        self.away.get_or_init(|| {
+            let safe = self
+                .report
+                .files
+                .iter()
+                .filter_map(|file| match &file.status {
+                    Status::Safe(copies) => Some(copies),
+                    _ => None,
+                });
+            let safe =
+                safe.flat_map(|copies| std::iter::once(copies.closest()).chain(copies.others()));
+            let twins = self.report.twins.iter().flatten();
+            let twins = twins.flat_map(|set| set.reference.iter().map(|twin| twin.path.as_path()));
+            let mut names = HashSet::new();
+            let mut folders = HashSet::new();
+            for path in safe.chain(twins) {
+                names.insert(path.file_name().unwrap_or_default());
+                let around = path.parent().into_iter().flat_map(Path::ancestors);
+                for folder in around {
+                    if !folders.insert(folder.as_os_str()) || self.is_reference(folder) {
+                        break;
+                    }
+                    names.insert(folder.file_name().unwrap_or_default());
+                }
+            }
+            names
+                .iter()
+                .map(|name| name.to_string_lossy().into_owned())
+                .collect()
+        })
+    }
+
+    /// One of the folders chosen by the user.
+    fn is_reference(&self, folder: &Path) -> bool {
+        self.report.reference.iter().any(|chosen| chosen == folder)
     }
 
     /// The files of Cleanup that this rule leaves out, even if another one does too.
