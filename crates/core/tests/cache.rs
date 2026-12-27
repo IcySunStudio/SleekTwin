@@ -38,6 +38,7 @@ impl Disk {
             reference: vec![self.path("reference")],
             ignore: Vec::new(),
             threads: 4,
+            duplicates: false,
             cache: Some(self.path("cache")),
         }
     }

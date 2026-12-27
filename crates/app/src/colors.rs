@@ -87,6 +87,7 @@ impl Colors {
             Tone::Missing => (self.red_ink, self.red_soft),
             Tone::Unknown => (self.gray_ink, self.gray_soft),
             Tone::Quiet => (self.muted, self.soft),
+            Tone::Kept => (self.blue_ink, self.blue_soft),
         }
     }
 }

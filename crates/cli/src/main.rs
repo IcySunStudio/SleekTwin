@@ -69,6 +69,7 @@ fn main() -> ExitCode {
         reference: args.reference,
         ignore: [Rule::leftovers(), args.ignore].concat(),
         threads: args.threads.map_or(cores.min(16), usize::from),
+        duplicates: false,
         cache: cache_folder().filter(|_| !args.no_cache),
     };
     match with_progress(|progress| check(&options, progress)) {

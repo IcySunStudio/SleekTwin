@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use crate::Rule;
+use crate::compare::{End, News};
 use crate::list::Problem;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,6 +70,25 @@ impl Copies {
     pub fn count_others(&self) -> usize {
         self.all.len() - self.itself.len() - 1
     }
+}
+
+/// Files that all have the same content. There are at least two, none of them leads to another one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Twins {
+    /// The size of each of them.
+    pub size: u64,
+    /// The files of Cleanup, by their place in the report.
+    pub cleanup: Vec<usize>,
+    pub reference: Vec<Twin>,
+    /// Whether they were read in full. If not, they only look identical.
+    pub is_sure: bool,
+}
+
+/// A file of Reference that has a copy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Twin {
+    pub path: PathBuf,
+    pub modified: Option<SystemTime>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,6 +196,11 @@ pub struct Report {
     pub rules: Vec<Rule>,
     /// The number and the size of the files of each Reference folder.
     pub reference_totals: Vec<(usize, u64)>,
+    /// How many files are directly in each folder of Reference.
+    pub reference_folders: BTreeMap<PathBuf, usize>,
+    /// What exists more than once, when it was asked for. The files that look identical are together: they
+    /// can turn out to be several sets, or none.
+    pub twins: Vec<Vec<Twins>>,
     /// What could not be read in Reference. It can only make a file look missing, never safe.
     pub reference_problems: Vec<Problem>,
     /// Read during this check, on both sides.
@@ -193,6 +218,28 @@ impl Report {
             totals += file.totals();
         }
         totals
+    }
+
+    pub fn learn(&mut self, news: News) {
+        match news {
+            News::First(first) => *self = first,
+            News::Files(answers) => {
+                for (file, status) in answers {
+                    self.files[file].status = status;
+                }
+            }
+            News::Twins(from, sets) => {
+                let to = self.twins.len().min(from + sets.len());
+                self.twins.splice(from..to, sets);
+            }
+        }
+    }
+
+    pub fn finish(&mut self, end: End) {
+        self.reference_problems = end.reference_problems;
+        self.bytes_read = end.bytes_read;
+        self.bytes_cached = end.bytes_cached;
+        self.cache_problem = end.cache_problem;
     }
 
     pub fn reference_files(&self) -> usize {
