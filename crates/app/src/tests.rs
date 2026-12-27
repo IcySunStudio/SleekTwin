@@ -1070,6 +1070,66 @@ fn ignoring_a_duplicate_keeps_all_its_copies(cx: &mut TestAppContext) {
     assert_eq!(app.title(), "19 bytes can be freed");
 }
 
+/// With the keys, the selected block is entirely on screen, and not only its title.
+#[gpui_kit::test]
+fn the_keys_show_the_whole_block(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    // Files with 2 to 4 copies, and among them one with more copies than the window can show.
+    for file in 0..40 {
+        let (copies, size) = match file {
+            39 => (60, 2),
+            _ => (2 + file % 3, 100 - file),
+        };
+        for copy in 0..copies {
+            let path = app.path(&format!("Old/{copy}/{file}.jpg"));
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, vec![1; size]).unwrap();
+        }
+    }
+    app.drop_on("cleanup", &["Old"]);
+    app.click("mode-duplicates");
+    app.click("scan");
+    app.click("as-files");
+    app.cx.simulate_resize(size(px(1000.), px(640.)));
+
+    let mut tall = 0;
+    let keys = ["down"; 39].iter().chain(&["up"; 39]);
+    for key in keys.chain(&["end", "home", "pagedown", "pageup"]) {
+        app.press(key);
+        let lines = app.read(|w| {
+            let is_selected = |row: &crate::results::Row| Some(row.item.owner()) == w.selected;
+            let first = w.rows.iter().position(is_selected).unwrap();
+            first
+                ..first
+                    + w.rows[first..]
+                        .iter()
+                        .take_while(|r| is_selected(r))
+                        .count()
+        });
+        let (list, title, last) = app.cx.update(|window, cx| {
+            window.render_frame(cx);
+            let line = |line: usize| Some(window.try_find(("duplicates", line))?.bounds());
+            let list = window.find("rows").bounds();
+            (list, line(lines.start).unwrap(), line(lines.end - 1))
+        });
+        assert!(title.top() > list.top(), "{key}");
+        match last {
+            // There is even room for the frame around it.
+            Some(last) if lines.len() < 10 => assert!(last.bottom() < list.bottom(), "{key}"),
+            // When it cannot be entirely there, its title comes first.
+            _ => {
+                assert!(
+                    lines.len() > 50 && title.top() < list.top() + px(20.),
+                    "{key}"
+                );
+                tall += 1;
+            }
+        }
+    }
+    // Once on the way down, and once on the way up.
+    assert_eq!(tall, 2);
+}
+
 /// They are only shown to know that they exist.
 #[gpui_kit::test]
 fn copies_in_reference_only_come_last(cx: &mut TestAppContext) {
