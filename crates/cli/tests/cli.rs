@@ -149,3 +149,27 @@ fn the_answer_says_to_keep_a_reference_inside_cleanup() {
     let (_, text) = check(&photos, &drive, &[]);
     assert!(!text.contains("your Reference"), "{text}");
 }
+
+#[test]
+fn system_folders_are_only_checked_when_asked() {
+    let disk = tempfile::tempdir().unwrap();
+    // Every drive has one.
+    let system = match cfg!(windows) {
+        true => "System Volume Information",
+        false => "lost+found",
+    };
+    let [cleanup, reference] = ["cleanup", "reference"].map(|name| disk.path().join(name));
+    fs::create_dir_all(cleanup.join(system)).unwrap();
+    fs::create_dir(&reference).unwrap();
+    fs::write(cleanup.join("a.jpg"), "photo").unwrap();
+    fs::write(reference.join("a.jpg"), "photo").unwrap();
+    fs::write(cleanup.join(system).join("b.jpg"), "only here").unwrap();
+    let (code, text) = check(&cleanup, &reference, &["--no-cache"]);
+    let start = "Safe to delete, except for 1 system folder (not checked).\n";
+    assert!(code == 0 && text.starts_with(start), "{text}");
+    let (code, text) = check(&cleanup, &reference, &["--no-cache", "--system"]);
+    assert!(
+        code == 1 && text.starts_with("Keep: 1 file missing."),
+        "{text}"
+    );
+}

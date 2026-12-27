@@ -104,7 +104,8 @@ One scan answers both questions, and switching from one to the other does not sc
 | | `Can't tell` | A file could not be read |
 | | `Ignored by you` | Left out by you, may be your only copy |
 | | `Safe, keep Photos` | The same, but `Photos` is in Reference, inside this folder |
-| | `System leftover` | Not checked, nothing to lose |
+| | `System leftover` | Not checked, goes with its folder |
+| | `System folder` | Not checked, never deleted |
 | Duplicates | `Always kept` | In Reference |
 | | `Safe to delete`, `640 files safe` | There is a copy in Reference, compared in full |
 | | `Keep one` | All the copies are in Cleanup. Nothing says yet which one to keep |
@@ -158,6 +159,7 @@ Deletion is written last and tested the most.
   If the result comes from the cache, both are read again.
 - The last copy of a file can never be deleted from Duplicates.
 - System leftovers go with their folder. Files you ignore stay where they are.
+- System and program folders are never deleted, even when they are checked.
 - Files go to the Recycle Bin.
 - Some drives have no Recycle Bin, such as most network drives and USB sticks. The confirmation says so
   before anything happens, and shows where the files will be moved instead: a `To delete` folder next
@@ -172,17 +174,31 @@ Deletion is written last and tested the most.
 
 ## Ignored folders and files
 
-| List | Applies to | Can be changed |
-|---|---|---|
-| **Protected**: system and program folders | Never deleted, in both modes | No |
-| **Skipped in Duplicates only**: hidden folders such as `.git`, `node_modules`, caches, recycle bins | Duplicates | Yes |
-| **System leftovers**: `Thumbs.db`, `desktop.ini`, `.DS_Store` | Never counted as missing | Yes |
-| **Added by you** | Both modes | Yes |
+There are two ways to ignore something:
 
-- In Missing files, Cleanup is always checked entirely, except for these two lists: system leftovers, and
-  what you add.
-- They are always shown apart, in the window and on the command line. A system leftover has nothing to
-  lose. A file you ignore may be your only copy.
+| | `Ignore for now` | `Always ignored` |
+|---|---|---|
+| What | This folder or this file, on this side | A name, an ending or a path, everywhere |
+| Until | Its Cleanup or Reference folder is removed from the list | The rule is removed |
+
+`Ignore for now` is also the way to go through a long list of missing files. The file leaves the list, the
+next one is shown, and `Undo` brings it back.
+
+`Always ignored` has its own window, with the rules of the user first, then those that are there by default:
+
+| By default | Applies to | Why |
+|---|---|---|
+| **System and program folders** | Both questions | They are never deleted. A copy there does not count: an update can remove it |
+| **Hidden folders**, such as `.git` | Duplicates | Mostly files of programs and projects, copied from one to the other |
+| **System leftovers**: `Thumbs.db`, `desktop.ini`, `.DS_Store` | Both questions | Made by Windows and macOS. They go with their folder |
+
+- Each of them can be turned off. System folders are then checked, but still never deleted.
+- In Missing files, Cleanup is always checked entirely, except for system folders, system leftovers, and what
+  the user ignores.
+- What is ignored always stays visible: the rules and the number of files are on the left side, and a filter
+  lists them. A system leftover goes with its folder. A file you ignore may be your only copy.
+- The filter `All` has everything that was checked, so not the ignored files. They have to leave the list when
+  they are ignored.
 
 | Example | Answer |
 |---|---|
@@ -191,41 +207,52 @@ Deletion is written last and tested the most.
 | `Old` only has `Thumbs.db` | Safe to delete |
 | The only copy of a photo is in a Reference folder that you ignore | Missing, because SleekTwin does not look there |
 
-- System leftovers are only files. A folder named `Thumbs.db` is checked. Upper and lower case are the
-  same for them, even on Linux.
-- Protected paths come from the system in use. The `Windows` folder of an old computer's backup, or a
-  photo folder with that name, is not protected.
-- A folder added by hand is always scanned, even if its own name matches a rule.
 - Files you ignore are counted, can be listed, and are never moved.
-- Each default rule shows its reason in one sentence, with the number of files it ignored.
-
-There are two ways to ignore something:
-
-| | `Ignore for now` | `Always ignore` |
-|---|---|---|
-| What | This folder or this file, on this side | A name, a path or a pattern, everywhere |
-| Until | Its Cleanup or Reference folder is removed from the list | The rule is removed |
-
-- `Ignore for now` is also the way to go through a long list of missing files. The file leaves the list,
-  the next one is shown, and `Undo` brings it back.
 - A folder that contains files you ignore is orange. Green always means that the whole folder can go.
+- A folder added by hand is always scanned, even if its own name matches a rule.
 - A folder that is no longer ignored is checked before it gets an answer.
-- On the command line, `--ignore "E:\Phone\WhatsApp"` ignores only that folder.
 
-One field adds a rule that always applies:
+### System folders
+
+- They come from the system in use, not from a list of names: the `Windows` folder of an old computer's
+  backup, or a photo folder with that name, is checked. On Windows, they are `Windows`, `Program Files`,
+  `ProgramData` and your `AppData`, wherever they are. On Linux, `/usr`, `/etc`, `/var` and the others.
+- `System Volume Information` on Windows, and `lost+found` on Linux, are ignored on every drive. Only the
+  system can read them, so without this a USB stick could never be safe to delete.
+- They are not even listed, which makes the scan of a whole drive much faster. This is why the app says how
+  many folders were skipped, and not how many files.
+
+### Hidden folders
+
+- A file is left out of Duplicates only when all its copies are in hidden folders. For example, the same file in
+  `Old/app/.git` and `New/app/.git`.
+- If one copy is in an ordinary folder, the file is listed with all its copies. Otherwise, a photo whose copy
+  in Reference is in a hidden folder would be `Safe to delete` in Missing files, and nowhere in Duplicates.
+- On Windows, a folder is hidden by its name or by its attribute.
+- In Missing files, hidden files and folders are always checked, and shown with a paler icon. A hidden copy in
+  Reference counts, unless it is in a recycle bin.
+
+### Rules
 
 | You type | It ignores |
 |---|---|
-| `node_modules` | That name, anywhere |
-| `photos/export` | That path, anywhere |
+| `Screenshots` | Every file or folder with that name |
+| `*.tmp` | Every name that ends with `.tmp`. `*` and `?` are accepted anywhere |
+| `photos/export` | Every path that ends that way |
 | `E:\Old`, or `/home/you/old` on Linux | Only that folder |
-| `*.tmp` | Everything that matches. `*` and `?` are accepted |
 
-`/` and `\` both work. Upper and lower case are the same on Windows and different on Linux. A rule
-that would ignore everything is refused, such as `*` or a whole drive.
-
-On the command line, a rule that matches nothing is shown with `0 files`, because it is probably a typing
-mistake.
+- While you type, the window says what the rule means, and how many files of Cleanup it ignores.
+- `Always ignore…`, in the right-click menu, opens the window with the name already there. Nothing is added
+  until `Add`.
+- A new rule applies at once. It needs a new scan when it leaves out a copy in Reference, because a file could
+  then be missing. During a scan, it stops it. Removing a rule needs a new scan too, because these files may
+  never have been read, unless it was added since the last one.
+- `/` and `\` both work. Upper and lower case are the same on Windows and different on Linux. A rule that
+  would ignore everything is refused, such as `*` or a whole drive.
+- System leftovers are only files. A folder named `Thumbs.db` is checked. Upper and lower case are the
+  same for them, even on Linux.
+- On the command line, `--ignore` adds a rule, and `--system` checks the system folders too. A rule that
+  matches nothing is shown with `0 files`, because it is probably a typing mistake.
 
 ## Where data is stored
 
@@ -245,18 +272,12 @@ mistake.
   files again before deleting them.
 - SleekTwin writes nothing in the folders it scans, except when you copy or move files there.
 
-## Hidden files
-
-- Missing files: always checked, and shown with a paler icon.
-- Duplicates: hidden folders are skipped by default.
-- A hidden copy in Reference counts, unless it is in a recycle bin.
-
 ## Interface
 
 The [mockup](mockup) is the model.
 
-- The right-click menu offers `Open`, `Show in folder`, `Copy path`, `Show in Reference` and
-  `Ignore for now`. `Always ignore` comes with the window for ignored folders and files.
+- The right-click menu offers `Open`, `Show in folder`, `Copy path`, `Show in Reference`, `Ignore for now` and
+  `Always ignore…`.
 - Every change of the folders, or of what is ignored in them, can be undone.
 - The two sides can be made larger or smaller with the mouse. The widths are remembered, and a double
   click goes back to the usual one.

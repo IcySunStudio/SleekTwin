@@ -33,6 +33,7 @@ impl Disk {
             ignore: Vec::new(),
             threads: 1,
             duplicates: false,
+            skip_hidden: false,
             cache: None,
         }
     }
@@ -54,7 +55,7 @@ impl Disk {
         Watched {
             after: after.into_iter().map(|(i, s)| (named(i), s)).collect(),
             error: end.err(),
-            report,
+            report: *report,
         }
     }
 }
