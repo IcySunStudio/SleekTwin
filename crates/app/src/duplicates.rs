@@ -459,7 +459,11 @@ impl Duplicates {
     }
 
     pub fn kind_of_set(&self, set: usize) -> Option<Kind> {
-        Some(self.kind(self.sets[set].block?))
+        Some(self.kind(self.block_of(set)?))
+    }
+
+    pub fn block_of(&self, set: usize) -> Option<usize> {
+        self.sets[set].block
     }
 
     pub fn is_sure(&self, block: usize) -> bool {
