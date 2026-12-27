@@ -1,6 +1,7 @@
 //! What the main window looks like.
 
 mod details;
+pub mod duplicates;
 mod folders;
 mod picture;
 mod rows;
@@ -15,7 +16,7 @@ use crate::colors::{Colors, START_OVER};
 use crate::panels::Panel;
 use crate::results::Results;
 use crate::session::Side;
-use crate::window::{MainWindow, Toast};
+use crate::window::{MainWindow, Mode, Toast};
 
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -59,11 +60,13 @@ impl Render for MainWindow {
                             .flex_col()
                             .bg(colors.card)
                             .rounded_tl(px(10.))
-                            .child(self.headline(&colors))
-                            .child(match (&self.scan, &self.results) {
+                            .child(self.headline(layout.right.is_some(), &colors, cx))
+                            .child(match (&self.scan, self.answers()) {
                                 (_, Some(_)) => self.results(layout, window, &colors, cx),
-                                (Some(scan), None) => scan::scanning(scan, &colors),
-                                (None, None) => self.start(&colors),
+                                (Some(scan), None) if self.results.is_none() => {
+                                    scan::scanning(scan, &colors)
+                                }
+                                _ => self.start(&colors),
                             })
                             .children(self.toast.as_ref().map(|t| toast(t, &colors, cx))),
                     )
@@ -149,38 +152,124 @@ impl MainWindow {
             )
     }
 
-    fn headline(&self, colors: &Colors) -> impl IntoElement + use<> {
-        let (title, note) = match (&self.scan, &self.results, &self.problem) {
+    /// What the top of the window says, in a few words, then what there is to add.
+    pub fn headline_text(&self) -> (String, String) {
+        let is_missing = self.mode == Mode::Missing;
+        let to_see = match is_missing {
+            true => "can to see what is safe to delete.",
+            false => "can to see what exists more than once.",
+        };
+        let is_known = |results: &Results| results.totals().unread == 0;
+        match (&self.scan, self.answers(), &self.problem) {
+            (Some(scan), Some(results), _) if !is_missing => {
+                (results.duplicates_headline().0, scan::note(scan))
+            }
+            (Some(scan), Some(results), _) if scan.progress.is_answered() && is_known(results) => {
+                let (title, note) = results.headline();
+                (title, format!("{note} Still looking for duplicates."))
+            }
             (Some(scan), Some(results), _) => (results.headline_so_far(), scan::note(scan)),
-            (Some(_), None, _) => (
+            (Some(_), None, _) if self.results.is_none() => (
                 "Scanning…".into(),
                 "You can stop at any time. What has been read is kept.".into(),
             ),
-            (None, Some(results), _) => results.headline(),
+            (None, Some(results), _) if is_missing => results.headline(),
+            (None, Some(results), _) => results.duplicates_headline(),
             (None, None, Some(problem)) => ("The scan could not be done".into(), problem.clone()),
-            (None, None, None) if self.session.is_empty() => (
-                "Choose your folders".into(),
-                "Then scan to see what is safe to delete.".into(),
-            ),
-            (None, None, None) if !self.can_scan() => {
+            _ if self.session.is_empty() => {
+                ("Choose your folders".into(), format!("Then s{to_see}"))
+            }
+            _ if !self.can_scan() => {
                 let side = match self.session.folders(Side::Cleanup).is_empty() {
                     true => Side::Cleanup,
                     false => Side::Reference,
                 };
                 let title = format!("Add a {} folder", side.name());
-                (title, "Then scan to see what is safe to delete.".into())
+                (title, format!("Then s{to_see}"))
             }
-            (None, None, None) if self.last_scan.is_some() => (
+            _ if self.last_scan.is_some() => (
                 "The folders have changed".into(),
-                "Scan to see what is safe to delete. Files already read are not read again.".into(),
+                format!("S{to_see} Files already read are not read again."),
             ),
-            (None, None, None) => (
+            _ => (
                 "Ready to scan".into(),
                 "Nothing is changed or deleted by a scan.".into(),
             ),
-        };
-        let paused_at = self.results.as_ref().and_then(Results::paused_at);
+        }
+    }
+
+    /// The two questions that the window answers.
+    fn modes(&self, is_wide: bool, colors: &Colors, cx: &mut Context<Self>) -> impl IntoElement {
+        let modes = [
+            (
+                Mode::Missing,
+                "mode-missing",
+                "Missing files",
+                "Is everything in Reference?",
+            ),
+            (
+                Mode::Duplicates,
+                "mode-duplicates",
+                "Duplicates",
+                "What exists more than once?",
+            ),
+        ];
+        let modes = modes.map(|(mode, id, label, question)| {
+            let on = self.mode == mode;
+            div()
+                .id(id)
+                .test_support()
+                .px(px(12.))
+                .py(px(5.))
+                .rounded(px(7.))
+                .cursor_pointer()
+                .map(|this| match on {
+                    true => this.bg(colors.card),
+                    false => this.hover(|this| this.bg(colors.line)),
+                })
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .whitespace_nowrap()
+                        .child(label),
+                )
+                .when(is_wide, |this| {
+                    let question = div()
+                        .text_size(px(12.))
+                        .text_color(colors.muted)
+                        .whitespace_nowrap()
+                        .child(question);
+                    this.child(question)
+                })
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.focus.focus(window, cx);
+                    this.set_mode(mode, cx);
+                }))
+        });
+        div()
+            .flex_shrink_0()
+            .p(px(3.))
+            .flex()
+            .gap(px(2.))
+            .rounded(px(9.))
+            .bg(colors.chrome)
+            .children(modes)
+    }
+
+    fn headline(
+        &self,
+        is_wide: bool,
+        colors: &Colors,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let (title, note) = self.headline_text();
+        let answers = self.answers();
+        let paused_at = answers.and_then(Results::paused_at);
+        // What is left to do is for the other question.
+        let is_done = self.mode == Mode::Missing
+            && answers.is_some_and(|results| results.totals().unread == 0);
         let band = match &self.scan {
+            _ if is_done || answers.is_none() => None,
             Some(scan) if scan.has_results => Some((scan.share_done(), colors.ring)),
             Some(_) => paused_at.map(|done| (done, colors.ring)),
             None => paused_at.map(|done| (done, colors.control_line)),
@@ -190,11 +279,11 @@ impl MainWindow {
             .child(
                 div()
                     .h(px(74.))
-                    .px(px(20.))
+                    .px(px(16.))
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .gap(px(16.))
+                    .gap(px(18.))
+                    .child(self.modes(is_wide, colors, cx))
                     .child(
                         div()
                             .min_w_0()
@@ -225,18 +314,32 @@ impl MainWindow {
     }
 
     fn start(&self, colors: &Colors) -> AnyElement {
+        let is_missing = self.mode == Mode::Missing;
+        let (question, cleanup, reference) = match is_missing {
+            true => (
+                "Can I delete this folder?",
+                "Add the folders you would like to empty.",
+                "Add the folders where these files should already be.",
+            ),
+            false => (
+                "What exists more than once?",
+                "Add the folders to look into.",
+                "Optional. Add the folders whose files are always kept.",
+            ),
+        };
         steps(
+            question,
             [
                 Step {
                     color: Some(colors.orange_ink),
                     title: "Cleanup".into(),
-                    note: "Add the folders you would like to empty.".into(),
+                    note: cleanup.into(),
                     is_done: !self.session.folders(Side::Cleanup).is_empty(),
                 },
                 Step {
                     color: Some(colors.blue_ink),
                     title: "Reference".into(),
-                    note: "Add the folders where these files should already be.".into(),
+                    note: reference.into(),
                     is_done: !self.session.folders(Side::Reference).is_empty(),
                 },
                 Step {
@@ -265,7 +368,7 @@ struct Step {
 }
 
 /// The three steps, in the middle of the window.
-fn steps(steps: [Step; 3], colors: &Colors) -> AnyElement {
+fn steps(question: &'static str, steps: [Step; 3], colors: &Colors) -> AnyElement {
     let step = |(i, step): (usize, Step)| {
         let color = step.color.unwrap_or(colors.gray_ink);
         div()
@@ -317,7 +420,7 @@ fn steps(steps: [Step; 3], colors: &Colors) -> AnyElement {
                         .text_size(px(22.))
                         .line_height(px(28.))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child("Can I delete this folder?"),
+                        .child(question),
                 )
                 .children(steps.into_iter().enumerate().map(step))
                 .child(
