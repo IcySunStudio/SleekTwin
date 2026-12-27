@@ -314,7 +314,7 @@
 </div>
 </sc-for>
 </div>
-<div style="{{row}};padding:14px 24px;border-top:1px solid var(--line)"><span style="{{body}};color:var(--mut)">{{late}}</span><button onClick="{{closePanel}}" style="{{main}};padding:9px 20px">Done</button></div>
+<div style="{{row}};gap:12px;padding:14px 24px;border-top:1px solid var(--line)"><sc-if value="{{late}}"><span style="{{body}};color:var(--mut)">A new scan is needed.</span><button onClick="{{closePanel}}" style="{{btn}};font-weight:600;border-radius:8px;padding:9px 20px">Done</button><button onClick="{{scanNow}}" style="{{main}};padding:9px 20px">Scan again</button></sc-if><sc-if value="{{notLate}}"><span style="{{body}}"></span><button onClick="{{closePanel}}" style="{{main}};padding:9px 20px">Done</button></sc-if></div>
 </div>
 </div>
 </sc-if>
