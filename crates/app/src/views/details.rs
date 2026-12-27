@@ -13,6 +13,7 @@ use sleektwin_core::text::{files, number, size};
 use super::button;
 use super::folders::{icon, small};
 use super::rows::{date, file_icon};
+use super::rules::capitalized;
 use crate::colors::{Colors, FOLDER};
 use crate::preview::{Picture, Preview};
 use crate::results::{Item, place};
@@ -85,7 +86,12 @@ impl MainWindow {
                     note_color = colors.orange_ink;
                 }
                 let picture = icon(FOLDER, colors.muted).size(px(24.)).into_any_element();
-                (picture, format!("Folder, {}", size(totals.bytes)))
+                // Only the size of what was checked is known.
+                let kind = match totals.files {
+                    0 => "Folder".into(),
+                    _ => format!("Folder, {}", size(totals.bytes)),
+                };
+                (picture, kind)
             }
             Item::File(file) => {
                 let file = results.file(file);
@@ -101,7 +107,8 @@ impl MainWindow {
                         "Looks identical to a file in Reference. Not read in full yet."
                     }
                     Status::Ignored(_) => "Not checked, may be your only copy.",
-                    Status::Leftover(_) => "Made by the system, nothing to lose.",
+                    Status::Leftover(_) => "Made by the system, goes with its folder.",
+                    Status::System(_) => "Not checked, and never deleted.",
                     Status::Empty => "Empty, nothing to lose.",
                     Status::Safe(_) => "",
                 };
@@ -111,6 +118,10 @@ impl MainWindow {
                 };
                 if let Status::Missing | Status::SameFile(_) | Status::CantTell(_) = &file.status {
                     note_color = colors.red_ink;
+                }
+                if let Status::System(_) = &file.status {
+                    let picture = icon(FOLDER, colors.muted).size(px(24.)).into_any_element();
+                    return Some(self.system_details(path, picture, note, colors, cx));
                 }
                 let kind = path.extension().map(|e| e.to_string_lossy().to_uppercase());
                 let mut kind = kind.map_or("File".into(), |kind| format!("{kind} file"));
@@ -178,10 +189,46 @@ impl MainWindow {
                     }))
                     .into_any_element(),
             );
+        } else if let Some(rule) = self.rule_of(item) {
+            parts.push(
+                button("show-rules", format!("Always ignored: {rule}"))
+                    .outline()
+                    .h(px(34.))
+                    .w_full()
+                    .tooltip("Edit what is always ignored")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_rules(String::new(), window, cx);
+                    }))
+                    .into_any_element(),
+            );
         } else {
             parts.extend(self.ignore_button(item, cx));
         }
         Some(parts)
+    }
+
+    /// A folder of the system: nothing is known of what is inside.
+    fn system_details(
+        &self,
+        path: &Path,
+        picture: AnyElement,
+        note: String,
+        colors: &Colors,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let here = Location {
+            index: 0,
+            side: Side::Cleanup,
+            title: "Cleanup",
+            text: self.session.shown(path).display().to_string(),
+            note,
+            note_color: colors.muted,
+            path: Some(path.to_path_buf()),
+        };
+        vec![
+            title(picture, name(path), "System folder".into(), colors),
+            here.draw(colors, cx),
+        ]
     }
 
     pub fn ignore_button(&self, item: Item, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -442,10 +489,4 @@ impl Location {
             .when(self.path.is_some(), |this| this.child(buttons))
             .into_any_element()
     }
-}
-
-fn capitalized(text: &str) -> String {
-    let mut chars = text.chars();
-    let first = chars.next().map(|c| c.to_uppercase().to_string());
-    first.unwrap_or_default() + chars.as_str()
 }

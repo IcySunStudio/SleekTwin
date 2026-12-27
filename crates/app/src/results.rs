@@ -3,15 +3,16 @@
 //! Nothing here draws anything. A file ignored after the check only changes the totals of the folders
 //! around it, so going through a long list stays fast.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::cmp::{Ordering, Reverse};
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use sleektwin_core::text::{files as count_files, number, several, size};
-use sleektwin_core::{Answer, End, FileResult, News, Report, Status, Totals, Twins};
+use sleektwin_core::{Answer, End, FileResult, News, Report, Rule, Status, Totals, Twins};
 
 use crate::duplicates::{self, Duplicates, Ground, Kind};
 use crate::session::{Session, Side, name};
@@ -128,6 +129,7 @@ pub struct Results {
     /// The folder of each file.
     holders: Vec<usize>,
     ignored_since: Vec<bool>,
+    since: Since,
     /// In lower case.
     file_names: Vec<String>,
     folder_names: Vec<String>,
@@ -137,10 +139,35 @@ pub struct Results {
     bytes_found: u64,
     duplicates: Duplicates,
     copies: RefCell<HashMap<usize, Arc<Copies>>>,
+    /// The names of the copies in Reference and of the folders around them, each one once.
+    away: OnceCell<HashSet<String>>,
     /// Only during the check.
     first_ranks: Option<Ranks>,
     /// How much of the check was done, from 0 to 1, when the user paused it.
     paused_at: Option<f32>,
+}
+
+/// Why the results cannot follow a change in what is ignored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Late {
+    /// Some files are not ignored any more, or the folders are others.
+    NeverRead,
+    /// The check is not finished.
+    NotDone,
+    /// Copies in Reference do not count any more.
+    Copies,
+}
+
+/// What is always ignored now, and was not during the check.
+#[derive(Default)]
+struct Since {
+    rules: Vec<String>,
+    /// The files of Cleanup that they leave out, and which rule does.
+    files: Vec<(usize, usize)>,
+    /// Files that have a copy left out in Reference. Without it, they may be missing.
+    doubtful: Vec<usize>,
+    /// The same for the twins: the files of Cleanup, and how many copies there are in Reference.
+    doubtful_twins: Vec<(Vec<usize>, usize)>,
 }
 
 /// What needs attention first, as it was at the first answers. The rows stay in that order until the check
@@ -165,11 +192,13 @@ impl Results {
         });
         let mut results = Results {
             ignored_since,
+            since: Since::default(),
             duplicates,
             file_order: order(&file_names),
             folder_order: order(&folder_names),
             bytes_found: 0,
             copies: RefCell::default(),
+            away: OnceCell::new(),
             first_ranks: None,
             paused_at: None,
             checked,
@@ -207,7 +236,8 @@ impl Results {
     /// The folders to check to go on after a pause.
     pub fn to_resume<'a>(&'a self, now: &'a Session) -> &'a Session {
         let mut files = self.report.files.iter().zip(&self.ignored_since);
-        match files.any(|(file, ignored)| *ignored && file.status == Status::Unread) {
+        let is_less = files.any(|(file, ignored)| *ignored && file.status == Status::Unread);
+        match is_less || now.always != self.checked.always {
             // They do not have to be read any more.
             true => now,
             // As if there was no pause: what is ignored since then can still come back without a new check.
@@ -256,6 +286,7 @@ impl Results {
 
     /// The twins of some groups, from this one on. Returns whether other rows have to be shown.
     pub fn learn_twins(&mut self, from: usize, groups: Vec<Vec<Twins>>) -> bool {
+        self.away.take();
         self.report.learn(News::Twins(from, groups.clone()));
         let ground = Ground {
             report: &self.report,
@@ -278,6 +309,7 @@ impl Results {
 
     /// The final answers of some files.
     pub fn learn(&mut self, answers: Vec<(usize, Status)>) {
+        self.away.take();
         for (file, status) in answers {
             self.count(file, false);
             self.report.files[file].status = status;
@@ -386,17 +418,11 @@ impl Results {
 
     /// Follows what is ignored now. Returns false when only a new check can answer.
     pub fn follow(&mut self, now: &Session) -> bool {
-        if !self.checked.answers_for(now) {
+        let Ok((since, ignored)) = self.look_ahead(now) else {
             return false;
-        }
-        let mut ignored = vec![false; self.report.files.len()];
-        for folder in now.folders(Side::Cleanup) {
-            for path in folder.ignored.iter().map(|i| folder.real.join(&i.path)) {
-                for file in self.files_in(&path) {
-                    let status = &self.report.files[file].status;
-                    ignored[file] = !matches!(status, Status::Ignored(_) | Status::Leftover(_));
-                }
-            }
+        };
+        if let Some(since) = since {
+            self.since = since;
         }
         let mut changed = Vec::new();
         for (file, ignored) in ignored.into_iter().enumerate() {
@@ -418,6 +444,195 @@ impl Results {
         }
         self.copies.get_mut().clear();
         true
+    }
+
+    /// Why only a new check can answer, if this is what is ignored.
+    pub fn needs_check(&self, now: &Session) -> Option<Late> {
+        self.look_ahead(now).err()
+    }
+
+    /// The rules added since the check, when they are not those of now, and the ignored files.
+    fn look_ahead(&self, now: &Session) -> Result<(Option<Since>, Vec<bool>), Late> {
+        if !self.checked.answers_for(now) {
+            return Err(Late::NeverRead);
+        }
+        let always = &now.always.added;
+        let rules = always
+            .iter()
+            .filter(|rule| !self.checked.always.added.contains(rule));
+        let rules: Vec<String> = rules.cloned().collect();
+        let mut new = None;
+        if rules != self.since.rules {
+            // The answers that are still to come do not know about it.
+            if self.is_checking() || self.report.files.iter().any(|f| f.status == Status::Unread) {
+                return Err(Late::NotDone);
+            }
+            new = Some(self.left_out_since(rules));
+        }
+        let since = new.as_ref().unwrap_or(&self.since);
+        let mut ignored = vec![false; self.report.files.len()];
+        for &(file, _) in &since.files {
+            ignored[file] = true;
+        }
+        for folder in now.folders(Side::Cleanup) {
+            for path in folder.ignored.iter().map(|i| folder.real.join(&i.path)) {
+                for file in self.files_in(&path) {
+                    ignored[file] = !is_left_out(&self.report.files[file].status);
+                }
+            }
+        }
+        let is_doubtful = since.doubtful.iter().any(|&file| !ignored[file]);
+        let mut twins = since.doubtful_twins.iter();
+        let has_twins = |(ours, theirs): &(Vec<usize>, usize)| {
+            ours.iter().filter(|&&file| !ignored[file]).count() + theirs > 1
+        };
+        match is_doubtful || twins.any(has_twins) {
+            true => Err(Late::Copies),
+            false => Ok((new, ignored)),
+        }
+    }
+
+    /// What these rules leave out of the results.
+    fn left_out_since<'a>(&'a self, texts: Vec<String>) -> Since {
+        let rules = texts.iter().enumerate();
+        let rules = rules.filter_map(|(i, text)| Some((i, Rule::new(text).ok()?.resolved())));
+        let rules: Vec<(usize, Rule)> = rules.collect();
+        let mut since = Since {
+            rules: texts,
+            ..Since::default()
+        };
+        if rules.is_empty() {
+            return since;
+        }
+        for (i, rule) in &rules {
+            let files = self.covered_by(rule).into_iter();
+            let files = files.filter(|&file| !is_left_out(&self.report.files[file].status));
+            since.files.extend(files.map(|file| (file, *i)));
+        }
+        since.files.sort_unstable();
+        since.files.dedup_by_key(|(file, _)| *file);
+        // The user sees this while typing, and most of the rules have nothing to do with Reference.
+        let names = self.names_away();
+        if !names
+            .iter()
+            .any(|name| rules.iter().any(|(_, rule)| rule.may_match(name)))
+        {
+            return since;
+        }
+        // Thousands of files are in the same folder: what is around them is only looked at once.
+        let mut folders: HashMap<&OsStr, bool> = HashMap::new();
+        let mut is_covered = |copy: &'a Path| {
+            let around = copy.parent().unwrap_or(copy);
+            let is_inside = folders.entry(around.as_os_str()).or_insert_with(|| {
+                let mut inside = around.ancestors().take_while(|f| !self.is_reference(f));
+                inside.any(|folder| rules.iter().any(|(_, rule)| rule.matches(folder, false)))
+            });
+            *is_inside || rules.iter().any(|(_, rule)| rule.matches(copy, true))
+        };
+        for (i, file) in self.report.files.iter().enumerate() {
+            if let Status::Safe(copies) = &file.status {
+                let mut copies = std::iter::once(copies.closest()).chain(copies.others());
+                if copies.any(&mut is_covered) {
+                    since.doubtful.push(i);
+                }
+            }
+        }
+        for set in self.report.twins.iter().flatten() {
+            if set.reference.iter().any(|twin| is_covered(&twin.path)) {
+                let twins = (set.cleanup.clone(), set.reference.len());
+                since.doubtful_twins.push(twins);
+            }
+        }
+        since
+    }
+
+    /// It takes some time, but only once.
+    pub fn names_away(&self) -> &HashSet<String> {
+        self.away.get_or_init(|| {
+            let safe = self
+                .report
+                .files
+                .iter()
+                .filter_map(|file| match &file.status {
+                    Status::Safe(copies) => Some(copies),
+                    _ => None,
+                });
+            let safe =
+                safe.flat_map(|copies| std::iter::once(copies.closest()).chain(copies.others()));
+            let twins = self.report.twins.iter().flatten();
+            let twins = twins.flat_map(|set| set.reference.iter().map(|twin| twin.path.as_path()));
+            let mut names = HashSet::new();
+            let mut folders = HashSet::new();
+            for path in safe.chain(twins) {
+                names.insert(path.file_name().unwrap_or_default());
+                let around = path.parent().into_iter().flat_map(Path::ancestors);
+                for folder in around {
+                    if !folders.insert(folder.as_os_str()) || self.is_reference(folder) {
+                        break;
+                    }
+                    names.insert(folder.file_name().unwrap_or_default());
+                }
+            }
+            names
+                .iter()
+                .map(|name| name.to_string_lossy().into_owned())
+                .collect()
+        })
+    }
+
+    /// One of the folders chosen by the user.
+    fn is_reference(&self, folder: &Path) -> bool {
+        self.report.reference.iter().any(|chosen| chosen == folder)
+    }
+
+    /// The files of Cleanup that this rule leaves out, even if another one does too.
+    fn covered_by(&self, rule: &Rule) -> Vec<usize> {
+        // A folder always comes before those inside it. The chosen ones are always listed.
+        let mut covered = vec![false; self.folders.len()];
+        for (i, folder) in self.folders.iter().enumerate() {
+            covered[i] = folder
+                .parent
+                .is_some_and(|parent| covered[parent] || rule.matches(&folder.path, false));
+        }
+        let files = self.report.files.iter().enumerate();
+        let files = files.filter(|(i, file)| {
+            !matches!(file.status, Status::System(_))
+                && (covered[self.holders[*i]] || rule.matches(&file.path, true))
+        });
+        files.map(|(i, _)| i).collect()
+    }
+
+    /// The rule that ignores this file, or all the files of this folder.
+    pub fn rule_of(&self, item: Item) -> Option<String> {
+        let of_file = |file: usize| match self.report.files[file].status {
+            Status::Ignored(rule) => Some(self.report.rules[rule].text()),
+            _ => {
+                let files = &self.since.files;
+                let place = files.binary_search_by_key(&file, |(file, _)| *file).ok()?;
+                Some(self.since.rules[files[place].1].as_str())
+            }
+        };
+        match item {
+            Item::File(file) => of_file(file).map(String::from),
+            Item::Folder(folder) => {
+                let mut files = self.folders[folder].files.clone();
+                let rule = of_file(files.next()?)?;
+                files
+                    .all(|file| of_file(file) == Some(rule))
+                    .then(|| rule.into())
+            }
+            _ => None,
+        }
+    }
+
+    /// A folder of the system: it looks like a file here, because nothing is known of what is inside.
+    pub fn is_system(&self, item: Item) -> bool {
+        matches!(item, Item::File(file) if matches!(self.report.files[file].status, Status::System(_)))
+    }
+
+    /// How many files of Cleanup this rule leaves out.
+    pub fn count_covered(&self, rule: &Rule) -> usize {
+        self.covered_by(&rule.resolved()).len()
     }
 
     /// The file with this path, or all those inside.
@@ -442,7 +657,7 @@ impl Results {
             Status::Missing | Status::SameFile(_) => Filter::Missing,
             Status::CantTell(_) => Filter::CantTell,
             Status::Unread => Filter::Unread,
-            Status::Ignored(_) | Status::Leftover(_) => Filter::Ignored,
+            Status::Ignored(_) | Status::Leftover(_) | Status::System(_) => Filter::Ignored,
         };
         is == filter || filter == Filter::All && is != Filter::Ignored
     }
@@ -585,7 +800,9 @@ impl Results {
             let file = &self.report.files[file];
             let copy = match &file.status {
                 Status::Safe(copies) => copies.closest(),
-                Status::Empty | Status::Ignored(_) | Status::Leftover(_) => continue,
+                Status::Empty | Status::Ignored(_) | Status::Leftover(_) | Status::System(_) => {
+                    continue;
+                }
                 Status::Missing | Status::SameFile(_) | Status::CantTell(_) | Status::Unread => {
                     is_same = false;
                     continue;
@@ -644,9 +861,9 @@ impl Results {
             Answer::Keep => format!("{} {} not in Reference", count_files(missing), is(missing)),
             Answer::CantTell => format!("{} could not be checked", count_files(cant_tell)),
             // The ignored files may exist nowhere else.
-            Answer::Safe if totals.ignored > 0 => "Everything left is in Reference".into(),
+            Answer::Safe if totals.is_partial() => "Everything left is in Reference".into(),
             Answer::Safe => "Everything is in Reference".into(),
-            Answer::Nothing if totals.ignored > 0 => "Everything is ignored".into(),
+            Answer::Nothing if totals.is_partial() => "Everything is ignored".into(),
             Answer::Nothing => "There are no files in Cleanup".into(),
         };
         if unread > 0 {
@@ -665,8 +882,9 @@ impl Results {
         if cant_tell > 0 && missing > 0 {
             numbers += &format!(", {} could not be checked", number(cant_tell as u64));
         }
-        if totals.ignored > 0 {
-            numbers += &format!(", {} ignored", number(totals.ignored as u64));
+        if totals.is_partial() {
+            let ignored = self.counts(Filter::Ignored);
+            numbers += &format!(", {} ignored", number(ignored as u64));
         }
         numbers += ".";
         if self.bytes_found > 0 {
@@ -692,7 +910,7 @@ impl Results {
             Filter::Missing => totals.missing,
             Filter::CantTell => totals.cant_tell,
             Filter::Unread => totals.unread,
-            Filter::Ignored => totals.ignored,
+            Filter::Ignored => totals.ignored + totals.leftovers + totals.system,
         }
     }
 
@@ -752,6 +970,7 @@ impl Results {
             Status::Unread => (Tone::Unknown, "Not checked"),
             Status::Ignored(_) => (Tone::Partly, "Ignored by you"),
             Status::Leftover(_) => (Tone::Quiet, "System leftover"),
+            Status::System(_) => (Tone::Quiet, "System folder"),
         };
         (tone, text.into())
     }
@@ -868,7 +1087,8 @@ impl Results {
             Status::CantTell(why) => why.clone(),
             Status::Unread => "Looks identical".into(),
             Status::Ignored(_) => "Not checked".into(),
-            Status::Leftover(_) => "Nothing to lose".into(),
+            Status::Leftover(_) => "Goes with its folder".into(),
+            Status::System(_) => "Never deleted".into(),
         };
         let unknown = matches!(result.status, Status::CantTell(_)) && !ignored;
         Twin {
@@ -986,12 +1206,13 @@ fn folder_answer(totals: &Totals) -> (Tone, String) {
         }
         Answer::CantTell => (Tone::Unknown, "? Can’t tell".into()),
         Answer::Unread => (Tone::Unknown, "Not checked".into()),
-        Answer::Safe if totals.ignored > 0 => {
-            let ignored = number(totals.ignored as u64);
+        Answer::Safe if totals.is_partial() => {
+            let ignored = number((totals.ignored + totals.system) as u64);
             (Tone::Partly, format!("✓ Safe, {ignored} ignored"))
         }
         Answer::Safe => (Tone::Safe, "✓ Safe to delete".into()),
         Answer::Nothing if totals.ignored > 0 => (Tone::Partly, "Ignored by you".into()),
+        Answer::Nothing if totals.system > 0 => (Tone::Quiet, "System folders".into()),
         Answer::Nothing => (Tone::Quiet, "No files".into()),
     }
 }
@@ -1098,6 +1319,14 @@ fn tree(report: &Report) -> (Vec<Folder>, Vec<usize>, Vec<usize>) {
     (folders, roots, holders)
 }
 
+/// It was not checked.
+pub fn is_left_out(status: &Status) -> bool {
+    matches!(
+        status,
+        Status::Ignored(_) | Status::Leftover(_) | Status::System(_)
+    )
+}
+
 fn rank(status: &Status) -> u8 {
     match status {
         Status::Missing | Status::SameFile(_) => 0,
@@ -1105,7 +1334,8 @@ fn rank(status: &Status) -> u8 {
         Status::Unread => 2,
         Status::Safe(_) | Status::Empty => 3,
         Status::Ignored(_) => 4,
-        Status::Leftover(_) => 5,
+        Status::System(_) => 5,
+        Status::Leftover(_) => 6,
     }
 }
 
@@ -1167,563 +1397,4 @@ fn leading_number(text: &str) -> (&str, &str) {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::fs;
-
-    use sleektwin_core::{Options, Progress, Rule, check};
-    use tempfile::TempDir;
-
-    use super::*;
-    use crate::session::{How, Place};
-
-    struct Disk(TempDir);
-
-    impl Disk {
-        /// Each file is a path, with its content.
-        fn new(files: &[(&str, &str)]) -> Disk {
-            let disk = Disk(tempfile::tempdir().unwrap());
-            for (path, content) in files {
-                let path = disk.path(path);
-                fs::create_dir_all(path.parent().unwrap()).unwrap();
-                fs::write(path, content).unwrap();
-            }
-            disk
-        }
-
-        fn path(&self, name: &str) -> PathBuf {
-            let root = self.0.path().canonicalize().unwrap();
-            root.join(name.split('/').collect::<PathBuf>())
-        }
-
-        fn session(&self, cleanup: &[&str], reference: &[&str]) -> Session {
-            let mut session = Session::default();
-            for (side, folders) in [(Side::Cleanup, cleanup), (Side::Reference, reference)] {
-                for folder in folders {
-                    let place = Place::find(&self.path(folder)).unwrap();
-                    session.add(side, place, How::Button);
-                }
-            }
-            session
-        }
-    }
-
-    fn run(session: &Session) -> Results {
-        let folders = |side| session.folders(side).iter().map(|f| f.real.clone());
-        let options = Options {
-            cleanup: folders(Side::Cleanup).collect(),
-            reference: folders(Side::Reference).collect(),
-            ignore: Rule::leftovers()
-                .into_iter()
-                .chain(session.rules())
-                .collect(),
-            threads: 2,
-            duplicates: true,
-            cache: None,
-        };
-        let report = check(&options, &Progress::default()).unwrap();
-        Results::new(session.clone(), report)
-    }
-
-    /// The rows as text, such as `v Phone` for an open folder.
-    fn show(results: &Results, view: &View) -> Vec<String> {
-        let rows = results.rows(view);
-        let text = |row: &Row| {
-            let arrow = match row.item {
-                Item::File(_) => "",
-                Item::Folder(_) if row.is_open => "v ",
-                _ => "> ",
-            };
-            let name = name(results.path(row.item));
-            format!("{}{arrow}{name}", "  ".repeat(row.depth))
-        };
-        rows.iter().map(text).collect()
-    }
-
-    fn only(filter: Filter) -> View {
-        View {
-            filter,
-            ..View::default()
-        }
-    }
-
-    fn named(name: &str) -> View {
-        View {
-            name: name.into(),
-            ..View::default()
-        }
-    }
-
-    fn list(sort: Sort) -> View {
-        View {
-            as_list: true,
-            sort,
-            ..View::default()
-        }
-    }
-
-    fn find(results: &Results, end: &str) -> Item {
-        let folders = (0..results.folders.len()).map(Item::Folder);
-        let mut items = folders.chain((0..results.holders.len()).map(Item::File));
-        let end: PathBuf = end.split('/').collect();
-        items
-            .find(|item| results.path(*item).ends_with(&end))
-            .unwrap()
-    }
-
-    /// The case of the mockup, smaller.
-    fn phone() -> Disk {
-        Disk::new(&[
-            ("Phone/Camera/IMG_2.jpg", "only here"),
-            ("Phone/Camera/IMG_10.jpg", "only here too"),
-            ("Phone/Camera/IMG_3.jpg", "beach"),
-            ("Phone/Ski trip/a.jpg", "ski a"),
-            ("Phone/Ski trip/day 2/b.jpg", "ski b, longer"),
-            ("Phone/WhatsApp/x.jpg", "ski a"),
-            ("Phone/WhatsApp/Thumbs.db", "system"),
-            ("Phone/notes.txt", "only here three"),
-            ("Photos/2026/Beach/sunset.jpg", "beach"),
-            ("Photos/2026/Ski/a.jpg", "ski a"),
-            ("Photos/2026/Ski/day 2/b.jpg", "ski b, longer"),
-        ])
-    }
-
-    #[test]
-    fn what_needs_attention_comes_first() {
-        let disk = phone();
-        let results = run(&disk.session(&["Phone"], &["Photos"]));
-        let mut view = View::default();
-        let closed = [
-            "v Phone",
-            "  > Camera",
-            "  > Ski trip",
-            "  > WhatsApp",
-            "  notes.txt",
-        ];
-        assert_eq!(show(&results, &view), closed);
-        let Item::Folder(camera) = find(&results, "Camera") else {
-            unreachable!()
-        };
-        view.opened.insert(camera, true);
-        assert_eq!(
-            show(&results, &view)[1..5],
-            [
-                "  v Camera",
-                "    IMG_2.jpg",
-                "    IMG_10.jpg",
-                "    IMG_3.jpg"
-            ]
-        );
-        view.reversed = true;
-        assert_eq!(
-            show(&results, &view)[1..3],
-            ["  > WhatsApp", "  > Ski trip"]
-        );
-        assert_eq!(
-            results.headline(),
-            (
-                "3 files are not in Reference".into(),
-                "4 of 7 found. 28 bytes can be freed.".into()
-            )
-        );
-    }
-
-    #[test]
-    fn a_filter_opens_only_the_mixed_folders() {
-        let disk = phone();
-        let results = run(&disk.session(&["Phone"], &["Photos"]));
-        assert_eq!(
-            show(&results, &only(Filter::Missing)),
-            [
-                "v Phone",
-                "  v Camera",
-                "    IMG_2.jpg",
-                "    IMG_10.jpg",
-                "  notes.txt"
-            ]
-        );
-        assert_eq!(
-            show(&results, &only(Filter::Safe)),
-            [
-                "v Phone",
-                "  v Camera",
-                "    IMG_3.jpg",
-                "  > Ski trip",
-                "  > WhatsApp"
-            ]
-        );
-        assert!(show(&results, &only(Filter::CantTell)).is_empty());
-        assert_eq!(
-            show(&results, &only(Filter::Ignored)),
-            ["v Phone", "  v WhatsApp", "    Thumbs.db"]
-        );
-    }
-
-    #[test]
-    fn a_name_finds_files_and_folders() {
-        let disk = phone();
-        let results = run(&disk.session(&["Phone"], &["Photos"]));
-        let jpg = ["v Phone", "  v Camera", "    IMG_3.jpg"];
-        assert_eq!(show(&results, &named(" g_3 ")), jpg);
-        // The name of a folder brings what is inside.
-        assert_eq!(show(&results, &named("SKI")), ["v Phone", "  > Ski trip"]);
-        let mut view = named("ski");
-        view.as_list = true;
-        assert_eq!(show(&results, &view), ["a.jpg", "b.jpg"]);
-        assert!(show(&results, &named("nothing")).is_empty());
-    }
-
-    #[test]
-    fn the_list_can_be_sorted() {
-        let disk = phone();
-        let results = run(&disk.session(&["Phone"], &["Photos"]));
-        let by_name = [
-            "a.jpg",
-            "b.jpg",
-            "IMG_2.jpg",
-            "IMG_3.jpg",
-            "IMG_10.jpg",
-            "notes.txt",
-            "x.jpg",
-        ];
-        assert_eq!(show(&results, &list(Sort::Name)), by_name);
-        let mut view = list(Sort::Name);
-        view.reversed = true;
-        let from_the_end: Vec<_> = by_name.into_iter().rev().collect();
-        assert_eq!(show(&results, &view), from_the_end);
-        assert_eq!(show(&results, &list(Sort::Size))[0], "notes.txt");
-        let by_status = show(&results, &list(Sort::Status));
-        assert_eq!(
-            by_status[..4],
-            ["IMG_2.jpg", "IMG_10.jpg", "notes.txt", "a.jpg"]
-        );
-    }
-
-    #[test]
-    fn numbers_in_names_are_sorted_by_value() {
-        let sorted = ["1", "01 b", "2", "10", "a", "a1", "a1b", "a02", "a10", "b"];
-        for (i, a) in sorted.iter().enumerate() {
-            for (j, b) in sorted.iter().enumerate() {
-                assert_eq!(compare_names(a, b), i.cmp(&j), "{a} and {b}");
-            }
-        }
-        assert_ne!(compare_names("a1", "a01"), Ordering::Equal);
-    }
-
-    #[test]
-    fn ignoring_files_changes_the_answers_around_them() {
-        let disk = phone();
-        let mut session = disk.session(&["Phone"], &["Photos"]);
-        let mut results = run(&session);
-        let camera = find(&results, "Camera");
-        let answer = |results: &Results, end| results.answer(find(results, end)).1;
-        assert_eq!(answer(&results, "Camera"), "! Keep: 2 missing");
-
-        for name in ["IMG_2.jpg", "IMG_10.jpg"] {
-            let path = disk.path("Phone/Camera").join(name);
-            assert!(session.ignore(Side::Cleanup, 0, &path, true));
-            assert!(results.follow(&session));
-        }
-        assert_eq!(
-            results.answer(camera),
-            (Tone::Partly, "✓ Safe, 2 ignored".into())
-        );
-        assert_eq!(answer(&results, "Phone"), "! Keep: 1 missing");
-        assert_eq!(answer(&results, "IMG_2.jpg"), "Ignored by you");
-        assert_eq!(
-            results.headline(),
-            (
-                "1 file is not in Reference".into(),
-                "4 of 5 found, 2 ignored. 28 bytes can be freed.".into()
-            )
-        );
-        assert_eq!(results.counts(Filter::Ignored), 2);
-        assert_eq!(
-            show(&results, &only(Filter::Missing)),
-            ["v Phone", "  notes.txt"]
-        );
-        assert_eq!(
-            results
-                .copies(match camera {
-                    Item::Folder(folder) => folder,
-                    _ => unreachable!(),
-                })
-                .folders,
-            1
-        );
-
-        // The same answers as a new check.
-        let again = run(&session);
-        assert_eq!(again.totals(), results.totals());
-        assert_eq!(again.headline(), results.headline());
-
-        // And back.
-        session
-            .stop_ignoring(Side::Cleanup, 0, &Path::new("Camera").join("IMG_2.jpg"))
-            .unwrap();
-        assert!(results.follow(&session));
-        assert_eq!(answer(&results, "Camera"), "! Keep: 1 missing");
-        // After the new check, this file was not looked at.
-        let mut again = again;
-        assert!(!again.follow(&session));
-    }
-
-    #[test]
-    fn ignoring_a_whole_folder_hides_it() {
-        let disk = phone();
-        let mut session = disk.session(&["Phone"], &["Photos"]);
-        let mut results = run(&session);
-        session.ignore(Side::Cleanup, 0, &disk.path("Phone/WhatsApp"), false);
-        assert!(results.follow(&session));
-        assert!(
-            !show(&results, &named("whats"))
-                .iter()
-                .any(|row| row.contains("WhatsApp"))
-        );
-        assert_eq!(
-            show(&results, &only(Filter::Ignored)),
-            ["v Phone", "  > WhatsApp"]
-        );
-        assert_eq!(results.ignored_at(&disk.path("Phone/WhatsApp")), 2);
-        // What the system left there goes with its folder: only one file is ignored by the user.
-        assert_eq!(results.counts(Filter::Ignored), 1);
-        assert_eq!(
-            run(&session).counts(Filter::All),
-            results.counts(Filter::All)
-        );
-    }
-
-    #[test]
-    fn a_folder_says_where_its_copies_are() {
-        let disk = phone();
-        let session = disk.session(&["Phone"], &["Photos"]);
-        let results = run(&session);
-        let twin = |end| results.twin(find(&results, end), &session);
-        let ski = twin("Ski trip");
-        assert_eq!(
-            (ski.sign, &ski.name[..], &ski.note[..]),
-            ("=", "Ski", "same structure and names")
-        );
-        assert_eq!(ski.path, Some(disk.path("Photos/2026/Ski")));
-        let whatsapp = twin("WhatsApp");
-        assert_eq!((whatsapp.sign, &whatsapp.name[..]), ("≈", "Ski"));
-        assert_eq!(
-            (&whatsapp.note[..], &whatsapp.differs[..]),
-            ("in this folder", "1 renamed")
-        );
-        let phone = twin("Phone");
-        assert_eq!(
-            (phone.sign, &phone.name[..], &phone.note[..]),
-            ("≠", "2026", "in 3 subfolders")
-        );
-        let sunset = twin("IMG_3.jpg");
-        assert_eq!((sunset.sign, &sunset.name[..]), ("≈", "sunset.jpg"));
-        assert_eq!(
-            sunset.note,
-            Path::new("2026").join("Beach").display().to_string()
-        );
-        assert_eq!(twin("IMG_2.jpg").note, "No copy found");
-    }
-
-    #[test]
-    fn a_file_knows_its_other_copies() {
-        let disk = Disk::new(&[
-            ("Phone/a.jpg", "a"),
-            ("Phone/b.jpg", "bb"),
-            ("Photos/Best of/12.jpg", "a"),
-            ("Photos/2026/a.jpg", "a"),
-            ("Photos/b.jpg", "bb"),
-        ]);
-        let session = disk.session(&["Phone"], &["Photos"]);
-        let results = run(&session);
-        let [a, b] = ["Phone/a.jpg", "Phone/b.jpg"].map(|end| find(&results, end));
-        let twin = results.twin(a, &session);
-        assert_eq!((&twin.name[..], twin.others), ("a.jpg", 1));
-        let others: Vec<_> = results.other_copies(a).collect();
-        assert_eq!(others, [disk.path("Photos/Best of/12.jpg")]);
-        assert_eq!(results.twin(b, &session).others, 0);
-        assert_eq!(results.other_copies(b).count(), 0);
-    }
-
-    #[test]
-    fn a_reference_folder_inside_cleanup_must_be_kept() {
-        let disk = Disk::new(&[
-            ("Disk/Phone/a.jpg", "a"),
-            ("Disk/Sorted/Photos/a.jpg", "a"),
-            ("Disk/Sorted/b.jpg", "a"),
-        ]);
-        let results = run(&disk.session(&["Disk"], &["Disk/Sorted/Photos"]));
-        let answer = |end| results.answer(find(&results, end));
-        assert_eq!(answer("Disk"), (Tone::Partly, "✓ Safe, keep Photos".into()));
-        assert_eq!(
-            answer("Sorted"),
-            (Tone::Partly, "✓ Safe, keep Photos".into())
-        );
-        assert_eq!(answer("Phone"), (Tone::Safe, "✓ Safe to delete".into()));
-        assert_eq!(answer("Photos"), (Tone::Quiet, "In Reference".into()));
-        assert_eq!(answer("Photos/a.jpg"), (Tone::Quiet, "In Reference".into()));
-        assert!(results.is_kept(find(&results, "Photos")));
-    }
-
-    #[test]
-    fn copies_in_several_reference_folders() {
-        let disk = Disk::new(&[
-            ("Phone/a.jpg", "a"),
-            ("Phone/b.jpg", "bb"),
-            ("Photos/a.jpg", "a"),
-            ("Old/b.jpg", "bb"),
-        ]);
-        let session = disk.session(&["Phone"], &["Photos", "Old"]);
-        let results = run(&session);
-        let phone = results.twin(find(&results, "Phone"), &session);
-        assert_eq!((phone.sign, &phone.name[..]), ("≈", "Photos, Old"));
-        assert_eq!((&phone.note[..], phone.path), ("2 folders", None));
-        let photo = results.twin(find(&results, "a.jpg"), &session);
-        assert_eq!(photo.note, "Photos");
-    }
-
-    #[test]
-    fn every_chosen_folder_has_a_row() {
-        let disk = Disk::new(&[
-            ("Phone 10/a.jpg", "a"),
-            ("Phone 2/a.jpg", "a"),
-            ("Photos/a.jpg", "a"),
-        ]);
-        fs::create_dir(disk.path("Empty")).unwrap();
-        let session = disk.session(&["Phone 10", "Phone 2", "Empty"], &["Photos"]);
-        let results = run(&session);
-        let expected = ["v Phone 2", "  a.jpg", "v Phone 10", "  a.jpg", "v Empty"];
-        assert_eq!(show(&results, &View::default()), expected);
-        assert_eq!(
-            results.answer(find(&results, "Empty")),
-            (Tone::Quiet, "No files".into())
-        );
-        assert!(results.is_root(find(&results, "Empty")));
-        assert_eq!(results.headline().0, "Everything is in Reference");
-        assert_eq!(show(&results, &only(Filter::Missing)), [""; 0]);
-    }
-
-    #[test]
-    fn a_folder_that_cannot_be_read_is_not_safe() {
-        // Made by hand: a test cannot rely on permissions, which do not stop an administrator.
-        let root: PathBuf = std::path::absolute("Phone").unwrap();
-        let file = |path: &str, status| FileResult {
-            path: root.join(path),
-            size: 1,
-            modified: None,
-            status,
-        };
-        let unread = || Status::CantTell("denied".into());
-        let report = Report {
-            cleanup: vec![root.clone()],
-            reference: Vec::new(),
-            files: vec![
-                file("a", unread()),
-                file("b", unread()),
-                FileResult {
-                    path: root.join("b").join("c"),
-                    ..file("", Status::Empty)
-                },
-            ],
-            rules: Vec::new(),
-            reference_totals: Vec::new(),
-            reference_folders: Default::default(),
-            twins: Vec::new(),
-            reference_problems: Vec::new(),
-            bytes_read: 0,
-            bytes_cached: 0,
-            cache_problem: None,
-        };
-        let results = Results::new(Session::default(), report);
-        let mut view = View::default();
-        assert_eq!(show(&results, &view), ["v Phone", "  > b", "  a"]);
-        let folder = results.rows(&view)[1].item;
-        assert_eq!(
-            results.answer(folder),
-            (Tone::Unknown, "? Can’t tell".into())
-        );
-        view.opened.insert(1, true);
-        // The folder says itself why.
-        assert_eq!(
-            show(&results, &view),
-            ["v Phone", "  v b", "    b", "    c", "  a"]
-        );
-        assert_eq!(results.headline().0, "2 files could not be checked");
-    }
-
-    #[test]
-    fn the_answers_change_during_a_check_and_the_rows_do_not() {
-        let root: PathBuf = std::path::absolute("Phone").unwrap();
-        let file = |path: &str, size, status| FileResult {
-            path: root.join(path),
-            size,
-            modified: None,
-            status,
-        };
-        let report = Report {
-            cleanup: vec![root.clone()],
-            reference: Vec::new(),
-            files: vec![
-                file("a/1", 30, Status::Unread),
-                file("a/2", 70, Status::Unread),
-                file("b/3", 10, Status::Empty),
-                file("c/4", 10, Status::Unread),
-            ],
-            rules: Vec::new(),
-            reference_totals: Vec::new(),
-            reference_folders: Default::default(),
-            twins: Vec::new(),
-            reference_problems: Vec::new(),
-            bytes_read: 0,
-            bytes_cached: 0,
-            cache_problem: None,
-        };
-        let mut results = Results::first(Session::default(), report);
-        let view = View::default();
-        let rows = ["v Phone", "  > a", "  > c", "  > b"];
-        assert_eq!(show(&results, &view), rows);
-        let answer = |results: &Results, name: &str| results.answer(find(results, name)).1;
-        assert_eq!(answer(&results, "a"), "Checking…");
-        assert_eq!(answer(&results, "1"), "Checking…");
-        assert_eq!(answer(&results, "b"), "✓ Safe to delete");
-        assert_eq!(results.headline_so_far(), "Nothing is missing so far");
-        assert_eq!(results.counts(Filter::Safe), 1);
-        assert_eq!(results.counts(Filter::Unread), 3);
-        assert_eq!(show(&results, &only(Filter::Safe)), ["v Phone", "  > b"]);
-
-        results.learn(vec![(0, Status::Empty)]);
-        assert_eq!(answer(&results, "a"), "Checking… 30%");
-        assert_eq!(answer(&results, "Phone"), "Checking… 33%");
-        // It looked identical, and is not.
-        results.learn(vec![(3, Status::Missing)]);
-        assert_eq!(answer(&results, "c"), "! Keep: 1 missing");
-        assert_eq!(answer(&results, "Phone"), "! Keep: 1 missing");
-        let so_far = results.headline_so_far();
-        assert_eq!(so_far, "1 file is not in Reference so far");
-        assert_eq!(show(&results, &view), rows);
-
-        results.learn(vec![(1, Status::Empty)]);
-        assert_eq!(answer(&results, "a"), "✓ Safe to delete");
-        results.finish(End::default());
-        assert_eq!(
-            show(&results, &view),
-            ["v Phone", "  > c", "  > a", "  > b"]
-        );
-        assert_eq!(results.headline().0, "1 file is not in Reference");
-    }
-
-    #[test]
-    fn long_paths_leave_room_for_the_name() {
-        let path = |parts: &[&str]| -> PathBuf {
-            let root = if cfg!(windows) { r"K:\" } else { "/" };
-            Path::new(root).join(parts.iter().collect::<PathBuf>())
-        };
-        let text = |parts: &[&str]| before(&path(parts)).replace('\\', "/");
-        assert!(text(&["Photos"]).ends_with('/') && text(&["Photos"]).len() <= 3);
-        assert_eq!(
-            text(&["home", "someone", "photos", "2026", "Ski"]),
-            "…/2026/"
-        );
-        let long = ["home", "a rather long name", "Ski"];
-        assert_eq!(text(&long), "…/");
-    }
-}
+mod tests;

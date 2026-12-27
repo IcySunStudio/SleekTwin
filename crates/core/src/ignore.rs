@@ -2,7 +2,7 @@
 //!
 //! An ignored file counts nowhere: it is not missing in Cleanup, and it is not a copy in Reference.
 
-use std::path::{MAIN_SEPARATOR, MAIN_SEPARATOR_STR, Path};
+use std::path::{MAIN_SEPARATOR, MAIN_SEPARATOR_STR, Path, PathBuf};
 use std::str::Chars;
 
 use crate::display_path;
@@ -16,8 +16,17 @@ pub struct Rule {
     exact: bool,
     /// `*` and `?` are ordinary characters, as Linux allows in a name.
     literal: bool,
-    /// Made by the system, so it has no content to lose. Says which system.
-    leftover: Option<&'static str>,
+    origin: Origin,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Origin {
+    /// Typed or chosen.
+    User,
+    /// Made by this system, so it has no content to lose.
+    Leftover(&'static str),
+    /// A folder of the system or of the programs.
+    System,
 }
 
 impl Rule {
@@ -54,7 +63,7 @@ impl Rule {
             names,
             exact: from_the_top || drive > 0,
             literal: false,
-            leftover: None,
+            origin: Origin::User,
         })
     }
 
@@ -65,7 +74,7 @@ impl Rule {
             names: names(path),
             exact: true,
             literal: true,
-            leftover: None,
+            origin: Origin::User,
         }
     }
 
@@ -76,13 +85,33 @@ impl Rule {
             names: vec![name.to_string()],
             exact: false,
             literal: false,
-            leftover: Some(system),
+            origin: Origin::Leftover(system),
         };
         vec![
             rule("Thumbs.db", "Windows"),
             rule("desktop.ini", "Windows"),
             rule(".DS_Store", "macOS"),
         ]
+    }
+
+    /// The folders of the system and of the programs, as they are on this computer. They are not even
+    /// listed. A copy there does not count: an update, or removing the program, would delete it.
+    pub fn system() -> Vec<Rule> {
+        let system = |rule: Rule| Rule {
+            origin: Origin::System,
+            ..rule
+        };
+        let mut rules: Vec<Rule> = Vec::new();
+        for path in system_folders() {
+            let rule = system(Rule::path(&path));
+            // A whole drive is never one of them, whatever the system says.
+            if path.parent().is_some() && !rules.contains(&rule) {
+                rules.push(rule);
+            }
+        }
+        // On every drive.
+        rules.extend(Rule::new(DRIVE_FOLDER).map(system));
+        rules
     }
 
     /// As the user typed it.
@@ -92,11 +121,31 @@ impl Rule {
 
     /// The system that made these files, when the rule was not added by the user.
     pub fn made_by(&self) -> Option<&'static str> {
-        self.leftover
+        match self.origin {
+            Origin::Leftover(system) => Some(system),
+            _ => None,
+        }
+    }
+
+    /// Whether it is about one place only.
+    pub fn is_exact(&self) -> bool {
+        self.exact
+    }
+
+    pub fn is_system(&self) -> bool {
+        self.origin == Origin::System
+    }
+
+    /// Whether it leaves out this file, when this folder around it is listed. The paths must be the real
+    /// ones, and the rule [`Rule::resolved`].
+    pub fn covers(&self, file: &Path, listed: &Path) -> bool {
+        let mut between = file.ancestors().take_while(|path| *path != listed);
+        between.next().is_some_and(|file| self.matches(file, true))
+            || between.any(|folder| self.matches(folder, false))
     }
 
     /// The same rule with the real path, for example when a network drive has a letter.
-    pub(crate) fn resolved(&self) -> Rule {
+    pub fn resolved(&self) -> Rule {
         let mut rule = self.clone();
         if self.exact && !self.literal {
             // A pattern is not a real path, only what comes before it is.
@@ -118,17 +167,22 @@ impl Rule {
         rule
     }
 
-    pub(crate) fn matches(&self, path: &Path, is_file: bool) -> bool {
-        if self.leftover.is_some() && !is_file {
+    /// Only this very path. What is inside a folder is left out with it.
+    pub fn matches(&self, path: &Path, is_file: bool) -> bool {
+        let is_leftover = self.made_by().is_some();
+        if (is_leftover && !is_file) || (self.is_system() && is_file) {
             return false;
         }
-        // They come from Windows and macOS, where the case does not matter.
-        let any_case = cfg!(windows) || self.leftover.is_some();
         if let [pattern] = &self.names[..]
             && !self.exact
         {
             let name = path.file_name().unwrap_or_default();
-            return fits(pattern, &name.to_string_lossy(), any_case);
+            return fits(pattern, &name.to_string_lossy(), self.any_case());
+        }
+        // Almost always enough to say no, without cutting the whole path into names.
+        let name = path.file_name();
+        if name.is_some_and(|name| !self.may_match(&name.to_string_lossy())) {
+            return false;
         }
         let names = names(path);
         let Some(before) = names.len().checked_sub(self.names.len()) else {
@@ -138,8 +192,66 @@ impl Rule {
         if self.literal {
             return before == 0 && pairs.all(|(a, b)| a == b);
         }
+        let any_case = self.any_case();
         (before == 0 || !self.exact) && pairs.all(|(pattern, name)| fits(pattern, name, any_case))
     }
+
+    /// Whether it could leave out a file or a folder with this name, depending on what is around it.
+    pub fn may_match(&self, name: &str) -> bool {
+        self.names.last().is_some_and(|last| match self.literal {
+            true => last == name,
+            false => fits(last, name, self.any_case()),
+        })
+    }
+
+    /// Leftovers come from Windows and macOS, where the case does not matter.
+    fn any_case(&self) -> bool {
+        cfg!(windows) || self.made_by().is_some()
+    }
+}
+
+/// At the root of a drive, and only the system can read it.
+const DRIVE_FOLDER: &str = match cfg!(windows) {
+    true => "System Volume Information",
+    false => "lost+found",
+};
+
+/// They are not always in `C:`.
+#[cfg(windows)]
+fn system_folders() -> Vec<PathBuf> {
+    let folder = |name: &str| Some(PathBuf::from(std::env::var_os(name)?));
+    let mut folders: Vec<PathBuf> = [
+        "SystemRoot",
+        "ProgramFiles",
+        "ProgramFiles(x86)",
+        "ProgramData",
+    ]
+    .iter()
+    .filter_map(|name| folder(name))
+    .collect();
+    // `C:\Users\You\AppData`, from `C:\Users\You\AppData\Local`.
+    let around = folder("LOCALAPPDATA").and_then(|local| Some(local.parent()?.to_path_buf()));
+    let is_data = |path: &PathBuf| {
+        let name = path.file_name().unwrap_or_default();
+        name.eq_ignore_ascii_case("AppData")
+    };
+    folders.extend(around.filter(is_data));
+    folders.retain(|path| path.is_absolute());
+    let real = |path: PathBuf| path.canonicalize().unwrap_or(path);
+    folders.into_iter().map(real).collect()
+}
+
+/// Some of them are links to others, and stay so: a link is found by its own path.
+#[cfg(unix)]
+fn system_folders() -> Vec<PathBuf> {
+    let names = [
+        "usr", "etc", "var", "opt", "snap", "boot", "dev", "proc", "run", "sys", "bin", "sbin",
+        "lib", "lib32", "lib64", "libx32",
+    ];
+    let folders = names.iter().map(|name| Path::new("/").join(name));
+    folders
+        .filter(|path| path.symlink_metadata().is_ok())
+        .collect()
 }
 
 fn names(path: &Path) -> Vec<String> {
@@ -268,6 +380,44 @@ mod tests {
         assert!(ignored("Thumbs.db", true) && ignored("photos/Desktop.ini", true));
         assert!(!ignored("my Thumbs.db", true) && !ignored("Thumbs.db.jpg", true));
         assert!(!ignored("Thumbs.db", false), "a folder can hold anything");
+    }
+
+    #[test]
+    fn system_folders_come_from_this_computer() {
+        let rules = Rule::system();
+        let ignored = |path: &Path, is_file| rules.iter().any(|r| r.matches(path, is_file));
+        let (system, same_name) = match cfg!(windows) {
+            true => (
+                PathBuf::from(std::env::var_os("SystemRoot").unwrap()),
+                r"X:\Old computer\Windows",
+            ),
+            false => ("/usr".into(), "/media/old computer/usr"),
+        };
+        assert!(ignored(&system, false) && !ignored(&system, true));
+        // The folder is left out, not what the user chooses inside it.
+        assert!(!ignored(&system.join("fonts"), false));
+        assert!(!ignored(Path::new(same_name), false), "it is only a backup");
+        let drive = if cfg!(windows) { r"E:\" } else { "/media/usb" };
+        assert!(ignored(&Path::new(drive).join(DRIVE_FOLDER), false));
+        for rule in &rules {
+            assert!(rule.is_system() && rule.made_by().is_none());
+            assert!(!rule.names.is_empty() && rule.names != ["C:"], "{rule:?}");
+        }
+    }
+
+    #[test]
+    fn a_rule_covers_what_is_inside_a_folder() {
+        let covers = |rule: &str, file: &str| {
+            let path = |text: &str| PathBuf::from(text.replace('/', MAIN_SEPARATOR_STR));
+            let rule = Rule::new(rule).unwrap();
+            rule.covers(&path(file), &path("/home/me/cache"))
+        };
+        assert!(covers("old", "/home/me/cache/old/2024/a.jpg"));
+        assert!(covers("*.tmp", "/home/me/cache/a.tmp"));
+        assert!(!covers("old", "/home/me/cache/older/a.jpg"));
+        // The chosen folder is always listed.
+        assert!(!covers("cache", "/home/me/cache/a.jpg"));
+        assert!(!covers("me", "/home/me/cache/a.jpg"));
     }
 
     #[test]

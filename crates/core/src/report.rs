@@ -25,8 +25,10 @@ pub enum Status {
     Unread,
     /// It was not checked, because of this rule of the user, in the report.
     Ignored(usize),
-    /// The system made it, so there is nothing to lose. Says which rule of the report found it.
+    /// The system made it, so it goes with its folder. Says which rule of the report found it.
     Leftover(usize),
+    /// A folder of the system or of the programs, which was not even listed. Says which rule found it.
+    System(usize),
 }
 
 #[derive(Clone, Debug)]
@@ -35,6 +37,8 @@ pub struct FileResult {
     pub size: u64,
     pub modified: Option<SystemTime>,
     pub status: Status,
+    /// In a hidden folder.
+    pub in_hidden: bool,
 }
 
 impl FileResult {
@@ -89,6 +93,8 @@ pub struct Twins {
 pub struct Twin {
     pub path: PathBuf,
     pub modified: Option<SystemTime>,
+    /// In a hidden folder.
+    pub in_hidden: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,6 +126,8 @@ pub struct Totals {
     pub ignored: usize,
     /// Files made by the system, which nobody would miss.
     pub leftovers: usize,
+    /// Folders of the system, which were not listed.
+    pub system: usize,
 }
 
 impl Totals {
@@ -129,10 +137,12 @@ impl Totals {
         match status {
             Status::Ignored(_) => totals.ignored = 1,
             Status::Leftover(_) => totals.leftovers = 1,
+            Status::System(_) => totals.system = 1,
             _ => (totals.files, totals.bytes) = (1, size),
         }
         match status {
-            Status::Safe(_) | Status::Empty | Status::Ignored(_) | Status::Leftover(_) => {}
+            Status::Safe(_) | Status::Empty => {}
+            Status::Ignored(_) | Status::Leftover(_) | Status::System(_) => {}
             Status::Missing | Status::SameFile(_) => totals.missing = 1,
             Status::CantTell(_) => totals.cant_tell = 1,
             Status::Unread => (totals.unread, totals.unread_bytes) = (1, size),
@@ -145,6 +155,11 @@ impl Totals {
         self.files - self.missing - self.cant_tell - self.unread
     }
 
+    /// Something was not checked, so it has to stay.
+    pub fn is_partial(&self) -> bool {
+        self.ignored > 0 || self.system > 0
+    }
+
     pub fn answer(&self) -> Answer {
         if self.missing > 0 {
             Answer::Keep
@@ -152,7 +167,7 @@ impl Totals {
             Answer::Unread
         } else if self.cant_tell > 0 {
             Answer::CantTell
-        } else if self.files == 0 && (self.ignored > 0 || self.leftovers == 0) {
+        } else if self.files == 0 && (self.is_partial() || self.leftovers == 0) {
             Answer::Nothing
         } else {
             Answer::Safe
@@ -170,6 +185,7 @@ impl AddAssign for Totals {
         self.unread_bytes += other.unread_bytes;
         self.ignored += other.ignored;
         self.leftovers += other.leftovers;
+        self.system += other.system;
     }
 }
 
@@ -183,10 +199,11 @@ impl SubAssign for Totals {
         self.unread_bytes -= other.unread_bytes;
         self.ignored -= other.ignored;
         self.leftovers -= other.leftovers;
+        self.system -= other.system;
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Report {
     pub cleanup: Vec<PathBuf>,
     pub reference: Vec<PathBuf>,
@@ -198,6 +215,12 @@ pub struct Report {
     pub reference_totals: Vec<(usize, u64)>,
     /// How many files are directly in each folder of Reference.
     pub reference_folders: BTreeMap<PathBuf, usize>,
+    /// How many folders of the system were found, on both sides.
+    pub system_folders: usize,
+    /// How many files are in hidden folders, on both sides.
+    pub hidden_files: usize,
+    /// Whether the twins that are all in hidden folders were left out.
+    pub skips_hidden: bool,
     /// What exists more than once, when it was asked for. The files that look identical are together: they
     /// can turn out to be several sets, or none.
     pub twins: Vec<Vec<Twins>>,
@@ -222,7 +245,7 @@ impl Report {
 
     pub fn learn(&mut self, news: News) {
         match news {
-            News::First(first) => *self = first,
+            News::First(first) => *self = *first,
             News::Files(answers) => {
                 for (file, status) in answers {
                     self.files[file].status = status;
@@ -260,7 +283,9 @@ impl Report {
     pub fn ignored(&self) -> Vec<(&Rule, usize, u64)> {
         let mut ignored: Vec<_> = self.rules.iter().map(|rule| (rule, 0, 0)).collect();
         for file in &self.files {
-            if let Status::Ignored(rule) | Status::Leftover(rule) = file.status {
+            if let Status::Ignored(rule) | Status::Leftover(rule) | Status::System(rule) =
+                file.status
+            {
                 ignored[rule].1 += 1;
                 ignored[rule].2 += file.size;
             }

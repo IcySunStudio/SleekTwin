@@ -1,5 +1,5 @@
-//! The folders chosen by the user, and what is ignored in them for now. This is what the app finds again
-//! when it opens.
+//! The folders chosen by the user, what is ignored in them for now, and what is always ignored. This is what
+//! the app finds again when it opens.
 //!
 //! Everything that adds a folder goes through [`Session::effect`], so that the window can say what a drop
 //! would do before it happens.
@@ -132,11 +132,56 @@ pub enum How {
     Drop,
 }
 
+/// What is ignored whatever the folders.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Always {
+    /// As the user typed them, the last one at the end.
+    pub added: Vec<String>,
+    /// The folders of the system and of the programs.
+    pub system: bool,
+    /// Only for the duplicates.
+    pub hidden: bool,
+    pub leftovers: bool,
+}
+
+impl Default for Always {
+    fn default() -> Always {
+        Always {
+            added: Vec::new(),
+            system: true,
+            hidden: true,
+            leftovers: true,
+        }
+    }
+}
+
+impl Always {
+    /// The rules of the user. Those written on another system may have no meaning here.
+    pub fn rules(&self) -> impl Iterator<Item = Rule> {
+        self.added.iter().filter_map(|text| Rule::new(text).ok())
+    }
+
+    pub fn add(&mut self, text: String) {
+        if !self.added.contains(&text) {
+            self.added.push(text);
+        }
+    }
+
+    /// Whether what was left out before is still left out, and nothing else than what was added.
+    fn goes_further_than(&self, before: &Always) -> bool {
+        let is_known = |text: &String| self.added.contains(text);
+        let defaults = |a: &Always| [a.system, a.hidden, a.leftovers];
+        before.added.iter().all(is_known) && defaults(self) == defaults(before)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Session {
     cleanup: Vec<Chosen>,
     reference: Vec<Chosen>,
+    pub always: Always,
 }
 
 impl Session {
@@ -151,6 +196,14 @@ impl Session {
         match side {
             Side::Cleanup => &mut self.cleanup,
             Side::Reference => &mut self.reference,
+        }
+    }
+
+    /// Without any folder. What is always ignored does not depend on them.
+    pub fn emptied(&self) -> Session {
+        Session {
+            always: self.always.clone(),
+            ..Session::default()
         }
     }
 
@@ -296,16 +349,27 @@ impl Session {
         self.cleanup.iter().position(|f| real.starts_with(&f.real))
     }
 
-    /// What the engine has to leave out, on both sides.
+    /// What the engine has to leave out, on both sides. The hidden folders are not there: only the
+    /// duplicates leave them out.
     pub fn rules(&self) -> Vec<Rule> {
         let folders = Side::BOTH.into_iter().flat_map(|side| self.folders(side));
-        folders
-            .flat_map(|f| f.ignored.iter().map(|i| Rule::path(&f.real.join(&i.path))))
-            .collect()
+        let for_now = folders.flat_map(|f| {
+            let paths = f.ignored.iter().map(|i| f.real.join(&i.path));
+            paths.map(|path| Rule::path(&path))
+        });
+        let mut rules: Vec<Rule> = for_now.chain(self.always.rules()).collect();
+        if self.always.system {
+            rules.extend(Rule::system());
+        }
+        if self.always.leftovers {
+            rules.extend(Rule::leftovers());
+        }
+        rules
     }
 
     /// True if a check of `self` still answers for `now`: the same folders, with the same files ignored in
-    /// them, or more in Cleanup.
+    /// them, or more in Cleanup. What is now always ignored, and was not, is left to the caller: it can
+    /// also be in Reference.
     pub fn answers_for(&self, now: &Session) -> bool {
         let same = |a: &[Chosen], b: &[Chosen]| {
             a.len() == b.len() && a.iter().all(|a| b.iter().any(|b| a.real == b.real))
@@ -317,7 +381,8 @@ impl Session {
                 less.ignored.iter().all(covered)
             })
         };
-        same(&self.cleanup, &now.cleanup)
+        now.always.goes_further_than(&self.always)
+            && same(&self.cleanup, &now.cleanup)
             && same(&self.reference, &now.reference)
             && covers(&now.cleanup, &self.cleanup)
             && covers(&now.reference, &self.reference)

@@ -15,11 +15,10 @@
 
 <div style="{{row}};height:44px;flex-shrink:0;gap:6px;padding:0 16px">
 <div style="{{row}};width:220px"><span style="flex:1;font-weight:600">SleekTwin</span><sc-if value="{{ready}}"><button onClick="{{startOver}}" title="Empty both lists. Your files are not touched." style="{{row}};gap:6px;font:inherit;padding:5px 0 5px 8px;border:0;background:none;color:var(--mut2)"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M2.6 7a4.6 4.6 0 1 0 1.5-3.4L2.4 5.1"/><path d="M2.3 2.2v3h3"/></svg>Start over</button></sc-if></div><div style="flex:1"></div>
-<button onClick="{{flip}}" aria-label="{{flipLabel}}" title="{{flipLabel}}" style="{{tile}}">
+<button onClick="{{flip}}" aria-label="{{flipLabel}}" title="{{flipLabel}}" style="{{tile}};margin-right:14px">
 <sc-if value="{{isDark}}"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="9" cy="9" r="3.2"/><path d="M9 1.8v1.6M9 14.6v1.6M1.8 9h1.6M14.6 9h1.6M3.9 3.9l1.1 1.1M13 13l1.1 1.1M3.9 14.1 5 13M13 5l1.1-1.1"/></svg></sc-if>
 <sc-if value="{{isLight}}"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M15 10.6A6.3 6.3 0 0 1 7.4 3a6.3 6.3 0 1 0 7.6 7.6z"/></svg></sc-if>
 </button>
-<button onClick="{{openPanel}}" aria-label="Settings" title="Settings" style="{{tile}};margin-right:14px"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 5.5h6M12.5 5.5h3M2.5 12.5h3M9.5 12.5h6"/><circle cx="10.5" cy="5.5" r="2"/><circle cx="7.5" cy="12.5" r="2"/></svg></button>
 <div aria-hidden="true" style="display:flex;gap:22px;color:var(--mut2)"><span>–</span><span>□</span><span>×</span></div>
 </div>
 
@@ -51,9 +50,11 @@
 <sc-if value="{{d.target}}"><button onClick="{{d.drop}}" style="text-align:left;font:inherit;font-size:12px;padding:9px 10px;border:0;border-radius:8px;background:var(--keptBg);color:var(--keptInk)"><b style="font-weight:600">Drop to add it to Reference.</b> It will be ignored in Cleanup.</button></sc-if>
 </div>
 </sc-for>
-<sc-if value="{{ready}}"><div style="{{hint}}">You can also drop folders here.</div>
-<button onClick="{{openPanel}}" style="align-self:flex-start;font:inherit;font-size:12px;padding:2px 0;border:0;background:none;color:var(--blInk);text-decoration:underline;text-underline-offset:3px">{{ignNote}}</button>
-<div style="{{hint}}">3 system leftovers, nothing to lose</div></sc-if>
+<div>
+<div style="{{row}};gap:8px"><span style="flex:1;font-size:15px;font-weight:600">Ignored</span><button onClick="{{openPanel}}" aria-label="Edit what is always ignored" style="{{btn}};font-weight:500;padding:4px 10px;border-radius:6px">Edit</button></div>
+<div style="{{hint}};{{cut}}">{{rulesNote}}</div>
+<sc-if value="{{ready}}"><div style="{{hint}}">{{aside}}</div></sc-if>
+</div>
 <div style="flex:1"></div>
 <button onClick="{{rescan}}" disabled="{{empty}}" style="{{btn}};font-weight:600;padding:10px 0;border-radius:8px;opacity:{{scanFade}};display:flex;justify-content:center;gap:8px"><sc-if value="{{scanIcon}}"><svg aria-hidden="true" width="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="{{scanIcon}}"/></svg></sc-if>{{scanLabel}}</button>
 <div style="{{hint}};text-align:center;height:18px">{{scanNote}}</div>
@@ -91,6 +92,7 @@
 <sc-if value="{{isCmp}}">
 <div style="display:flex;gap:4px">
 <sc-for list="{{chips}}" as="c">
+<sc-if value="{{c.apart}}"><span aria-hidden="true" style="width:1px;height:18px;margin:0 6px;align-self:center;background:var(--ctl)"></span></sc-if>
 <button onClick="{{c.pick}}" aria-pressed="{{c.on}}" style="font:inherit;white-space:nowrap;padding:5px 10px;border:1px solid {{c.line}};border-radius:6px;background:var(--card);color:var(--ink)">{{c.label}} <span style="color:var(--mut)">{{c.n}}</span></button>
 </sc-for>
 </div>
@@ -290,31 +292,29 @@
 
 <sc-if value="{{panel}}">
 <div style="{{shade}}">
-<div role="dialog" aria-modal="true" aria-labelledby="ign-title" style="{{col}};width:820px;max-height:830px;box-sizing:border-box;border-radius:12px;background:var(--pop);overflow:hidden">
-<div style="display:flex;align-items:flex-end;gap:16px;padding:20px 24px 14px"><div style="flex:1"><div id="ign-title" style="font-size:18px;font-weight:600">Ignored folders and files</div><div style="color:var(--mut)">A folder that you add to Cleanup or Reference yourself is always scanned.</div></div><div style="{{hint}}">Ignored in the last scan</div></div>
-<div style="{{col}};flex:1;min-height:0;overflow-y:auto;padding:0 24px 14px;gap:15px">
+<div role="dialog" aria-modal="true" aria-labelledby="ign-title" style="{{col}};width:640px;max-height:800px;box-sizing:border-box;border-radius:12px;background:var(--pop);overflow:hidden">
+<div style="padding:20px 24px 14px"><div id="ign-title" style="font-size:18px;font-weight:600">Always ignored</div><div style="color:var(--mut)">These rules apply to every folder. What you ignore for now is on the left, under its folder.</div></div>
+<div style="{{col}};flex:1;min-height:0;overflow-y:auto;padding:0 24px 18px;gap:20px">
+<div style="{{col}};gap:8px">
+<div style="display:flex;gap:8px"><input type="text" aria-label="Name, ending or path to ignore" aria-describedby="ign-help" placeholder="Name, ending or path" value="{{draft}}" onChange="{{setDraft}}" style="{{body}};{{btn}};box-sizing:border-box;padding:8px 12px;border-radius:8px"><button onClick="{{addDraft}}" disabled="{{draftBad}}" style="{{btn}};padding:8px 18px;border-radius:8px;font-weight:600;opacity:{{draftFade}}">Add</button></div>
+<div id="ign-help" aria-live="polite" style="font-size:12px;color:{{draftInk}}">{{draftHelp}}<sc-if value="{{examples}}"><span>For example <b style="font-weight:600;color:var(--ink)">Screenshots</b>, <b style="font-weight:600;color:var(--ink)">*.tmp</b> or <b style="font-weight:600;color:var(--ink)">E:\Old</b>. You can also right-click a file or a folder in the results.</span></sc-if></div>
+</div>
 <sc-for list="{{ignored}}" as="s">
 <div style="{{col}}">
 <div style="padding-bottom:6px"><span style="font-weight:600">{{s.title}}</span> <span style="color:var(--mut)">{{s.hint}}</span></div>
+<sc-if value="{{s.none}}"><div style="padding:9px 0;border-top:1px solid var(--line);color:var(--mut)">Nothing yet</div></sc-if>
 <sc-for list="{{s.rows}}" as="x">
-<div style="{{row}};gap:12px;padding:6px 0;border-top:1px solid var(--line)">
-<span style="width:18px;flex-shrink:0;display:flex;justify-content:center">
-<sc-if value="{{x.locked}}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="var(--mut2)" stroke-width="1.5"><rect x="2.5" y="6" width="9" height="6.5" rx="1.5"/><path d="M4.5 6V4.2a2.5 2.5 0 0 1 5 0V6"/></svg></sc-if>
+<div style="{{row}};gap:12px;padding:8px 0;border-top:1px solid var(--line)">
 <sc-if value="{{x.canTick}}"><input type="checkbox" checked="{{x.on}}" onChange="{{x.toggle}}" aria-label="{{x.aria}}" style="{{tick}}"></sc-if>
-<sc-if value="{{x.mine}}"><button onClick="{{x.remove}}" aria-label="{{x.aria}}" title="Stop ignoring" style="width:20px;height:20px;padding:0;border:0;border-radius:5px;background:transparent;font:inherit;color:var(--mut2)">×</button></sc-if>
-</span>
 <div style="{{body}}"><div style="font-weight:500;overflow-wrap:anywhere">{{x.name}}</div><div style="{{hush}}">{{x.why}}</div></div>
 <span style="flex-shrink:0;font-variant-numeric:tabular-nums;color:{{x.nInk}}">{{x.n}}</span>
+<sc-if value="{{x.mine}}"><button onClick="{{x.remove}}" aria-label="{{x.aria}}" title="Stop ignoring" style="width:24px;height:24px;padding:0;border:0;border-radius:6px;background:transparent;font:inherit;font-size:16px;color:var(--mut2)">×</button></sc-if>
 </div>
 </sc-for>
 </div>
 </sc-for>
-<div style="{{col}};gap:6px">
-<div style="display:flex;gap:8px"><input type="text" aria-label="Name, path or pattern to ignore" aria-describedby="ign-help" placeholder="Name, path or pattern" value="{{draft}}" onChange="{{setDraft}}" style="{{body}};{{btn}};box-sizing:border-box;padding:7px 12px;border-radius:8px"><button style="{{btn}};padding:7px 14px;border-radius:8px">Browse…</button><button onClick="{{addDraft}}" disabled="{{draftBad}}" style="{{btn}};padding:7px 14px;border-radius:8px;font-weight:600;opacity:{{draftFade}}">Add</button></div>
-<div id="ign-help" aria-live="polite" style="font-size:12px;color:{{draftInk}}">{{draftHelp}}</div>
 </div>
-</div>
-<div style="display:flex;justify-content:space-between;padding:14px 24px;border-top:1px solid var(--line)"><button onClick="{{restore}}" style="{{btn}};padding:9px 16px;border-radius:8px">Restore defaults</button><button onClick="{{closePanel}}" style="{{main}};padding:9px 20px">Done</button></div>
+<div style="{{row}};gap:12px;padding:14px 24px;border-top:1px solid var(--line)"><sc-if value="{{late}}"><span style="{{body}};color:var(--mut)">A new scan is needed.</span><button onClick="{{closePanel}}" style="{{btn}};font-weight:600;border-radius:8px;padding:9px 20px">Done</button><button onClick="{{scanNow}}" style="{{main}};padding:9px 20px">Scan again</button></sc-if><sc-if value="{{notLate}}"><span style="{{body}}"></span><button onClick="{{closePanel}}" style="{{main}};padding:9px 20px">Done</button></sc-if></div>
 </div>
 </div>
 </sc-if>

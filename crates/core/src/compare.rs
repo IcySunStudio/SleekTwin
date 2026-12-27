@@ -16,7 +16,7 @@ use crate::{Error, Options, Progress, Rule, display_path};
 #[derive(Debug)]
 pub enum News {
     /// The first answers, for every file. Only those that are still [`Status::Unread`] will change.
-    First(Report),
+    First(Box<Report>),
     /// The final answer of some files, with their place in the report.
     Files(Vec<(usize, Status)>),
     /// These take the place of the twins of the report, from this one on. There can be more of them.
@@ -37,7 +37,7 @@ pub struct End {
 pub fn check(options: &Options, progress: &Progress) -> Result<Report, Error> {
     let mut report = None;
     let end = watch(options, progress, |news| match (news, &mut report) {
-        (News::First(first), report) => *report = Some(first),
+        (News::First(first), report) => *report = Some(*first),
         (news, Some(report)) => report.learn(news),
         (_, None) => {}
     })?;
@@ -104,6 +104,7 @@ pub fn watch(
             ours: &ours.files,
             theirs: &theirs.files,
             duplicates: options.duplicates,
+            skip_hidden: options.skip_hidden,
         },
         threads: options.threads,
         cache: &mut cache,
@@ -127,6 +128,7 @@ pub fn watch(
                     size: file.size,
                     modified: file.modified,
                     status,
+                    in_hidden: file.in_hidden,
                 };
                 (result, Some(i))
             }),
@@ -137,6 +139,7 @@ pub fn watch(
             size: 0,
             modified: None,
             status: Status::CantTell(problem.reason),
+            in_hidden: false,
         };
         (result, None)
     }));
@@ -149,6 +152,18 @@ pub fn watch(
                 Some(_) => Status::Leftover(ignored.rule),
                 None => Status::Ignored(ignored.rule),
             },
+            in_hidden: false,
+        };
+        (result, None)
+    }));
+    let system_folders = ours.system.len() + theirs.system.len();
+    files.extend(ours.system.into_iter().map(|(path, rule)| {
+        let result = FileResult {
+            path,
+            size: 0,
+            modified: None,
+            status: Status::System(rule),
+            in_hidden: false,
         };
         (result, None)
     }));
@@ -165,19 +180,27 @@ pub fn watch(
         sets
     };
     let known = twins.len();
-    tell(News::First(Report {
+    tell(News::First(Box::new(Report {
         cleanup,
         reference,
         files: files.into_iter().map(|(result, _)| result).collect(),
         rules: options.ignore.clone(),
         reference_totals,
         reference_folders,
+        system_folders,
+        hidden_files: ours
+            .files
+            .iter()
+            .chain(&theirs.files)
+            .filter(|f| f.in_hidden)
+            .count(),
+        skips_hidden: options.duplicates && options.skip_hidden,
         twins: twins.into_iter().map(placed).collect(),
         reference_problems: search.end.reference_problems.clone(),
         bytes_read: 0,
         bytes_cached: 0,
         cache_problem: None,
-    }));
+    })));
 
     search.confirm(groups, |group, answers, sets| {
         let answers = answers.into_iter();
@@ -251,6 +274,8 @@ struct Files<'a> {
     theirs: &'a [Found],
     /// Whether to look for twins.
     duplicates: bool,
+    /// Whether to leave out those that are all in hidden folders.
+    skip_hidden: bool,
 }
 
 /// Files that have the same size and the same content, or part of it, by their place on each side.
@@ -307,6 +332,11 @@ impl Files<'_> {
         if !self.duplicates || look.ours.len() + look.theirs.len() < 2 {
             return None;
         }
+        let mut ours = look.ours.iter().map(|(i, _)| &self.ours[*i]);
+        let mut theirs = look.theirs.iter().map(|(i, _)| &self.theirs[*i]);
+        if !ours.any(|file| self.is_listed(file)) && !theirs.any(|file| self.is_listed(file)) {
+            return None;
+        }
         let theirs = look.theirs.iter().map(|(i, id)| (&self.theirs[*i], id));
         let ours = look.ours.iter().map(|(i, id)| (&self.ours[*i], id));
         let all: Vec<(&Found, &Identity)> = theirs.chain(ours).collect();
@@ -322,6 +352,7 @@ impl Files<'_> {
             .map(|(_, (i, _))| Twin {
                 path: self.theirs[*i].path.clone(),
                 modified: self.theirs[*i].modified,
+                in_hidden: self.theirs[*i].in_hidden,
             })
             .collect();
         let ours = look.ours.iter().enumerate();
@@ -333,6 +364,12 @@ impl Files<'_> {
             reference,
             is_sure,
         })
+    }
+
+    /// Whether its twins are worth looking for. One such file is enough: the others are then listed too, so
+    /// that both questions have the same answer.
+    fn is_listed(&self, file: &Found) -> bool {
+        !self.skip_hidden || !file.in_hidden
     }
 
     fn size(&self, group: &Group) -> u64 {
@@ -405,18 +442,25 @@ impl Search<'_> {
         twins: &mut Vec<Vec<Twins>>,
     ) -> Result<Groups, Error> {
         let (ours, theirs) = (sizes(self.files.ours), sizes(self.files.theirs));
-        let several = |files: &[(u64, usize)], other: &[(u64, usize)]| -> Vec<usize> {
+        let several = |files: &[(u64, usize)], found: &[Found], other: &[(u64, usize)]| {
             let other: HashSet<u64> = other.iter().map(|&(size, _)| size).collect();
-            let mut count: HashMap<u64, usize> = HashMap::new();
-            files
-                .iter()
-                .for_each(|(size, _)| *count.entry(*size).or_default() += 1);
-            let files = files.iter();
-            let files = files.filter(|(size, _)| count[size] > 1 && !other.contains(size));
-            files.map(|&(_, i)| i).collect()
+            // How many there are, and whether one of them can be shown.
+            let mut sizes: HashMap<u64, (usize, bool)> = HashMap::new();
+            for &(size, i) in files {
+                let (count, is_listed) = sizes.entry(size).or_default();
+                *count += 1;
+                *is_listed |= self.files.is_listed(&found[i]);
+            }
+            let files = files.iter().filter(|(size, _)| {
+                let (count, is_listed) = sizes[size];
+                count > 1 && is_listed && !other.contains(size)
+            });
+            files.map(|&(_, i)| i).collect::<Vec<usize>>()
         };
+        let left = several(&ours, self.files.ours, &theirs);
+        let right = several(&theirs, self.files.theirs, &ours);
         // Those that cannot be read are left out: this says nothing about the files of Cleanup.
-        let (looks, _, _) = self.look(&several(&ours, &theirs), &several(&theirs, &ours))?;
+        let (looks, _, _) = self.look(&left, &right)?;
         rest.extend(self.files.groups(looks, from, twins));
         Ok(rest)
     }

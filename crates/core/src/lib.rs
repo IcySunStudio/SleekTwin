@@ -37,6 +37,8 @@ pub struct Options {
     /// Also looks for every file that exists more than once, whatever the side. Once the other answers are
     /// given: it does not delay them.
     pub duplicates: bool,
+    /// Leaves out the files whose copies are all in hidden folders. Only for `duplicates`.
+    pub skip_hidden: bool,
     /// The folder of the cache, usually [`cache_folder`]. Without it, every file is read again.
     pub cache: Option<PathBuf>,
 }

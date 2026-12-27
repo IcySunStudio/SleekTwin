@@ -9,7 +9,7 @@ Each step is made of small pull requests. The order puts the engine first, and d
 | 0. Project (done) | Documentation, empty window, automatic checks |
 | 1. Engine, with a command line (done) | Comparison, then the cache, then ignored files. Nothing can be deleted |
 | 2. Missing files window (done) | Choosing folders and results, then preview of images, then answers that appear during the scan |
-| 3. Duplicates | Duplicates window (done), then the window for ignored folders and files, with what Duplicates skips by default |
+| 3. Duplicates (done) | Duplicates window, then the window for what is always ignored |
 | 4. Actions | CSV export and copy of missing files, then deletion |
 | 5. First release | Portable app, installer, icon in the Linux menu, screenshots |
 

@@ -44,9 +44,13 @@ struct CheckArgs {
     /// Leave out a name, a path or a pattern. Can be repeated
     ///
     /// Put patterns in quotes: --ignore "*.tmp". Thumbs.db, desktop.ini and .DS_Store are always
-    /// ignored.
+    /// ignored, and so are the folders of the system.
     #[arg(short, long, value_name = "RULE", value_parser = Rule::new)]
     ignore: Vec<Rule>,
+
+    /// Check the folders of the system and of the programs too
+    #[arg(long)]
+    system: bool,
 
     /// How many files to read at the same time. Use 1 for a hard disk
     #[arg(short, long, value_name = "N", value_parser = clap::value_parser!(u16).range(1..=256))]
@@ -64,12 +68,18 @@ struct CheckArgs {
 fn main() -> ExitCode {
     let Command::Check(args) = Args::parse().command;
     let cores = std::thread::available_parallelism().map_or(4, usize::from);
+    let system = if args.system {
+        Vec::new()
+    } else {
+        Rule::system()
+    };
     let options = Options {
         cleanup: args.cleanup,
         reference: args.reference,
-        ignore: [Rule::leftovers(), args.ignore].concat(),
+        ignore: [Rule::leftovers(), args.ignore, system].concat(),
         threads: args.threads.map_or(cores.min(16), usize::from),
         duplicates: false,
+        skip_hidden: false,
         cache: cache_folder().filter(|_| !args.no_cache),
     };
     match with_progress(|progress| check(&options, progress)) {
@@ -144,13 +154,18 @@ fn progress_line(progress: &Progress) -> String {
 
 fn print(out: &mut impl Write, report: &Report, all: bool) -> io::Result<()> {
     let totals = report.totals();
-    let ignored = totals.ignored;
     match totals.answer() {
-        Answer::Safe if ignored > 0 => writeln!(
-            out,
-            "Safe to delete, except for {} (not checked).",
-            several(ignored, "ignored file")
-        ),
+        Answer::Safe if totals.is_partial() => {
+            let mut parts = Vec::new();
+            if totals.ignored > 0 {
+                parts.push(several(totals.ignored, "ignored file"));
+            }
+            if totals.system > 0 {
+                parts.push(several(totals.system, "system folder"));
+            }
+            let parts = parts.join(" and ");
+            writeln!(out, "Safe to delete, except for {parts} (not checked).")
+        }
         Answer::Safe if totals.files == 0 => {
             writeln!(out, "Safe to delete: there are only system leftovers.")
         }
@@ -168,7 +183,11 @@ fn print(out: &mut impl Write, report: &Report, all: bool) -> io::Result<()> {
         ),
         // Not after a whole check.
         Answer::Unread => writeln!(out, "Can't tell: {} not read.", files(totals.unread)),
-        Answer::Nothing if ignored > 0 => {
+        Answer::Nothing if totals.system > 0 => writeln!(
+            out,
+            "Can't tell: the folders of the system are not checked. Use --system to check them."
+        ),
+        Answer::Nothing if totals.ignored > 0 => {
             writeln!(
                 out,
                 "Can't tell: you chose to ignore everything in Cleanup."
@@ -228,6 +247,10 @@ fn print(out: &mut impl Write, report: &Report, all: bool) -> io::Result<()> {
             .map(|p| format!("{}  ({})", display_path(&p.path), p.reason)),
         all,
     )?;
+    let system = report.files.iter().filter_map(|file| match file.status {
+        Status::System(_) => Some(display_path(&file.path)),
+        _ => None,
+    });
     if all {
         let of_rule = |file: &FileResult, rule: usize| {
             let rule = report.rules[rule].text();
@@ -242,9 +265,11 @@ fn print(out: &mut impl Write, report: &Report, all: bool) -> io::Result<()> {
             Status::Ignored(rule) => Some(of_rule(file, rule)),
             _ => None,
         });
-        return section(out, IGNORED, ignored, all);
+        section(out, IGNORED, ignored, all)?;
+        return section(out, SYSTEM, system, all);
     }
     let rules = report.ignored().into_iter();
+    let rules = rules.filter(|(rule, ..)| !rule.is_system());
     let (leftovers, ignored): (Vec<_>, Vec<_>) =
         rules.partition(|(rule, ..)| rule.made_by().is_some());
     let leftovers = leftovers.into_iter().filter(|(_, count, _)| *count > 0);
@@ -258,11 +283,13 @@ fn print(out: &mut impl Write, report: &Report, all: bool) -> io::Result<()> {
     let ignored = ignored.into_iter().map(|(rule, count, bytes)| {
         format!("{}  ({}, {})", rule.text(), files(count), size(bytes))
     });
-    section(out, IGNORED, ignored, all)
+    section(out, IGNORED, ignored, all)?;
+    section(out, SYSTEM, system, all)
 }
 
-const LEFTOVERS: &str = "System leftovers, nothing to lose";
+const LEFTOVERS: &str = "System leftovers, they go with their folder";
 const IGNORED: &str = "Ignored by you, not checked";
+const SYSTEM: &str = "System folders, not checked";
 
 fn section(
     out: &mut impl Write,
@@ -293,7 +320,7 @@ fn section(
 
 fn contents(totals: &Totals) -> String {
     let leftovers = several(totals.leftovers, "system leftover");
-    if totals.files == 0 && totals.ignored == 0 && totals.leftovers > 0 {
+    if totals.files == 0 && !totals.is_partial() && totals.leftovers > 0 {
         return format!("only {leftovers}");
     }
     let mut parts = vec![files(totals.files), size(totals.bytes)];
@@ -302,6 +329,9 @@ fn contents(totals: &Totals) -> String {
     }
     if totals.leftovers > 0 {
         parts.push(leftovers);
+    }
+    if totals.system > 0 {
+        parts.push(several(totals.system, "system folder"));
     }
     parts.join(", ")
 }
