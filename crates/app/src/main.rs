@@ -7,6 +7,7 @@ mod kind;
 mod panels;
 mod preview;
 mod results;
+mod rules;
 mod session;
 mod store;
 mod thumbnail;

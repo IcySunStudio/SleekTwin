@@ -88,10 +88,21 @@ mod tests {
         settings.widths.resize(Panel::Right, 400., 1900.);
         let place = Place::find(folder.path()).unwrap();
         settings.session.add(Side::Cleanup, place, How::Button);
+        settings.session.always.added.push("*.tmp".into());
+        settings.session.always.hidden = false;
         for _ in 0..2 {
             store.save(&settings).unwrap();
             assert_eq!(store.load(), settings);
         }
+
+        // A file from before these rules has the usual ones.
+        let text = fs::read_to_string(store.file.as_ref().unwrap()).unwrap();
+        let mut older: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let removed = older.as_object_mut().unwrap().remove("always");
+        assert!(removed.is_some());
+        fs::write(store.file.as_ref().unwrap(), older.to_string()).unwrap();
+        let session = store.load().session;
+        assert!(session.always == Default::default() && !session.is_empty());
 
         fs::write(store.file.as_ref().unwrap(), "{ damaged").unwrap();
         assert_eq!(store.load(), Settings::default());
