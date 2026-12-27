@@ -1,5 +1,7 @@
 //! The window as the user sees it: real clicks, keys and drops, on real files.
 
+mod rules;
+
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -542,12 +544,13 @@ fn slow_scan(app: &mut App) -> (Sender<Message>, Results, Vec<(usize, Status)>) 
         ignore: Vec::new(),
         threads: 1,
         duplicates: true,
+        skip_hidden: true,
         cache: None,
     };
     let session = app.read(|w| w.folders_to_scan().clone());
     let (mut first, mut after) = (None, Vec::new());
     let end = watch(&options, &Progress::default(), |news| match news {
-        News::First(report) => first = Some(Results::first(session.clone(), report)),
+        News::First(report) => first = Some(Results::first(session.clone(), *report)),
         News::Files(answers) => after.extend(answers),
         News::Twins(..) => {}
     });
