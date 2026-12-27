@@ -241,7 +241,7 @@ fn the_same_file_through_the_network_is_not_a_twin() {
     let shared = format!(r"\\localhost\{}${}", &cleanup[..1], &cleanup[2..]);
     let mut options = disk.options();
     options.reference = vec![shared.into(), disk.path("elsewhere")];
-    let twins = |options| {
+    let twins = |options: &Options| {
         let report = check(options, &Progress::default()).unwrap();
         report.twins.concat()
     };

@@ -553,10 +553,13 @@ impl Search<'_> {
                     Err(_) => {}
                 }
             }
-            // In the order of the files: the same check always gives the same order.
+            // By path: the same check always gives the same order, whatever the order on the disk.
+            let first = |look: &Look| {
+                let ours = look.ours.first().map(|&(i, _)| &files.ours[i].path);
+                ours.or_else(|| look.theirs.first().map(|&(i, _)| &files.theirs[i].path))
+            };
             let mut looks: Vec<Look> = looks.into_values().collect();
-            let first = |files: &[(usize, Identity)]| files.first().map_or(usize::MAX, |&(i, _)| i);
-            looks.sort_by_key(|look| (first(&look.ours), first(&look.theirs)));
+            looks.sort_by(|a, b| first(a).cmp(&first(b)));
             for look in looks.iter().filter(|_| both) {
                 let copies = files.copies(&look.theirs);
                 answers.extend(look.ours.iter().map(|(i, identity)| {
@@ -567,7 +570,7 @@ impl Search<'_> {
                     (*i, status)
                 }));
             }
-            answers.sort_by_key(|&(i, _)| i);
+            answers.sort_by_key(|&(i, _)| &files.ours[i].path);
             let looks = looks.iter();
             let sets = looks.filter_map(|look| files.twins(size, look, true));
             tell(*twins, answers, sets.collect());
