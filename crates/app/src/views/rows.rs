@@ -122,10 +122,21 @@ impl MainWindow {
         });
         let filters = filters.map(|(filter, label, id)| {
             let on = self.view.filter == filter;
-            chip(id, label, count(filter), on, colors)
-                .on_click(cx.listener(move |this, _, _, cx| {
+            let chip = chip(id, label, count(filter), on, colors).on_click(cx.listener(
+                move |this, _, _, cx| {
                     this.change_view(cx, |view| view.filter = filter);
-                }))
+                },
+            ));
+            // `All` does not have them: they are apart.
+            let line = (filter == Filter::Ignored).then(|| {
+                let line = div().w(px(1.)).h(px(18.)).mx(px(5.));
+                line.bg(colors.control_line)
+            });
+            div()
+                .flex()
+                .items_center()
+                .children(line)
+                .child(chip)
                 .into_any_element()
         });
         let shapes = shapes(colors)
@@ -257,14 +268,17 @@ impl MainWindow {
                     0 => String::new(),
                     all => format!("{} of {} found", number(found as u64), number(all as u64)),
                 };
-                (("folder", folder), note, totals.bytes, None)
+                // The size of what was left out is not in the totals.
+                let bytes = (totals.files > 0).then_some(totals.bytes);
+                (("folder", folder), note, bytes, None)
             }
             Item::File(file) => {
                 let result = results.file(file);
                 let folder = path.parent().filter(|_| self.view.as_list);
                 let note = folder.map(|folder| place(&self.session, Side::Cleanup, folder));
                 let note = note.unwrap_or_default();
-                (("file", file), note, result.size, result.modified)
+                let bytes = (!results.is_system(item)).then_some(result.size);
+                (("file", file), note, bytes, result.modified)
             }
             _ => return None,
         };
@@ -307,6 +321,9 @@ impl MainWindow {
                     .when(is_hidden, |this| this.opacity(0.45))
                     .child(match item {
                         Item::Folder(_) => icon(FOLDER, colors.orange).into_any_element(),
+                        _ if results.is_system(item) => {
+                            icon(FOLDER, colors.muted).into_any_element()
+                        }
                         _ => file_icon(path, colors).into_any_element(),
                     }),
             )
@@ -380,7 +397,9 @@ impl MainWindow {
                     with_date,
                     [
                         name_cell.into_any_element(),
-                        div().child(size(bytes)).into_any_element(),
+                        div()
+                            .child(bytes.map(size).unwrap_or_default())
+                            .into_any_element(),
                         div()
                             .text_color(colors.muted)
                             .child(modified.map(date).unwrap_or_default())
@@ -424,7 +443,8 @@ impl MainWindow {
             let ignore = entry(window, "Ignore for now", move |this, cx| {
                 this.ignore(item, cx);
             });
-            menu = menu.separator().item(ignore);
+            let always = always_ignore(window, results.path(item));
+            menu = menu.separator().item(ignore).item(always);
         }
         menu
     }
@@ -516,6 +536,14 @@ pub fn chip(
                 .child(label)
                 .child(div().text_color(colors.muted).child(count)),
         )
+}
+
+/// Opens the window for what is always ignored, with this name.
+pub fn always_ignore(window: &Entity<MainWindow>, path: &Path) -> PopupMenuItem {
+    let (window, name) = (window.clone(), name(path));
+    PopupMenuItem::new("Always ignore…").on_click(move |_, w, cx| {
+        window.update(cx, |this, cx| this.open_rules(name.clone(), w, cx));
+    })
 }
 
 pub fn entry(
