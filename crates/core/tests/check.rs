@@ -62,6 +62,7 @@ fn run_without(
         ignore: Rule::leftovers().into_iter().chain(added).collect(),
         threads: 4,
         duplicates: false,
+        skip_hidden: false,
         cache: None,
     };
     check(&options, &Progress::default())
@@ -471,6 +472,7 @@ fn a_cancelled_check_gives_no_result() {
         ignore: Vec::new(),
         threads: 1,
         duplicates: false,
+        skip_hidden: false,
         cache: None,
     };
     let progress = Progress::default();

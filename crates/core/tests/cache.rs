@@ -39,6 +39,7 @@ impl Disk {
             ignore: Vec::new(),
             threads: 4,
             duplicates: false,
+            skip_hidden: false,
             cache: Some(self.path("cache")),
         }
     }
