@@ -155,14 +155,20 @@ impl MainWindow {
             }
             _ => Some(self.inside_cells(row, with_date, colors, cx)),
         };
-        let line = match is_selected {
-            true => colors.ring,
-            false => colors.line,
+        // The lines are drawn one by one, so each of them has its part of the frame.
+        let is_framed = match item {
+            Item::Inside(block, _) => self.selected == Some(Item::Block(block)),
+            Item::Set(set) if row.depth > 0 => {
+                let block = duplicates.block_of(set).map(Item::Block);
+                block.is_some() && self.selected == block
+            }
+            _ => is_selected,
         };
         let window = cx.entity();
         div()
             .h(height(&row))
             .w_full()
+            .relative()
             .px(px(12.))
             .when(is_header(&row), |this| this.pt(GAP))
             .child(
@@ -177,16 +183,15 @@ impl MainWindow {
                     .border_r_1()
                     .border_color(colors.line)
                     .map(|this| match item {
-                        _ if is_header(&row) => this
-                            .border_t_1()
-                            .rounded_t(px(8.))
-                            .border_color(line)
-                            .cursor_pointer()
-                            .bg(if is_selected {
-                                colors.selected
-                            } else {
-                                colors.soft
-                            }),
+                        _ if is_header(&row) => {
+                            this.border_t_1().rounded_t(px(8.)).cursor_pointer().bg(
+                                if is_selected {
+                                    colors.selected
+                                } else {
+                                    colors.soft
+                                },
+                            )
+                        }
                         Item::Place(..) | Item::Copy(..) => {
                             this.border_t_1().hover(|this| this.bg(colors.soft))
                         }
@@ -244,6 +249,9 @@ impl MainWindow {
                         menu
                     }),
             )
+            .when(is_framed, |this| {
+                this.child(frame(is_header(&row), is_last, colors.ring))
+            })
             .into_any_element()
     }
 
@@ -648,6 +656,25 @@ fn arrow(is_open: bool, size: f32, color: Hsla) -> Div {
     div()
         .flex_shrink_0()
         .child(Icon::new(arrow).size(px(size)).text_color(color))
+}
+
+/// The part of the frame of the selected block that goes around one line. It is drawn over the line, so that
+/// nothing moves when a block is selected.
+fn frame(is_first: bool, is_last: bool, color: Hsla) -> impl IntoElement {
+    let out = px(1.);
+    let top = if is_first { GAP - out } else { px(0.) };
+    let bottom = if is_last { -out } else { px(0.) };
+    div()
+        .absolute()
+        .top(top)
+        .bottom(bottom)
+        .left(px(12.) - out)
+        .right(px(12.) - out)
+        .border_color(color)
+        .border_l_2()
+        .border_r_2()
+        .when(is_first, |this| this.border_t_2().rounded_t(px(9.)))
+        .when(is_last, |this| this.border_b_2().rounded_b(px(9.)))
 }
 
 /// The last column.
