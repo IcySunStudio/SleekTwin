@@ -11,7 +11,6 @@ use sleektwin_core::text::{files, size};
 
 use super::button;
 use crate::colors::{Colors, FOLDER};
-use crate::results::Filter;
 use crate::session::{Chosen, Effect, Side, name};
 use crate::window::{MainWindow, Mode, ScanAction};
 
@@ -372,43 +371,43 @@ impl MainWindow {
         entries
     }
 
-    /// The files of Cleanup that have no answer. They must stay visible.
+    /// What has no answer. It must stay visible, and so must the rules: one of them can be months old.
     fn left_out(&self, colors: &Colors, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let totals = self.results.as_ref().map(|results| results.totals());
-        let totals = totals.unwrap_or_default();
+        let added = &self.session.always.added;
+        let rules = match added.is_empty() {
+            true => "Nothing added by you".into(),
+            false => format!("Always: {}", added.join(", ")),
+        };
+        let with_hidden = self.mode == Mode::Duplicates;
+        let count = self.answers();
+        let count = count.and_then(|results| self.ignored_note(results, with_hidden));
         div()
+            .flex_shrink_0()
             .px(px(8.))
+            .pt(px(6.))
             .pb(px(8.))
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .text_color(colors.muted)
-            .when(!self.session.is_empty(), |this| {
-                this.child("You can also drop folders here.")
-            })
-            .when(totals.ignored > 0, |this| {
-                this.child(
-                    div().flex().child(
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
                         div()
-                            .id("show-ignored")
-                            .test_support()
-                            .cursor_pointer()
-                            .text_color(colors.blue_ink)
-                            .underline()
-                            .child(format!("{} ignored", files(totals.ignored)))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.change_view(cx, |view| view.filter = Filter::Ignored);
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Ignored"),
+                    )
+                    .child(
+                        button("edit-rules", "Edit")
+                            .outline()
+                            .accessibility_label("Edit what is always ignored")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_rules(String::new(), window, cx);
                             })),
                     ),
-                )
-            })
-            .when(totals.leftovers > 0, |this| {
-                let s = if totals.leftovers == 1 { "" } else { "s" };
-                this.child(format!(
-                    "{} system leftover{s}, nothing to lose",
-                    totals.leftovers
-                ))
-            })
+            )
+            .child(small(colors).truncate().child(rules))
+            .children(count.map(|count| small(colors).child(count)))
     }
 
     /// Always at the same place, whatever it does.

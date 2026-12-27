@@ -12,7 +12,7 @@ use sleektwin_core::text::{files, number, several, size};
 
 use super::details::{Location, title};
 use super::folders::{icon, small};
-use super::rows::{chip, date, entry, file_icon, pill, shape, shapes};
+use super::rows::{always_ignore, chip, date, entry, file_icon, pill, shape, shapes};
 use crate::colors::{Colors, FOLDER, TREE};
 use crate::duplicates::{Kind, Place};
 use crate::preview::{Picture, Preview};
@@ -226,8 +226,8 @@ impl MainWindow {
                         }
                     }))
                     .context_menu(move |mut menu, _, cx| {
-                        let Some([open, show, copy]) =
-                            path.clone().map(|p| [p.clone(), p.clone(), p])
+                        let Some([open, show, copy, whole]) =
+                            path.clone().map(|p| [p.clone(), p.clone(), p.clone(), p])
                         else {
                             return menu;
                         };
@@ -245,7 +245,8 @@ impl MainWindow {
                             };
                             menu = menu
                                 .separator()
-                                .item(entry(&window, "Ignore for now", ignore));
+                                .item(entry(&window, "Ignore for now", ignore))
+                                .item(always_ignore(&window, &whole));
                         }
                         menu
                     }),

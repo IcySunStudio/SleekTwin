@@ -27,7 +27,7 @@ impl MainWindow {
         colors: &Colors,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !item.is_file() {
+        if !self.has_content(item) {
             return None;
         };
         let pixels = width * window.scale_factor();
@@ -116,7 +116,7 @@ impl MainWindow {
         let path = results.path(item);
         let (tone, answer) = results.answer(item);
         let folder = path.parent().unwrap_or(path);
-        let is_file = |item: &Item| item.is_file() && item.owner() == *item;
+        let is_file = |item: &Item| self.has_content(*item) && item.owner() == *item;
         let files = self.rows.iter().map(|row| row.item).filter(is_file);
         let position = files.clone().position(|file| file == item)?;
         let [before, after] = self.files_around();
