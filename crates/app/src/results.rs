@@ -310,6 +310,11 @@ impl Results {
             && self.duplicates.count_sure() >= before.duplicates.count_sure()
     }
 
+    /// Whether fewer files are safe than before a pause.
+    pub fn has_lost_copies(&self, before: &Results) -> bool {
+        self.totals().found() < before.totals().found()
+    }
+
     /// The user has just added this folder to Reference, for the copies. What it already had is not known.
     pub fn add_reference(&mut self, place: &Place, had_files: bool) {
         self.checked
