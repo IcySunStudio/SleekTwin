@@ -235,15 +235,15 @@ fn undo_after_a_scan_that_finds_fewer_files(cx: &mut TestAppContext) {
     app.press("escape");
     assert!(app.read(|w| w.results.is_none()));
 
-    for photo in ["a.jpg", "b.jpg", "c.jpg"] {
-        fs::remove_file(app.path("Phone/Camera").join(photo)).unwrap();
+    for photo in ["Phone/Camera/a.jpg", "Phone/Old/d.jpg"] {
+        fs::remove_file(app.path(photo)).unwrap();
     }
     app.click("scan");
-    assert_eq!(app.rows(), ["d.jpg"]);
+    assert_eq!(app.rows(), ["b.jpg", "c.jpg"]);
+    app.press("end");
     app.press("secondary-z");
     assert_eq!(app.added(), ["*.tmp"]);
-    assert_eq!(
-        (app.rows(), app.selected()),
-        (vec!["d.jpg".into()], "d.jpg".into())
-    );
+    assert_eq!(app.rows(), ["b.jpg", "c.jpg"]);
+    // What is selected now does not move.
+    assert_eq!(app.selected(), "c.jpg");
 }
