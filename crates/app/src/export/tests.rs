@@ -1,16 +1,21 @@
 use std::fs;
 
-use sleektwin_core::{Options, Progress, check};
+use sleektwin_core::{Options, Progress, check, display_path};
 use tempfile::TempDir;
 
 use super::*;
 use crate::results::Sort;
 use crate::session::{How, Place};
 
+/// The way the user writes it. On Windows, the real path starts with more.
+fn root_of(disk: &TempDir) -> PathBuf {
+    display_path(&disk.path().canonicalize().unwrap()).into()
+}
+
 /// Each file is a path in Phone (Cleanup) or Photos (Reference), with its content.
 fn results(files: &[(&str, &str)], rules: &[&str]) -> (TempDir, Session, Results) {
     let disk = tempfile::tempdir().unwrap();
-    let root = disk.path().canonicalize().unwrap();
+    let root = root_of(&disk);
     for (path, content) in files {
         let path = root.join(path.split('/').collect::<PathBuf>());
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -22,9 +27,10 @@ fn results(files: &[(&str, &str)], rules: &[&str]) -> (TempDir, Session, Results
         let place = Place::find(&root.join(folder)).unwrap();
         session.add(side, place, How::Button);
     }
+    let folders = |side| session.folders(side).iter().map(|f| f.real.clone());
     let options = Options {
-        cleanup: vec![root.join("Phone")],
-        reference: vec![root.join("Photos")],
+        cleanup: folders(Side::Cleanup).collect(),
+        reference: folders(Side::Reference).collect(),
         ignore: session.rules(),
         threads: 2,
         duplicates: true,
@@ -72,9 +78,7 @@ fn lines(
     let lines = read(&table.text, ';');
     assert!(lines.iter().all(|line| line.len() == lines[0].len()));
     assert_eq!(table.rows, lines.len() - 1);
-    let root = disk.path().canonicalize().unwrap();
-    let root = root.join("").display().to_string();
-    let root = root.strip_prefix(r"\\?\").unwrap_or(&root).to_string();
+    let root = root_of(disk).join("").display().to_string();
     let cell = |cell: String| cell.replace(&root, "").replace('\\', "/");
     let lines = lines.into_iter().skip(1);
     lines
