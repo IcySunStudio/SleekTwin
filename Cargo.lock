@@ -6828,6 +6828,7 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "rusqlite",
+ "rustix",
  "tempfile",
  "walkdir",
  "windows-sys 0.61.2",
