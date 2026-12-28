@@ -1,6 +1,5 @@
 //! The window as the user sees it: real clicks, keys and drops, on real files.
 
-mod copy;
 mod export;
 mod rules;
 

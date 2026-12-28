@@ -34,25 +34,6 @@ impl MainWindow {
             }
         };
         let warnings = warnings.into_iter();
-        let missing = self
-            .results
-            .as_ref()
-            .map(|results| results.totals().missing);
-        let missing = missing.filter(|n| *n > 0 && self.mode == Mode::Missing);
-        let copy = missing.map(|missing| {
-            let label = format!("Copy {}…", several(missing, "missing file"));
-            let copy = button("copy-missing", label)
-                .outline()
-                .h(px(32.))
-                .px(px(14.));
-            match self.can_copy() {
-                true => copy
-                    .border_color(colors.blue_ink)
-                    .text_color(colors.blue_ink)
-                    .on_click(cx.listener(|this, _, window, cx| this.open_copy(None, window, cx))),
-                false => copy.disabled(true).tooltip("After the scan"),
-            }
-        });
         div()
             .flex_shrink_0()
             .px(px(16.))
@@ -82,6 +63,5 @@ impl MainWindow {
                     .tooltip("The rows of the list, with its filters")
                     .on_click(cx.listener(|this, _, _, cx| this.export(cx))),
             )
-            .children(copy)
     }
 }
