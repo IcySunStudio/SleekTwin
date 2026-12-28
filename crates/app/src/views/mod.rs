@@ -1,6 +1,7 @@
 //! What the main window looks like.
 
 mod bar;
+pub mod copy;
 mod details;
 pub mod duplicates;
 mod folders;
@@ -10,7 +11,7 @@ mod rules;
 pub mod scan;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable, TitleBar};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, Sizable, TitleBar};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -77,7 +78,8 @@ impl Render for MainWindow {
                             .left(px(layout.left - 4.)),
                     )
                     .children(self.large(&colors, cx))
-                    .children(self.rules_window(&colors, cx)),
+                    .children(self.rules_window(&colors, cx))
+                    .children(self.copy_window(&colors, cx)),
             )
     }
 }
@@ -122,6 +124,11 @@ impl MainWindow {
             .pl(px(16.))
             .bg(colors.chrome)
             .border_color(colors.chrome)
+            .on_close_window(cx.listener(|this, _, window, cx| {
+                if this.may_close(cx) {
+                    window.remove_window();
+                }
+            }))
             .child(
                 div()
                     .w(px(left - 24.))
@@ -134,6 +141,7 @@ impl MainWindow {
                             .ghost()
                             .icon(Icon::empty().path(START_OVER))
                             .tooltip("Empty both lists. Your files are not touched.")
+                            .disabled(self.is_copying())
                             .on_click(cx.listener(|this, _, _, cx| this.start_over(cx)));
                         this.child(clickable().child(start_over))
                     }),
