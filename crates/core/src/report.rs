@@ -53,8 +53,9 @@ pub struct Copies {
     /// Shared by all the files that have this content.
     pub(crate) all: Arc<[PathBuf]>,
     pub(crate) closest: usize,
-    /// Those of `all` that lead to the file itself, so they are not copies. There is almost never one.
-    pub(crate) itself: Vec<usize>,
+    /// Those of `all` that lead to a file of Cleanup, so they are not copies. There is almost never one. In
+    /// order, and shared like the paths.
+    pub(crate) in_cleanup: Arc<[usize]>,
 }
 
 impl Copies {
@@ -62,7 +63,7 @@ impl Copies {
         Copies {
             all: Arc::new([copy.to_path_buf()]),
             closest: 0,
-            itself: Vec::new(),
+            in_cleanup: Arc::default(),
         }
     }
 
@@ -74,13 +75,13 @@ impl Copies {
     pub fn others(&self) -> impl Iterator<Item = &Path> {
         let others = self.all.iter().enumerate();
         others
-            .filter(|(i, _)| *i != self.closest && !self.itself.contains(i))
+            .filter(|(i, _)| *i != self.closest && self.in_cleanup.binary_search(i).is_err())
             .map(|(_, path)| path.as_path())
     }
 
     /// How many copies there are besides the closest one.
     pub fn count_others(&self) -> usize {
-        self.all.len() - self.itself.len() - 1
+        self.all.len() - self.in_cleanup.len() - 1
     }
 }
 
@@ -297,7 +298,7 @@ impl Report {
                         let copies = Copies {
                             all: all.clone(),
                             closest: closest.unwrap_or(0),
-                            itself: Vec::new(),
+                            in_cleanup: Arc::default(),
                         };
                         answers.push((file, Status::Safe(copies)));
                     } else if let Some(copy) = copy {

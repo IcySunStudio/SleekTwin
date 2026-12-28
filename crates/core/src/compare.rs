@@ -1,5 +1,5 @@
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash as Key;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -339,7 +339,8 @@ impl Files<'_> {
         }
         let theirs = look.theirs.iter().map(|(i, id)| (&self.theirs[*i], id));
         let ours = look.ours.iter().map(|(i, id)| (&self.ours[*i], id));
-        let all: Vec<(&Found, &Identity)> = theirs.chain(ours).collect();
+        // Cleanup first: a file that is there can be deleted, even if Reference shows it too.
+        let all: Vec<(&Found, &Identity)> = ours.chain(theirs).collect();
         let copies = all.iter().map(|(file, id)| (file.path.clone(), **id));
         let copies = SameContent::new(copies.collect());
         let is_first = |place: usize| {
@@ -347,7 +348,7 @@ impl Files<'_> {
             copies.itself(&file.path, identity).iter().min() == Some(&place)
         };
         let theirs = look.theirs.iter().enumerate();
-        let theirs = theirs.filter(|(place, _)| is_first(*place));
+        let theirs = theirs.filter(|(place, _)| is_first(look.ours.len() + place));
         let reference: Vec<Twin> = theirs
             .map(|(_, (i, _))| Twin {
                 path: self.theirs[*i].path.clone(),
@@ -356,7 +357,7 @@ impl Files<'_> {
             })
             .collect();
         let ours = look.ours.iter().enumerate();
-        let ours = ours.filter(|(place, _)| is_first(look.theirs.len() + place));
+        let ours = ours.filter(|(place, _)| is_first(*place));
         let cleanup: Vec<usize> = ours.map(|(_, (i, _))| *i).collect();
         (cleanup.len() + reference.len() > 1).then_some(Twins {
             size,
@@ -379,13 +380,19 @@ impl Files<'_> {
         }
     }
 
-    fn copies(&self, theirs: &[(usize, Identity)]) -> SameContent {
-        let copies = theirs.iter();
-        SameContent::new(
+    /// What Reference has of this content.
+    fn copies(&self, look: &Look) -> SameContent {
+        let copies = look.theirs.iter();
+        let mut copies = SameContent::new(
             copies
                 .map(|(i, id)| (self.theirs[*i].path.clone(), *id))
                 .collect(),
-        )
+        );
+        let ours = look.ours.iter();
+        let in_cleanup = ours.flat_map(|(i, id)| copies.itself(&self.ours[*i].path, id));
+        let in_cleanup: BTreeSet<usize> = in_cleanup.collect();
+        copies.in_cleanup = in_cleanup.into_iter().collect();
+        copies
     }
 }
 
@@ -416,11 +423,14 @@ impl Search<'_> {
         for ((size, _), look) in &looks {
             let copies = match look.theirs.is_empty() || !Part::Ends.is_whole(*size) {
                 true => None,
-                false => Some(self.files.copies(&look.theirs)),
+                false => Some(self.files.copies(look)),
             };
             for (i, identity) in &look.ours {
                 statuses[*i] = match &copies {
-                    Some(copies) => copies.status(&self.files.ours[*i].path, identity),
+                    Some(copies) => {
+                        let path = &self.files.ours[*i].path;
+                        copies.status(path, identity, self.unread.get(size))
+                    }
                     None if look.theirs.is_empty() => no_copy(self.unread.get(size)),
                     None => Status::Unread,
                 };
@@ -605,11 +615,11 @@ impl Search<'_> {
             let mut looks: Vec<Look> = looks.into_values().collect();
             looks.sort_by(|a, b| first(a).cmp(&first(b)));
             for look in looks.iter().filter(|_| both) {
-                let copies = files.copies(&look.theirs);
+                let copies = files.copies(look);
                 answers.extend(look.ours.iter().map(|(i, identity)| {
                     let status = match look.theirs.is_empty() {
                         true => no_copy(unread),
-                        false => copies.status(&files.ours[*i].path, identity),
+                        false => copies.status(&files.ours[*i].path, identity, unread),
                     };
                     (*i, status)
                 }));
@@ -658,6 +668,9 @@ struct SameContent {
     identities: Vec<Identity>,
     /// To find a file among thousands of copies without looking at each of them.
     by_number: HashMap<Option<u64>, Vec<usize>>,
+    /// Those that lead to a file of Cleanup, through another path. They are not copies, not even for another
+    /// file of Cleanup: both would be deleted together.
+    in_cleanup: Arc<[usize]>,
 }
 
 impl SameContent {
@@ -671,6 +684,7 @@ impl SameContent {
             paths: paths.into(),
             identities,
             by_number,
+            in_cleanup: Arc::default(),
         }
     }
 
@@ -694,23 +708,26 @@ impl SameContent {
         maybe.into_iter().filter(is_same).collect()
     }
 
-    fn status(&self, path: &Path, identity: &Identity) -> Status {
-        let itself = self.itself(path, identity);
+    /// The answer for a file of Cleanup. `unread` is a Reference file that could have the same content.
+    fn status(&self, path: &Path, identity: &Identity, unread: Option<&PathBuf>) -> Status {
         let names_in_common = |i: &usize| {
             let pairs = self.paths[*i].iter().rev().zip(path.iter().rev());
             pairs.take_while(|(a, b)| a == b).count()
         };
         // Any copy will do. Show one with the same name and folders if there is one, without comparing the
         // names of thousands of identical files.
-        let copies = (0..self.paths.len()).filter(|i| !itself.contains(i));
+        let copies = (0..self.paths.len()).filter(|i| self.in_cleanup.binary_search(i).is_err());
         let closest = copies.take(100).min_by_key(|i| Reverse(names_in_common(i)));
         match closest {
             Some(closest) => Status::Safe(Copies {
                 all: self.paths.clone(),
                 closest,
-                itself,
+                in_cleanup: self.in_cleanup.clone(),
             }),
-            None => Status::SameFile(self.paths[0].clone()),
+            None => match self.itself(path, identity).first() {
+                Some(&itself) => Status::SameFile(self.paths[itself].clone()),
+                None => no_copy(unread),
+            },
         }
     }
 }
@@ -738,30 +755,112 @@ fn in_both<K: Key + Eq + Copy>(
 mod tests {
     use std::fs::{self, File};
 
+    use tempfile::TempDir;
+
     use super::*;
     use crate::identity::identify;
 
+    /// A file with this path, and the identity of a real one. It is the same place as this real file when the
+    /// path is another one, because the folder around it does not exist.
+    fn found(disk: &TempDir, path: &str, real: &str) -> (Found, Identity) {
+        let real = disk.path().join(real);
+        fs::write(&real, "same").unwrap();
+        let file = Found {
+            path: disk.path().join(path),
+            size: 4,
+            modified: None,
+            online_only: false,
+            in_hidden: false,
+        };
+        (file, identify(&File::open(&real).unwrap()).unwrap())
+    }
+
+    /// The answers for files of Cleanup that all have the same content, and their duplicates.
+    fn answers(
+        ours: Vec<(Found, Identity)>,
+        theirs: Vec<(Found, Identity)>,
+    ) -> (Vec<Status>, Option<Twins>) {
+        let split = |files: Vec<(Found, Identity)>| {
+            let (files, ids): (Vec<Found>, Vec<Identity>) = files.into_iter().unzip();
+            (files, ids.into_iter().enumerate().collect())
+        };
+        let ((ours, our_ids), (theirs, their_ids)) = (split(ours), split(theirs));
+        let look = Look {
+            ours: our_ids,
+            theirs: their_ids,
+        };
+        let files = Files {
+            ours: &ours,
+            theirs: &theirs,
+            duplicates: true,
+            skip_hidden: false,
+        };
+        let copies = files.copies(&look);
+        let statuses = look.ours.iter();
+        let statuses = statuses.map(|(i, id)| copies.status(&ours[*i].path, id, None));
+        (statuses.collect(), files.twins(4, &look, true))
+    }
+
     #[test]
     fn a_file_is_not_one_of_its_own_copies() {
-        let folder = tempfile::tempdir().unwrap();
-        let file = |name: &str| {
-            let path = folder.path().join(name);
-            fs::write(&path, "same").unwrap();
-            let identity = identify(&File::open(&path).unwrap()).unwrap();
-            (path, identity)
-        };
-        let (own, copy, other) = (file("a.jpg"), file("b.jpg"), file("c.jpg"));
-        let status = |copies: &[&(PathBuf, Identity)]| {
-            let copies = copies.iter().map(|copy| (*copy).clone()).collect();
-            SameContent::new(copies).status(&own.0, &own.1)
-        };
+        let disk = tempfile::tempdir().unwrap();
+        let file = |name| found(&disk, name, name);
+        let own = disk.path().join("a.jpg");
+        let (statuses, _) = answers(vec![file("a.jpg")], vec![file("a.jpg")]);
+        assert_eq!(statuses, [Status::SameFile(own)]);
 
-        assert_eq!(status(&[&own]), Status::SameFile(own.0.clone()));
-        let Status::Safe(copies) = status(&[&copy, &own, &other]) else {
+        let theirs = vec![file("b.jpg"), file("a.jpg"), file("c.jpg")];
+        let (statuses, _) = answers(vec![file("a.jpg")], theirs);
+        let [Status::Safe(copies)] = &statuses[..] else {
             panic!("there are two copies");
         };
-        assert_eq!(copies.closest(), copy.0);
-        assert_eq!(copies.others().collect::<Vec<_>>(), [other.0.as_path()]);
+        assert_eq!(copies.closest(), disk.path().join("b.jpg"));
+        let others: Vec<_> = copies.others().collect();
+        assert_eq!(others, [disk.path().join("c.jpg")]);
         assert_eq!(copies.count_others(), 1);
+    }
+
+    /// Reference shows the folder of Cleanup through another path, for example a network drive. Each file
+    /// must not be the copy of the other one: both would be deleted.
+    #[test]
+    fn two_files_seen_twice_are_not_copies_of_each_other() {
+        let disk = tempfile::tempdir().unwrap();
+        let ours = || {
+            vec![
+                found(&disk, "a.jpg", "a.jpg"),
+                found(&disk, "b.jpg", "b.jpg"),
+            ]
+        };
+        let shown = |name: &str| found(&disk, &format!("network/{name}"), name);
+        let network = |name: &str| disk.path().join("network").join(name);
+
+        let (statuses, twins) = answers(ours(), vec![shown("a.jpg"), shown("b.jpg")]);
+        let same = [network("a.jpg"), network("b.jpg")].map(Status::SameFile);
+        assert_eq!(statuses, same);
+        // They are still two files, and one of them can go.
+        let twins = twins.unwrap();
+        assert_eq!((twins.cleanup, twins.reference.len()), (vec![0, 1], 0));
+
+        // Only one of them is seen twice.
+        let (statuses, _) = answers(ours(), vec![shown("a.jpg")]);
+        let same = Status::SameFile(network("a.jpg"));
+        assert_eq!(statuses, [same, Status::Missing]);
+
+        // With a real copy, both are safe.
+        let theirs = vec![
+            shown("a.jpg"),
+            shown("b.jpg"),
+            found(&disk, "c.jpg", "c.jpg"),
+        ];
+        let (statuses, twins) = answers(ours(), theirs);
+        for status in &statuses {
+            let Status::Safe(copies) = status else {
+                panic!("there is a copy: {status:?}");
+            };
+            assert_eq!(copies.closest(), disk.path().join("c.jpg"));
+            assert_eq!(copies.count_others(), 0);
+        }
+        let twins = twins.unwrap();
+        assert_eq!((twins.cleanup, twins.reference.len()), (vec![0, 1], 1));
     }
 }
