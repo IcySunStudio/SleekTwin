@@ -307,6 +307,69 @@ impl Results {
             && self.duplicates.count_sure() >= before.duplicates.count_sure()
     }
 
+    /// These files, by their place here, now have a copy in Reference.
+    pub fn add_copies(&mut self, copies: &[(usize, PathBuf)]) {
+        if copies.is_empty() {
+            return;
+        }
+        let news = self.report.copied(copies);
+        self.report.count_copies(copies);
+        for news in news {
+            match news {
+                News::Files(answers) => self.learn(answers),
+                News::Twins(from, groups) => _ = self.learn_twins(from, groups),
+                News::First(_) => {}
+            }
+        }
+        // The folders of Reference have more files than before.
+        let ground = Ground {
+            report: &self.report,
+            ignored: &self.ignored_since,
+            folders: &self.folders,
+            holders: &self.holders,
+        };
+        self.duplicates.follow(ground, &[]);
+    }
+
+    /// The files of an item, or all of them.
+    fn files_of(&self, item: Option<Item>) -> Range<usize> {
+        match item {
+            None => 0..self.report.files.len(),
+            Some(Item::Folder(folder)) => self.folders[folder].files.clone(),
+            Some(Item::File(file)) => file..file + 1,
+            Some(_) => 0..0,
+        }
+    }
+
+    /// The files that can be copied to Reference.
+    pub fn missing(&self, item: Option<Item>) -> Vec<usize> {
+        let is_missing = |file: &usize| {
+            let status = &self.report.files[*file].status;
+            matches!(status, Status::Missing | Status::SameFile(_))
+                && !self.ignored_since[*file]
+                && !self.is_kept(Item::File(*file))
+        };
+        self.files_of(item).filter(is_missing).collect()
+    }
+
+    /// The files that could not be read.
+    pub fn unreadable(&self, item: Option<Item>) -> usize {
+        let is_unreadable = |file: &usize| {
+            let status = &self.report.files[*file].status;
+            matches!(status, Status::CantTell(_)) && !self.ignored_since[*file]
+        };
+        self.files_of(item).filter(is_unreadable).count()
+    }
+
+    /// How many files of an item can be copied to Reference.
+    pub fn count_missing(&self, item: Item) -> usize {
+        match item {
+            Item::Folder(folder) => self.folders[folder].totals.missing,
+            Item::File(_) => self.missing(Some(item)).len(),
+            _ => 0,
+        }
+    }
+
     /// The final answers of some files.
     pub fn learn(&mut self, answers: Vec<(usize, Status)>) {
         self.away.take();
