@@ -513,6 +513,62 @@ fn every_answer_is_right_on_random_folders() {
     assert!((40..140).contains(&followed), "{followed}");
 }
 
+/// On random folders: after a copy of some of the missing files, both windows say the same as after a new
+/// check.
+#[test]
+fn copies_change_the_answers_like_a_new_check() {
+    let mut copied = 0;
+    for seed in 0..60 {
+        let mut random = Random(seed);
+        let disk = Disk::new(&[]);
+        let folders = ["", "/x", "/x/y", "/z"];
+        for side in ["Old", "New", "Photos"] {
+            fs::create_dir_all(disk.path(side)).unwrap();
+            for _ in 0..8 {
+                let folder = folders[random.below(4)];
+                let name = ["a", "b", "c", "d"][random.below(4)];
+                let content = format!("content {}", random.below(14));
+                disk.write(&format!("{side}{folder}/{name}"), content.as_bytes());
+            }
+        }
+        let session = disk.session(&["Old", "New"], &["Photos"]);
+        let mut results = run(&session);
+        while !results.missing(None).is_empty() {
+            let mut missing = results.missing(None);
+            missing.retain(|_| random.below(3) == 0);
+            let copies: Vec<(usize, PathBuf)> = missing
+                .into_iter()
+                .map(|file| {
+                    let path = &results.file(file).path;
+                    let inside = path.strip_prefix(disk.path("")).unwrap();
+                    let copy = disk.path("Photos/To sort").join(inside);
+                    fs::create_dir_all(copy.parent().unwrap()).unwrap();
+                    fs::copy(path, &copy).unwrap();
+                    (file, copy)
+                })
+                .collect();
+            results.add_copies(&copies);
+            copied += copies.len();
+
+            check(&results, &disk, &session);
+            let again = run(&session);
+            assert_eq!(results.totals(), again.totals(), "{seed}");
+            assert_eq!(results.headline(), again.headline(), "{seed}");
+            let list = View {
+                as_list: true,
+                ..View::default()
+            };
+            let shown = |results: &Results| {
+                let mut files = show(results, &session, &list, "");
+                files.sort();
+                files
+            };
+            assert_eq!(shown(&results), shown(&again), "{seed}");
+        }
+    }
+    assert!(copied > 100, "{copied}");
+}
+
 fn check(results: &Results, disk: &Disk, session: &Session) {
     let (duplicates, ground) = (results.duplicates(), results.ground());
     // Every content, found by reading everything.
