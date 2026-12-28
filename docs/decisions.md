@@ -68,6 +68,8 @@ One scan answers both questions, and switching from one to the other does not sc
   has the path that ends most like the original: for `Ski trip/IMG_0301.jpg`, it is
   `2026/Ski trip/IMG_0301.jpg` rather than `Best of/photo 12.jpg`. The details list the others. This only
   changes what is displayed: any copy makes the file safe.
+- The details of a missing file say `Not in Reference`, then how many other copies are in Cleanup. They never
+  say that it is the only copy: SleekTwin does not look anywhere else.
 - Files that only exist in Reference are not listed, and a note says so.
 - Scattered files count: a Cleanup folder is safe to delete even if its files are spread over many
   Reference folders.
@@ -91,6 +93,7 @@ One scan answers both questions, and switching from one to the other does not sc
 - Reference is usually sorted in another way. Its line then says `spread over 22 subfolders`, and the
   details list them.
 - `List` shows each file with all its copies.
+- Until its files are read in full, a block says `640 files that look identical` and `Up to 2.1 GB to free`.
 - What frees the most space comes first. Copies that are only in Reference are listed too, because they are
   good to know, but last and with `Nothing to free`.
 - Ignoring a file here ignores all its copies in Cleanup, for both questions.
