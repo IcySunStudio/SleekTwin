@@ -129,6 +129,14 @@
       "h": 860,
       "title": "16. After the copy",
       "is_interactive": true
+    },
+    "CopyOutside.dc.html": {
+      "x": 0,
+      "y": 7840,
+      "w": 1440,
+      "h": 860,
+      "title": "17. Copying to a folder that is not in Reference",
+      "is_interactive": true
     }
   },
   "createdOnFiles": {
@@ -156,7 +164,8 @@
     "Large.dc.html",
     "Copy.dc.html",
     "CopyRun.dc.html",
-    "CopyDone.dc.html"
+    "CopyDone.dc.html",
+    "CopyOutside.dc.html"
   ],
   "pages": [],
   "title": "SleekTwin mockup"

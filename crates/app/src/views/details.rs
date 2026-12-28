@@ -8,7 +8,7 @@ use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use sleektwin_core::Status;
-use sleektwin_core::text::{files, number, size};
+use sleektwin_core::text::{files, number, several, size};
 
 use super::button;
 use super::folders::{icon, small};
@@ -178,6 +178,25 @@ impl MainWindow {
             parts.push(there.draw(colors, cx));
         }
         parts.extend(self.other_copies(item, twin.others, colors, cx));
+        let missing = results.count_missing(item);
+        if missing > 0 && self.can_copy() {
+            let label = match item {
+                Item::File(_) => "Copy to Reference…".into(),
+                _ => format!("Copy {}…", several(missing, "missing file")),
+            };
+            parts.push(
+                button("copy-selected", label)
+                    .outline()
+                    .h(px(34.))
+                    .w_full()
+                    .border_color(colors.blue_ink)
+                    .text_color(colors.blue_ink)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_copy(Some(item), window, cx);
+                    }))
+                    .into_any_element(),
+            );
+        }
         if let Some((folder, inside)) = self.ignored_by(item) {
             parts.push(
                 button("stop-ignoring", format!("Stop ignoring {}", name(&inside)))

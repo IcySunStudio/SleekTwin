@@ -328,8 +328,9 @@
 <div><div id="cp-title" style="font-size:18px;font-weight:600;overflow-wrap:anywhere">{{cpTitle}}</div><div style="color:var(--mut)">{{cpSub}}</div></div>
 <sc-if value="{{cpAsk}}">
 <div style="{{col}};gap:10px;padding:12px;border-radius:8px;background:var(--soft)">
-<div style="{{row}};gap:10px"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 18 18" fill="var(--bl)" style="flex-shrink:0"><path d="{{folderIcon}}"/></svg><div style="{{body}}"><div style="{{cut}}">K:\Photos\<b style="font-weight:600">To sort</b></div><div style="{{hint}}">New folder. 480 GB free on K:</div></div><button style="{{btn}};padding:6px 12px;border-radius:6px">Change…</button></div>
+<div style="{{row}};gap:10px"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 18 18" fill="var(--bl)" style="flex-shrink:0"><path d="{{folderIcon}}"/></svg><div style="{{body}}"><div style="{{cut}}">{{cpDir}}<b style="font-weight:600">To sort</b></div><div style="{{hint}}">{{cpFree}}</div></div><button onClick="{{cpChange}}" style="{{btn}};padding:6px 12px;border-radius:6px">Change…</button></div>
 <div style="{{hint}};overflow-wrap:anywhere">{{cpKeep}}<span style="color:var(--ink)">{{cpPath}}</span></div>
+<sc-if value="{{cpOut}}"><label style="display:flex;gap:8px;cursor:pointer"><input type="checkbox" checked="{{cpAdd}}" onChange="{{cpToggle}}" style="{{tick}};margin-top:2px"><span>Add this folder to Reference<span style="display:block;{{hint}}">{{cpElse}}</span></span></label></sc-if>
 </div>
 <ul style="{{col}};margin:0;padding-left:18px;gap:7px">
 <li>Nothing is replaced: if a name is already taken, the copy gets a number.</li>
@@ -347,7 +348,8 @@
 <div style="display:flex;justify-content:flex-end"><button onClick="{{cpClose}}" title="The files already copied stay" style="{{btn}};padding:9px 16px;border-radius:8px">Stop</button></div>
 </sc-if>
 <sc-if value="{{cpDone}}">
-<div style="{{row}};gap:10px;padding:12px;border-radius:8px;background:var(--soft)"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 18 18" fill="var(--bl)" style="flex-shrink:0"><path d="{{folderIcon}}"/></svg><div style="{{body}};{{cut}}">K:\Photos\<b style="font-weight:600">To sort</b></div><button style="{{btn}};padding:6px 12px;border-radius:6px">Show in folder</button></div>
+<div style="{{row}};gap:10px;padding:12px;border-radius:8px;background:var(--soft)"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 18 18" fill="var(--bl)" style="flex-shrink:0"><path d="{{folderIcon}}"/></svg><div style="{{body}};{{cut}}">{{cpDir}}<b style="font-weight:600">To sort</b></div><button style="{{btn}};padding:6px 12px;border-radius:6px">Show in folder</button></div>
+<sc-if value="{{cpNow1}}"><div>{{cpNow1}}</div></sc-if>
 <div>{{cpNext}}</div>
 <div style="display:flex;justify-content:flex-end"><button onClick="{{cpClose}}" style="{{main}};padding:9px 20px">Done</button></div>
 </sc-if>

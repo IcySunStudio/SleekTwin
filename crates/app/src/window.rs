@@ -18,6 +18,7 @@ use sleektwin_core::text::several;
 use sleektwin_core::{End, Error, News, Options, Phase, Progress, Status, Twins, watch};
 
 use crate::colors;
+use crate::copy::Copying;
 use crate::duplicates;
 use crate::export::{Shown, Table, separator};
 use crate::panels::{Layout, Panel, Widths};
@@ -80,6 +81,10 @@ pub struct MainWindow {
     pub is_large: bool,
     /// The window for what is always ignored, when it is open.
     pub rules: Option<Rules>,
+    /// The window for the copy of the missing files, when it is open.
+    pub copying: Option<Copying>,
+    /// The last folder that the user chose for it.
+    pub copy_to: Option<PathBuf>,
     /// The results have left the screen because these rules have changed.
     pub rules_changed: bool,
     pub widths: Widths,
@@ -194,12 +199,19 @@ impl MainWindow {
         let Settings {
             dark,
             widths,
+            copy_to,
             session,
         } = store.load();
         colors::apply(dark, window, cx);
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("Filter by name"));
         let focus = cx.focus_handle();
         focus.focus(window, cx);
+        // The system closes the window. On Linux, our own button does it too.
+        let this = cx.weak_entity();
+        window.on_window_should_close(cx, move |_, cx| {
+            let may_close = this.update(cx, |this, cx| this.may_close(cx));
+            may_close.unwrap_or(true)
+        });
         Self {
             _subscriptions: [
                 // Follow the system when it switches between light and dark while the app is open.
@@ -237,6 +249,8 @@ impl MainWindow {
             previews: Previews::default(),
             is_large: false,
             rules: None,
+            copying: None,
+            copy_to,
             rules_changed: false,
             widths,
             resizing: None,
@@ -256,6 +270,10 @@ impl MainWindow {
         toast: Option<String>,
         edit: impl FnOnce(&mut Session),
     ) {
+        if self.is_copying() {
+            return;
+        }
+        self.copying = None;
         self.listen(cx);
         let before = self.session.clone();
         edit(&mut self.session);
@@ -299,6 +317,9 @@ impl MainWindow {
     }
 
     pub fn undo(&mut self, cx: &mut Context<Self>) {
+        if self.is_copying() {
+            return;
+        }
         self.listen(cx);
         let Some(undo) = self.undo.pop() else {
             return;
@@ -389,7 +410,7 @@ impl MainWindow {
     }
 
     pub fn choose_folders(&mut self, side: Side, cx: &mut Context<Self>) {
-        self.pick(cx, move |this, paths, cx| {
+        self.pick(cx, true, move |this, paths, cx| {
             this.add_folders(side, &paths, How::Button, cx);
         });
     }
@@ -398,7 +419,7 @@ impl MainWindow {
         let Some(chosen) = self.session.folders(side).get(folder).cloned() else {
             return;
         };
-        self.pick(cx, move |this, paths, cx| {
+        self.pick(cx, true, move |this, paths, cx| {
             this.ignore_inside(side, &chosen.real, &paths, cx);
         });
     }
@@ -435,15 +456,16 @@ impl MainWindow {
         }
     }
 
-    fn pick(
+    pub fn pick(
         &mut self,
         cx: &mut Context<Self>,
+        multiple: bool,
         then: impl FnOnce(&mut Self, Vec<PathBuf>, &mut Context<Self>) + 'static,
     ) {
         let answer = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
-            multiple: true,
+            multiple,
             prompt: None,
         });
         cx.spawn(async move |this, cx| {
@@ -776,7 +798,7 @@ impl MainWindow {
     // The results.
 
     /// Finds the rows again after a change of the results or of the view.
-    fn refresh(&mut self, cx: &mut Context<Self>) {
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
         self.rows = match (self.answers(), self.mode) {
             (Some(results), Mode::Missing) => results.rows(&self.view),
             (Some(results), Mode::Duplicates) => {
@@ -858,7 +880,7 @@ impl MainWindow {
         self.rows.iter().position(|row| row.item == selected)
     }
 
-    fn show_selected(&self) {
+    pub fn show_selected(&self) {
         if let Some(row) = self.position() {
             match self.mode {
                 Mode::Missing => self.list.scroll_to_item(row, ScrollStrategy::Center),
@@ -1008,6 +1030,9 @@ impl MainWindow {
 
     pub fn press(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) {
         let modifiers = key.modifiers;
+        if self.copying.is_some() {
+            return self.press_in_copy(key, window, cx);
+        }
         if self.rules.is_some() {
             if key.key == "escape" {
                 self.close_rules(window, cx);
@@ -1274,7 +1299,7 @@ impl MainWindow {
 
     // The rest.
 
-    fn show_toast(
+    pub fn show_toast(
         &mut self,
         text: impl Into<SharedString>,
         offer: Offer,
@@ -1315,10 +1340,11 @@ impl MainWindow {
         cx.notify();
     }
 
-    fn save(&mut self, cx: &mut Context<Self>) {
+    pub fn save(&mut self, cx: &mut Context<Self>) {
         let settings = Settings {
             dark: self.dark,
             widths: self.widths,
+            copy_to: self.copy_to.clone(),
             session: self.session.clone(),
         };
         if let Err(error) = self.store.save(&settings) {

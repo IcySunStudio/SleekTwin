@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 use sleektwin_core::{Answer, Error, Options, Progress, Report, Rule, Status, check};
 use tempfile::TempDir;
 
+#[cfg(windows)]
+mod drives;
+
 /// Large enough to be compared in three steps.
 const LARGE: usize = 300_000;
 
@@ -599,13 +602,8 @@ fn the_copy_shown_is_the_one_that_looks_like_the_original() {
 #[cfg(windows)]
 mod windows {
     use super::*;
+    use crate::drives::{Card, through_the_network};
     use std::process::Command;
-
-    /// `C:\folder` seen through the network, as `\\localhost\C$\folder`.
-    fn through_the_network(path: &Path) -> PathBuf {
-        let path = path.display().to_string();
-        PathBuf::from(format!(r"\\localhost\{}${}", &path[..1], &path[2..]))
-    }
 
     #[test]
     fn the_same_file_through_the_network_is_not_a_copy() {
@@ -655,40 +653,6 @@ mod windows {
         let report = disk.check_without(&[r"Q:\old"]);
         subst(&["Q:".as_ref(), "/D".as_ref()]).unwrap();
         assert_eq!(report.totals().ignored, 1);
-    }
-
-    /// A small virtual disk, formatted like a memory card or a USB stick.
-    struct Card(PathBuf);
-
-    impl Card {
-        fn new(file: PathBuf, format: &str, letter: char) -> Card {
-            let card = Card(file);
-            let (done, text) = card.diskpart(&format!(
-                "create vdisk file=\"{}\" maximum=64\nselect vdisk file=\"{0}\"\nattach vdisk\n\
-                 create partition primary\nformat fs={format} quick\nassign letter={letter}\n",
-                card.0.display()
-            ));
-            assert!(done, "{text}");
-            card
-        }
-
-        /// Whether it worked, and what it said.
-        fn diskpart(&self, commands: &str) -> (bool, String) {
-            let script = self.0.with_extension("txt");
-            fs::write(&script, commands).unwrap();
-            let done = Command::new("diskpart").arg("/s").arg(&script).output();
-            let done = done.unwrap();
-            let text = String::from_utf8_lossy(&done.stdout).into_owned();
-            (done.status.success(), text)
-        }
-    }
-
-    impl Drop for Card {
-        fn drop(&mut self) {
-            let file = self.0.display();
-            // A panic here would hide why a test failed.
-            let _ = self.diskpart(&format!("select vdisk file=\"{file}\"\ndetach vdisk\n"));
-        }
     }
 
     #[test]

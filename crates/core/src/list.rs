@@ -182,7 +182,7 @@ fn list_one(
 }
 
 /// A copy in a recycle bin is about to disappear, so it does not count.
-fn is_recycle_bin(path: &Path) -> bool {
+pub(crate) fn is_recycle_bin(path: &Path) -> bool {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let name = name.to_ascii_lowercase();
     matches!(

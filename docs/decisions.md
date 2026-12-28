@@ -150,6 +150,40 @@ folder of this computer.
 A hard link is a second name for the same content, in another place. Deleting one of them loses
 nothing, but frees no space. Known limit: Duplicates counts it as space to free.
 
+## Copying missing files
+
+- `Copy 12 missing files…` copies everything that is missing, whatever the filter. The right-click menu and
+  the details do the same for one file or one folder. What is not wanted is ignored first.
+- There is no checkbox for it in the list: there, a ticked checkbox always means "to the Recycle Bin".
+- The copies go to `To sort`, in the first Reference folder. They keep their folders:
+  `To sort\Phone\Camera\a.jpg`. The user can choose another folder. The app proposes it again while it is in
+  Reference.
+- The user copies wherever they want, because a copy deletes nothing. What stays strict is the answer: a file
+  only becomes `Safe to delete` if the next scan will find its copy. Otherwise, it is copied and stays
+  `Missing`, and the window says why.
+- When the folder is not in Reference, a checkbox proposes to add it. It is ticked, because the copies are
+  usually made to delete the originals. The answers stay, without a new scan: one more folder in Reference can
+  only make more files safe. If this folder already had files, they are not compared until the next scan.
+- It is the same for a folder in Cleanup, which leaves Cleanup when it joins Reference.
+- In a recycle bin or in an ignored folder, there is only a warning, because a scan never looks there.
+- What counts is where the copies really are, after following the links.
+- The only thing that prevents a copy is a drive without enough space.
+- Nothing is ever replaced. If `a.jpg` already exists, the copy is `a (2).jpg`.
+- Each copy is read again from the drive, and only counts if it is identical. The original can then be deleted
+  safely, without a new scan.
+- A file that has changed since the scan is not copied, and neither is one that is only online.
+- If a copy fails, the file stays missing and the window says why. When the drive is full, the rest is not
+  tried.
+- The content, the name and the date are copied. The other properties are not, such as the owner or the
+  read-only mark.
+- Until a copy is complete, it is named `sleektwin-copy-….part`. After a stop, this file is removed. After a
+  power cut, it may stay there: it can be deleted.
+- Two missing files with the same content are both copied, so that each folder is complete.
+- In Duplicates, the copies are listed at once. A folder that was copied as a whole only gets its own block
+  at the next scan.
+- Nothing is copied during a scan: more files could still turn out to be missing, and both would use the same
+  drives. When the scan is paused, it is possible.
+
 ## Deletion
 
 Deletion is written last and tested the most.
@@ -290,8 +324,8 @@ next one is shown, and `Undo` brings it back.
 
 The [mockup](mockup) is the model.
 
-- The right-click menu offers `Open`, `Show in folder`, `Copy path`, `Show in Reference`, `Ignore for now` and
-  `Always ignore…`.
+- The right-click menu offers `Open`, `Show in folder`, `Copy path`, `Show in Reference`, `Copy to Reference…`,
+  `Ignore for now` and `Always ignore…`.
 - Every change of the folders, or of what is ignored in them, can be undone.
 - The two sides can be made larger or smaller with the mouse. The widths are remembered, and a double
   click goes back to the usual one.
@@ -366,5 +400,6 @@ The [mockup](mockup) is the model.
 
 - **First version**: both modes, ignored files, CSV export, copy of missing files to Reference, and
   deletion.
-- **Later**: similar images, and maybe macOS.
+- **Later**: similar images, and maybe macOS. When copying, propose the folder of Reference where the neighbors
+  of a file already are, instead of `To sort`.
 - **Not planned for now**: a mirror or sync mode.

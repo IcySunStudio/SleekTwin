@@ -15,6 +15,8 @@ pub struct Settings {
     /// Follows the system when it is not set.
     pub dark: Option<bool>,
     pub widths: Widths,
+    /// The last folder that the user chose for the copies.
+    pub copy_to: Option<PathBuf>,
     #[serde(flatten)]
     pub session: Session,
 }
@@ -57,6 +59,7 @@ impl Store {
         create_private(file.parent().unwrap_or(Path::new("")))?;
         let settings = Settings {
             session: settings.session.as_text(),
+            copy_to: settings.copy_to.clone().filter(|p| p.to_str().is_some()),
             ..*settings
         };
         // The old file stays complete until the new one is.
@@ -90,6 +93,7 @@ mod tests {
         settings.session.add(Side::Cleanup, place, How::Button);
         settings.session.always.added.push("*.tmp".into());
         settings.session.always.hidden = false;
+        settings.copy_to = Some(folder.path().join("To sort"));
         for _ in 0..2 {
             store.save(&settings).unwrap();
             assert_eq!(store.load(), settings);

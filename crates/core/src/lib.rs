@@ -1,12 +1,15 @@
 //! The engine of SleekTwin. It answers one question: does every file of the Cleanup folders already
 //! exist, with the same content, somewhere in the Reference folders?
 //!
-//! Names and folders are ignored, only the content counts. This crate never changes or deletes a file.
-//! In doubt (unreadable file, link, file that changes during the check), the answer is "can't tell",
-//! never "safe to delete".
+//! Names and folders are ignored, only the content counts. A check never changes or deletes a file. In
+//! doubt (unreadable file, link, file that changes during the check), the answer is "can't tell", never
+//! "safe to delete".
+//!
+//! Only [`copy`] writes, where the user wants, and it never replaces anything.
 
 mod cache;
 mod compare;
+mod copy;
 mod folders;
 mod identity;
 mod ignore;
@@ -20,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering::Relaxed};
 
 pub use compare::{End, News, check, watch};
+pub use copy::{CopyProgress, Listed, NotCounted, ToCopy, copy, free_space};
 pub use folders::{cache_folder, create_private, settings_folder};
 pub use ignore::Rule;
 pub use list::{Problem, is_online_only};
