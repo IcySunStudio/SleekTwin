@@ -440,6 +440,18 @@ impl MainWindow {
             });
             menu = menu.separator().item(show);
         }
+        let missing = results.count_missing(item);
+        if missing > 0 && self.can_copy() {
+            let label = match item {
+                Item::File(_) => "Copy to Reference…".into(),
+                _ => format!("Copy {} to Reference…", several(missing, "missing file")),
+            };
+            let window = window.clone();
+            let copy = PopupMenuItem::new(label).on_click(move |_, w, cx| {
+                window.update(cx, |this, cx| this.open_copy(Some(item), w, cx));
+            });
+            menu = menu.separator().item(copy);
+        }
         if let Some((folder, inside)) = self.ignored_by(item) {
             let stop = entry(window, "Stop ignoring", move |this, cx| {
                 this.stop_ignoring(Side::Cleanup, folder, from_ref(&inside), cx);
