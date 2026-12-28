@@ -4,14 +4,14 @@ const DARK = { chrome: '#14171A', card: '#1D2125', soft: '#262B30', pop: '#2A2F3
 // Shared by many elements of the page.
 const SHARED = { btn: 'font: inherit; border: 1px solid var(--ctl); background: var(--card); color: var(--ink)', cut: 'overflow: hidden; text-overflow: ellipsis; white-space: nowrap', plain: 'font: inherit; padding: 0; border: 0; background: none', folderIcon: 'M1.5 4.5A1.5 1.5 0 0 1 3 3h3.6l1.9 2H15a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 15 15H3a1.5 1.5 0 0 1-1.5-1.5z', item: 'font: inherit; text-align: left; padding: 7px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--ink)', pill: 'display: inline-block; white-space: nowrap; padding: 3px 8px; border-radius: 6px; font-size: 12px; font-weight: 500', disc: 'width: 26px; height: 26px; flex-shrink: 0; border-radius: 13px; color: #FFFFFF; font-weight: 600; display: flex; align-items: center; justify-content: center', shade: 'position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,0.5)', tile: 'width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--mut2); display: flex; align-items: center; justify-content: center', small: 'width: 22px; height: 22px; flex-shrink: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; font: inherit; color: var(--mut); display: flex; align-items: center; justify-content: center', head: 'text-align: left; border-bottom: 1px solid var(--line)', sort: 'font: inherit; padding: 0; border: 0; background: none; font-weight: 600; font-size: 12px', main: 'font: inherit; font-weight: 600; border: 0; border-radius: 8px; background: var(--prim); color: var(--primInk)', tick: 'width: 16px; height: 16px; margin: 0; accent-color: var(--prim)', row: 'display: flex; align-items: center', col: 'display: flex; flex-direction: column', hush: 'font-size: 12px; color: var(--mut)', hint: 'font-size: 12px; color: var(--mut2)', body: 'flex: 1; min-width: 0', num: 'white-space: nowrap; font-variant-numeric: tabular-nums', low: 'box-shadow: 0 10px 28px rgba(0,0,0,0.28); position: absolute' };
 const css = (t, dark) => 'color-scheme: ' + (dark ? 'dark' : 'light') + '; ' + Object.keys(t).map((k) => '--' + k + ': ' + t[k]).join('; ');
-const LEAF = {
+const LEAF0 = {
  cam: { name: 'Camera', pre: '', path: CL + 'Phone 2026-12\\Camera', hid: 9, n: 1204, found: 1191, miss: 12, safe: 3790, size: '4.1 GB', ref: 'Photos', refPre: 'K:\\', refNote: '22 subfolders', diff: 8 },
  wa: { name: 'WhatsApp Images', pre: '', path: CL + 'Phone 2026-12\\WhatsApp Images', hid: 3, n: 846, found: 846, miss: 0, ign: 409, safe: 620, size: '620 MB', ref: 'Photos', refPre: 'K:\\', refNote: '14 subfolders', diff: 231 },
  ski: { name: 'Ski trip', pre: '', path: CL + 'Phone 2026-12\\Ski trip', hid: 2, n: 310, found: 310, miss: 0, safe: 1100, size: '1.1 GB', ref: 'Ski', refPre: '…\\2026\\', refNote: 'same structure', diff: 0 },
  aug: { name: 'Phone 2026-08', pre: CL, path: CL + 'Phone 2026-08', hid: 14, n: 1020, found: 1020, miss: 0, safe: 3400, size: '3.4 GB', ref: 'Photos', refPre: 'K:\\', refNote: '31 subfolders', diff: 64 }
 };
-const DEC = { name: 'Phone 2026-12', path: CL + 'Phone 2026-12', n: 2360, found: 2347, size: '5.8 GB', ref: 'Photos', refNote: '37 subfolders', diff: 239 };
-const FILES = [
+const DEC0 = { name: 'Phone 2026-12', path: CL + 'Phone 2026-12', n: 2360, found: 2347, size: '5.8 GB', ref: 'Photos', refNote: '37 subfolders', diff: 239 };
+const FILES0 = [
  ['f1', 'cam', 'IMG_0412.jpg', 3.1, '12-03', 'miss'],
  ['f2', 'cam', '.trashed-1799020800-IMG_0390.jpg', 2.9, '12-05', 'miss'],
  ['f3', 'cam', 'VID_0107.mp4', 96, '12-06', 'unk'],
@@ -27,6 +27,7 @@ const FILES = [
  ['m2', 'cam', 'IMG_0433.jpg', 2.7, '12-07', 'miss'],
  ['m3', 'cam', 'IMG_0440.jpg', 3.8, '12-07', 'miss']
 ].map(([id, p, name, mb, day, st, dir, ref]) => ({ id, p, name, mb, date: '2026-' + day, st, hid: name[0] === '.', dir: '2026\\' + dir + '\\', ref }));
+const MISSING = { n: 12, mb: 74 }, SORT = 'To sort';
 // The other copies in Reference, after the most similar one.
 const ALSO = { f5: ['Best of\\IMG_0420.jpg', '2025\\To sort\\beach (3).jpg'], f8: ['Best of\\birthday.jpg', '2026\\From Alice\\cake.jpg', '2026\\Prints\\12.jpg', 'Wallpapers\\birthday.jpg', 'Wallpapers\\old\\birthday.jpg'] };
 // Places that share files. A few of the files of each: name, MB, date, folder in Reference. Subfolders at the same place in all copies stay inside.
@@ -73,7 +74,7 @@ const iconOf = (n) => /mp4$/.test(n) ? 'M3 3h12v12H3zM6 3v12M12 3v12M3 9h12M3 6h
 
 class Component extends DCLogic {
  state = {};
- componentWillUnmount() { clearInterval(this.timer); }
+ componentWillUnmount() { clearInterval(this.timer); clearInterval(this.timer2); }
  run() {
   clearInterval(this.timer);
   if (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches) { this.setState({ lp: DONE, paused: false }); return; }
@@ -88,9 +89,14 @@ class Component extends DCLogic {
  renderVals() {
  const s = this.state, P = this.props, set = (o) => this.setState(o);
  let rows;
+ // Missing files that were copied to Reference: all of them, or some by their id.
+ const cp = s.copy !== undefined ? s.copy : P.startCopy ? { step: P.startCopy, id: 'all', ...MISSING } : null, got = s.got ?? (P.startCopy === 'done' ? ['all'] : []), has = (id) => got.includes('all') || got.includes(id);
+ const nGot = got.includes('all') ? MISSING.n : got.length;
+ const LEAF = { ...LEAF0, cam: { ...LEAF0.cam, found: LEAF0.cam.found + nGot, miss: LEAF0.cam.miss - nGot } }, DEC = { ...DEC0, found: DEC0.found + nGot };
+ const FILES = FILES0.map((f) => f.st === 'miss' && has(f.id) ? { ...f, st: 'ok', dir: SORT + '\\Phone 2026-12\\Camera\\', ref: f.name } : f);
  const mode = s.mode ?? P.startMode ?? 'cmp', view = s.view ?? P.startView ?? 'folders', isDark = (s.theme ?? P.theme ?? 'light') === 'dark';
  const isCmp = mode === 'cmp', isFiles = view === 'files';
- const sel = s.sel ?? (P.startTriage ? {} : isFiles ? { f1: 1, f4: 1, f6: 1 } : { ski: 1 });
+ const sel = s.sel ?? (P.startTriage ? {} : isFiles ? { f4: 1, f6: 1 } : { ski: 1 });
  const ex = s.ex ?? {}, open = s.open ?? { dec: 1, cam: 1 }, flt = s.flt ?? (P.startTriage ? 'miss' : 'all'), q = s.q ?? '';
  const sort = s.sort ?? 'status', dir = s.dir ?? 1;
  const lp = s.lp ?? (P.startCheck ? { ski: 310, wa: 524, cam: 0, aug: 0 } : DONE), read = lp.ski + lp.wa + lp.cam + lp.aug, checking = read < TOTAL, scanning = checking && !s.paused, busy = scanning ? 'Checking…' : 'Not checked', ready = (id) => lp[id] === DONE[id];
@@ -119,7 +125,9 @@ class Component extends DCLogic {
  const stat = (id) => { const l = LEAF[id], out = gone(id) ? [] : FILES.filter((f) => f.p === id && isIgn(pathOf(f))), count = (st) => out.filter((f) => f.st === st).length, inner = chosen.flatMap((c) => c.except.filter((x) => (CL + c.name + '\\' + x).startsWith(l.path + '\\')).map((x) => LEFT[x] ?? 0)).reduce((a, b) => a + b, 0);
   return { n: l.n - out.length, found: l.found - count('ok'), miss: l.miss - count('miss'), ign: out.length + inner }; };
  const total = (ids) => ids.filter((id) => !gone(id)).map(stat).reduce((a, b) => ({ n: a.n + b.n, found: a.found + b.found, miss: a.miss + b.miss, ign: a.ign + b.ign }), { n: 0, found: 0, miss: 0, ign: 0 });
- const verdict = (st, ok, busy) => st.miss ? ['! Keep: ' + st.miss + ' missing', ...TONE.miss] : !ok ? [busy, ...TONE.chk] : st.ign ? ['✓ Safe, ' + num(st.ign) + ' ignored', 'var(--dropBg)', WARN] : ['✓ Safe to delete', ...TONE.ok];
+ const missingAt = (id) => { const f = FILES.find((x) => x.id === id); return f ? (f.st === 'miss' ? 1 : 0) : id === 'dec' ? total(['cam', 'wa', 'ski']).miss : LEAF[id] ? stat(id).miss : 0; };
+ const ask = (id) => { const left = total(Object.keys(LEAF)).miss; const f = FILES.find((x) => x.id === id); set({ menu: null, copy: { step: 'ask', id, n: f ? 1 : left, mb: f ? f.mb : MISSING.mb * left / MISSING.n } }); };
+ const verdict = (st, ok, busy) => st.miss ? ['! Keep: ' + st.miss + ' missing', ...TONE.miss] : st.n > st.found ? ['? Can’t tell', ...TONE.unk] : !ok ? [busy, ...TONE.chk] : st.ign ? ['✓ Safe, ' + num(st.ign) + ' ignored', 'var(--dropBg)', WARN] : ['✓ Safe to delete', ...TONE.ok];
  const isFile = (x) => /\.(jpg|mp4)$/.test(x), sizeOf = (x) => { const l = Object.values(LEAF).find((y) => y.path.endsWith('\\' + x)); return isFile(x) ? 1 : l ? l.n + Object.keys(LEFT).filter((y) => y.startsWith(x + '\\')).reduce((a, y) => a + LEFT[y], 0) : LEFT[x] ?? null; };
  const sides = ['Cleanup', 'Reference'].map((title, k) => ({ title, ink: k ? BLUE : WARN, color: k ? 'var(--bl)' : 'var(--or)', addAria: 'Add a folder to ' + title, hint: k ? 'Optional. Nothing is ever deleted here.' : 'Folders to empty, e.g. phone backups',
   zone: dropping ? '2px dashed ' + (k ? 'var(--bl)' : 'var(--or)') : 'none', none: !dropping && !chosen.some((c) => c.side === k), add: () => { const c = CHOSEN.find((x) => x.side === k && !chosen.some((y) => y.name === x.name)); if (c) change([...chosen, { ...c, except: [] }], true); }, target: dropping && !!k, drop: () => change([...adding('Phone 2026-12', DRAG), { side: 1, name: DRAG, at: CL + 'Phone 2026-12', n: '846 files, 620 MB', sample: 'Sent', except: [] }], true),
@@ -138,8 +146,8 @@ class Component extends DCLogic {
  };
  const fileRow = (f, pad, flat) => {
   const on = fOn(f), ok = f.st === 'ok', same = f.ref === f.name, tone = TONE[ok && !ready(f.p) ? 'chk' : f.st];
-  return { ...base, id: f.id, kind: f.st, fade: f.hid ? 0.45 : 1, tip: f.hid ? 'Hidden file: ' + f.name : f.name, pad, on, dis: f.st === 'unk', toggle: () => togFile(f), aria: 'Select ' + f.name, focus: () => set({ focus: f.id }), menuA: menuAt(f.id, 'Cleanup', f.name, pathOf(f)), menuB: ok ? menuAt(f.id, 'Reference', f.ref) : (e) => e.preventDefault(),
-   name: f.name, deco: on && ok ? 'line-through' : 'none', note: on ? (ok ? 'Goes to the Recycle Bin' : 'Will be copied to Reference') : flat ? LEAF[f.p].path.slice(CL.length) : '', noteColor: on ? (ok ? RED : BLUE) : MUT,
+  return { ...base, id: f.id, kind: f.st, fade: f.hid ? 0.45 : 1, tip: f.hid ? 'Hidden file: ' + f.name : f.name, pad, on, dis: !ok, toggle: () => togFile(f), aria: 'Select ' + f.name, focus: () => set({ focus: f.id }), menuA: menuAt(f.id, 'Cleanup', f.name, pathOf(f)), menuB: ok ? menuAt(f.id, 'Reference', f.ref) : (e) => e.preventDefault(),
+   name: f.name, deco: on && ok ? 'line-through' : 'none', note: on ? 'Goes to the Recycle Bin' : flat ? LEAF[f.p].path.slice(CL.length) : '', noteColor: on ? RED : MUT,
    size: size(f.mb), date: f.date, sym: ok ? (same ? '=' : '≈') : f.st === 'miss' ? '' : '?', symColor: 'var(--mut2)', hasRef: ok, noRef: !ok, refPre: '', refName: f.ref ?? '', more: ALSO[f.id] ? '+' + ALSO[f.id].length + ' copies' : '', refNote: ok ? f.dir.slice(0, -1) + (same ? '' : ', name differs') : f.st === 'miss' ? 'No copy found' : 'File could not be read',
    refNoteColor: ok && !same ? WARN : MUT, st: ok ? (ready(f.p) ? '✓ Safe to delete' : busy) : f.st === 'miss' ? '! Missing' : '? Can’t tell', stBg: tone[0], stInk: tone[1], bg: bg(f.id) };
  };
@@ -159,11 +167,11 @@ class Component extends DCLogic {
  rows = rows.map((r) => ({ ...r, icon: iconOf(r.name), cell: 'background: ' + r.bg + '; border-bottom: 1px solid var(--line2)' }));
  if (q) rows = rows.filter((r) => (r.name + r.refName).toLowerCase().includes(q.toLowerCase()));
 
- let nDel = 0, mbDel = 0, nCopy = 0, wait = 0, hid = 0;
+ let nDel = 0, mbDel = 0, wait = 0, hid = 0;
  const gsel = s.gsel ?? { 'g0-1': 1 };
  if (isCmp) {
-  Object.keys(LEAF).forEach((id) => { if (sel[id] && !gone(id)) { nDel += stat(id).found; mbDel += LEAF[id].safe; hid += LEAF[id].hid; wait += LEAF[id].found - lp[id]; } });
-  FILES.forEach((f) => { if (isIgn(pathOf(f))) return; if (f.st === 'ok') { if (sel[f.p]) { if (ex[f.id]) { nDel--; mbDel -= f.mb; } } else if (sel[f.id]) { nDel++; mbDel += f.mb; if (!ready(f.p)) wait++; } } else if (sel[f.id]) nCopy++; });
+  Object.keys(LEAF).forEach((id) => { if (sel[id] && !gone(id)) { nDel += stat(id).found; mbDel += LEAF[id].safe; hid += LEAF[id].hid; wait += DONE[id] - lp[id]; } });
+  FILES.forEach((f) => { if (isIgn(pathOf(f))) return; if (f.st === 'ok') { if (sel[f.p]) { if (ex[f.id]) { nDel--; mbDel -= f.mb; } } else if (sel[f.id]) { nDel++; mbDel += f.mb; if (!ready(f.p)) wait++; } } });
  }
  // The choice for one file goes before the one for its place.
  const gign = s.gign ?? {}, up = (id) => id.includes('.') ? id.split('.')[0] : id.split('/').slice(0, -1).join('/') || id;
@@ -212,11 +220,11 @@ class Component extends DCLogic {
  if (isCmp) p = { ...p, others: also.length ? also.length + ' more copies in Reference' : '', also: (cut3 ? also.slice(0, 3) : also).map((x) => ({ name: x.split('\\').pop(), dir: x.slice(0, x.lastIndexOf('\\')) })), rest: cut3 ? 'Show ' + (also.length - 3) + ' more' : '', showAll: () => set({ allOf: focus }) };
  const here = !isCmp ? '' : focus[0] === 'f' || focus[0] === 'm' ? pathOf(FILES.find((x) => x.id === focus)) : (LEAF[focus] ?? DEC).path;
  if (isCmp && LEAF[focus] && stat(focus).ign) p.copies[0] = { ...p.copies[0], note: files(stat(focus).ign) + ' ignored, they stay here', noteColor: WARN };
- p = { shown: p.photo || p.video, icon: iconOf(p.name), pct: '', barW: '0%', found: '', canIgnore: !!split(here)[1], ignore: () => ignoreNow(here, focus), ...p, file: !p.folder, hasList: p.list.length > 0 };
+ const lack = isCmp ? missingAt(focus) : 0;
+ p = { canCopy: lack > 0, copyLabel: LEAF[focus] || focus === 'dec' ? 'Copy ' + num(lack) + ' missing files…' : 'Copy to Reference…', copy: () => ask(LEAF[focus] || focus === 'dec' ? 'all' : focus), shown: p.photo || p.video, icon: iconOf(p.name), pct: '', barW: '0%', found: '', canIgnore: !!split(here)[1], ignore: () => ignoreNow(here, focus), ...p, file: !p.folder, hasList: p.list.length > 0 };
 
  const parts = [];
  if (nDel) parts.push('Move ' + files(nDel) + ' to the Recycle Bin, ' + size(mbDel) + ' freed');
- if (nCopy) parts.push((nDel ? 'copy ' : 'Copy ') + files(nCopy) + ' to Reference');
  const mark = (k) => isFiles && sort === k ? (dir > 0 ? '↓' : '↑') : '';
  const by = (k) => () => set({ sort: k, dir: sort === k ? -dir : 1, view: 'files', sel });
  const on = 'var(--segOn)', off = CLEAR;
@@ -232,9 +240,18 @@ class Component extends DCLogic {
   { title: 'Added by you.', hint: 'Not checked, and never deleted.', none: !mine.length, rows: mine.map((m) => ({ name: m.name, why: meaning(m.name), ...some(m.n), canTick: false, mine: true, on: true, aria: 'Stop ignoring ' + m.name, toggle: null, remove: () => set({ mine: mine.filter((x) => x !== m), late: true }) })) },
   { title: 'By default.', hint: 'Untick a line to check these files too. A folder you add yourself is always checked.', none: false, rows: [rule(SYSTEM, 'C:\\Windows, Program Files, AppData. Never deleted. A copy there does not count', 0), rule(HIDDEN, 'Only in Duplicates. Mostly files of programs and projects', 1204), rule(LEFTOVERS, 'Made by Windows and macOS. They go with their folder', 3)] }
  ];
+ const copyNow = () => { clearInterval(this.timer2); set({ copy: { ...cp, step: 'run', at: 0 } }); this.timer2 = setInterval(() => { const c = this.state.copy, at = (c.at ?? 0) + 0.04; if (at < 1) return this.setState({ copy: { ...c, at } }); clearInterval(this.timer2); this.setState({ copy: { ...c, step: 'done' }, got: [...(this.state.got ?? []), c.id] }); }, 120); };
+ const share = cp?.at ?? 0.42, sure = cp && Math.floor(cp.n * share), one = cp && cp.n === 1, first = cp && (FILES0.find((f) => f.id === cp.id) ?? FILES0[0]).name, them = one ? 'It' : 'They';
+ const shownRows = flt === 'all' ? sum.n : flt === 'ok' ? sum.found : flt === 'miss' ? sum.miss : flt === 'unk' ? sum.n - sum.found - sum.miss : aside;
+ const exportCsv = () => set({ toast: { text: num(isCmp ? shownRows : 5194) + ' rows saved in ' + (isCmp ? flt === 'miss' ? 'Missing files' : 'SleekTwin' : 'Duplicates') + '.csv', open: true } });
  return {
+  copying: !!cp, cpAsk: cp?.step === 'ask', cpRun: cp?.step === 'run', cpDone: cp?.step === 'done', cpClose: () => { clearInterval(this.timer2); set({ copy: null }); }, cpGo: copyNow,
+  cpTitle: !cp ? '' : cp.step === 'ask' ? 'Copy ' + (one ? first : num(cp.n) + ' missing files') + ' to Reference?' : cp.step === 'run' ? 'Copying to Reference' : '✓ ' + files(cp.n) + ' copied to Reference',
+  cpSub: !cp ? '' : cp.step === 'ask' ? size(cp.mb) + '. ' + (one ? 'The original stays' : 'The originals stay') + ' in Cleanup.' : cp.step === 'run' ? 'To K:\\Photos\\' + SORT : (one ? 'The copy is identical to its original.' : 'Each copy is identical to its original.'),
+  cpKeep: them + (one ? ' keeps its folder: ' : ' keep their folders, for example '), cpPath: 'Phone 2026-12\\Camera\\' + first, cpBtn: 'Copy ' + files(cp?.n ?? 0), cpUnk: cp?.id === 'all' ? '1 file could not be read, so it is not copied.' : '',
+  cpNext: 'You can move ' + (one ? 'it' : 'them') + ' anywhere in Reference: the next scan finds ' + (one ? 'it' : 'them') + ' by content.', cpW: Math.round(share * 100) + '%', cpCount: cp ? num(sure) + ' of ' + files(cp.n) + ', ' + Math.round(cp.mb * share) + ' of ' + size(cp.mb) : '', cpNow: 'Camera\\VID_0112.mp4', cpTime: 'A few seconds left', toastAct: s.toast?.open ? 'Show in folder' : 'Undo',
   ...SHARED, ignored, panel: s.panel ?? P.startPanel ?? false, openPanel: () => set({ panel: true, menu: null }), closePanel: () => set({ panel: false }), late: s.late ?? false, notLate: !s.late, scanNow: () => { if (this.timer) clearInterval(this.timer); set({ panel: false, late: false, stale: false, lp: { ski: 0, wa: 0, cam: 0, aug: 0 }, paused: false, sel }); this.run(); }, rulesNote: mine.length ? 'Always: ' + mine.map((m) => m.name).join(', ') : 'Nothing added by you', aside: files(aside + (isCmp || off2[HIDDEN] ? 0 : 1204)) + ' in this scan', sides, dropping, empty, ready: !empty, scanLabel: empty ? 'Scan' : scanning ? 'Pause' : checking ? 'Resume' : 'Scan again', scanIcon: empty || !checking ? '' : scanning ? 'M4.8 3.2v7.6M9.2 3.2v7.6' : 'M4.4 2.9v8.2L11 7z', scanFade: empty ? 0.5 : 1, startOver: () => change([], false, { stale: false, toast: { text: 'Both lists were emptied. Your files are not touched.', chosen } }),
-  toast: s.toast ? s.toast.text ?? s.toast.name + ' is ignored for now.' : s.toast !== undefined ? '' : P.startTriage ? FILES[1].name + ' is ignored for now.' : P.startEmpty ? 'Both lists were emptied. Your files are not touched.' : '', undo: () => set({ chosen: s.toast ? s.toast.chosen : CHOSEN, gign: s.toast?.gign ?? s.gign, toast: null }),
+  toast: s.toast ? s.toast.text ?? s.toast.name + ' is ignored for now.' : s.toast !== undefined ? '' : P.startTriage ? FILES[1].name + ' is ignored for now.' : P.startEmpty ? 'Both lists were emptied. Your files are not touched.' : '', undo: () => set(s.toast?.open ? { toast: null } : { chosen: s.toast ? s.toast.chosen : CHOSEN, gign: s.toast?.gign ?? s.gign, toast: null }),
   draft, setDraft: (e) => set({ draft: e.target.value }), draftBad: !dv || broad, draftFade: !dv || broad ? 0.5 : 1, draftInk: broad ? RED : dv ? 'var(--ink)' : MUT, addDraft: () => { if (dv && !broad) set({ mine: addRule(dv), draft: '', ...(away ? { late: true } : {}) }); },
   draftHelp: broad ? 'This would ignore everything.' : dv ? meaning(dv) + '. ' + (hits ? 'Ignores ' + files(hits) + ' in Cleanup.' : away ? '' : 'None in Cleanup.') + (away ? (hits ? ' It also leaves' : 'It leaves') + ' out copies in Reference, so a new scan is needed.' : '') : '', examples: !dv,
   checking, checkPct: Math.floor(20 + read / TOTAL * 80), checkW: (20 + read / TOTAL * 80).toFixed(1) + '%', checkInk: scanning ? 'var(--bl)' : 'var(--ctl)',
@@ -242,15 +259,15 @@ class Component extends DCLogic {
   vars: css(isDark ? DARK : LIGHT, isDark), isDark, isLight: !isDark, flip: () => set({ theme: isDark ? 'light' : 'dark' }), flipLabel: isDark ? 'Switch to light mode' : 'Switch to dark mode',
   isCmp, isDup: !isCmp, isFiles, isFolders: !isFiles, toCmp: () => set({ mode: 'cmp' }), toDup: () => set({ mode: 'dup' }), toFolders: () => set({ view: 'folders', sel }), toFiles: () => set({ view: 'files', sel }),
   cmpBg: isCmp ? on : off, dupBg: isCmp ? off : on, foldersBg: isFiles ? off : on, filesBg: isFiles ? on : off,
-  headline: empty ? 'Choose your folders' : isCmp ? sum.miss ? files(sum.miss) + (sum.miss === 1 ? ' is' : ' are') + ' not in Reference' + (checking ? ' so far' : '') : 'Everything left is in Reference' : '8.9 GB can be freed', subline: empty ? 'Then scan to see what is safe to delete.' : scanning ? Math.floor(20 + read / TOTAL * 80) + '%, about 5 minutes left' : checking ? 'Paused at ' + Math.floor(20 + read / TOTAL * 80) + '%. ' + files(TOTAL - read) + ' left to check.' : isCmp ? num(sum.found) + ' of ' + num(sum.n) + ' found, 1 could not be read. 8.9 GB can be freed.' : 'One copy of everything always stays.',
-  chips: [['all', 'All', num(sum.n)], ['ok', 'Safe', num(Math.min(read, sum.found))], ['miss', 'Missing', num(sum.miss)], checking ? ['chk', busy.replace('…', ''), num(TOTAL - read)] : ['unk', 'Can’t tell', num(sum.n - sum.found - sum.miss)], ['ign', 'Ignored', num(aside)]].map(([k, label, n]) => ({ label, n, on: flt === k, line: flt === k ? 'var(--ink)' : 'var(--line)', pick: () => set({ flt: k }), apart: k === 'ign' })),
+  headline: empty ? 'Choose your folders' : isCmp ? sum.miss ? files(sum.miss) + (sum.miss === 1 ? ' is' : ' are') + ' not in Reference' + (checking ? ' so far' : '') : '1 file could not be checked' : '8.9 GB can be freed', subline: empty ? 'Then scan to see what is safe to delete.' : scanning ? Math.floor(20 + read / TOTAL * 80) + '%, about 5 minutes left' : checking ? 'Paused at ' + Math.floor(20 + read / TOTAL * 80) + '%. ' + files(TOTAL - read) + ' left to check.' : isCmp ? num(sum.found) + ' of ' + num(sum.n) + ' found, 1 could not be read. 8.9 GB can be freed.' : 'One copy of everything always stays.',
+  chips: [['all', 'All', num(sum.n)], ['ok', 'Safe', num(Math.min(read + nGot, sum.found))], ['miss', 'Missing', num(sum.miss)], checking ? ['chk', busy.replace('…', ''), num(TOTAL - read)] : ['unk', 'Can’t tell', num(sum.n - sum.found - sum.miss)], ['ign', 'Ignored', num(aside)]].map(([k, label, n]) => ({ label, n, on: flt === k, line: flt === k ? 'var(--ink)' : 'var(--line)', pick: () => set({ flt: k }), apart: k === 'ign' })),
   treeLabel: isCmp ? 'Tree' : 'Folders', gchips: [['all', 'All'], ['both', 'In both'], ['clean', 'Only in Cleanup'], ['ref', 'Only in Reference']].map(([k, label]) => [k, label, GROUPS.flatMap((g) => isFiles && filesOf(g).length ? filesOf(g) : g).filter((g) => k === 'all' || sideOf(g) === k).length]).map(([k, label, n]) => ({ label, n, on: gflt === k, line: gflt === k ? 'var(--ink)' : 'var(--line)', pick: () => set({ gflt: k }) })),
   rows, groups, p, q, setQ: (e) => set({ q: e.target.value }), rule: s.rule ?? 'none', setRule,
   listNote: 'Files that exist only in Reference are not listed. ' + (isFiles ? 'Sample data, ' + FILES.length + ' files.' : 'Sample data, 4 files per folder at most.'),
   sortName: by('name'), sortSize: by('size'), sortDate: by('date'), sortStatus: by('status'), mName: mark('name'), mSize: mark('size'), mDate: mark('date'), mStatus: mark('status'),
   act: parts.length ? parts.join(', ') : 'Nothing selected', actNote: wait ? files(wait) + ' still to check. They move only after that.' : parts.length ? 'Nothing is deleted in Reference.' : 'Tick a folder or a file in Cleanup.',
-  hasDel: nDel > 0, hasCopy: nCopy > 0, copyLabel: 'Copy ' + num(nCopy) + ' to Reference…', delLabel: 'Move ' + num(nDel) + ' to Recycle Bin…',
-  menu: m ? { on: true, canIgnore: m.side === 'Cleanup' && !!m.path && !!split(m.path)[1], ignore: () => ignoreNow(m.path, m.id), ignoreName: () => set({ menu: null, panel: true, draft: m.name }), leaveNote: 'Until you remove ' + split(m.path ?? '')[0] + ' from the list', everyLabel: 'Always ignore “' + m.name + '”…', everyNote: 'Every ' + (isFile(m.name) ? 'file' : 'folder') + ' with this name, from now on', side: m.side, name: m.name, ink: m.side === 'Reference' ? BLUE : WARN, x: m.x + 'px', y: m.y + 'px' } : { on: false, canIgnore: false, ignore: null, ignoreName: null, leaveNote: '', everyLabel: '', everyNote: '', side: '', name: '', ink: '', x: '0px', y: '0px' }, closeMenu: (e) => { e.preventDefault(); set({ menu: null }); },
+  hasDel: nDel > 0, hasCopy: isCmp && sum.miss > 0, copyLabel: 'Copy ' + num(sum.miss) + ' missing ' + (sum.miss === 1 ? 'file' : 'files') + '…', copyDis: scanning, copyFade: scanning ? 0.5 : 1, copyTip: scanning ? 'After the scan' : '', copyAll: () => ask('all'), exportCsv, delLabel: 'Move ' + num(nDel) + ' to Recycle Bin…',
+  menu: m ? { on: true, canCopy: m.side === 'Cleanup' && isCmp && (missingAt(m.id) > 0), copyLabel: isFile(m.name) ? 'Copy to Reference…' : 'Copy ' + num(missingAt(m.id)) + ' missing files to Reference…', copy: () => ask(isFile(m.name) ? m.id : 'all'), isOnly: isFile(m.name) && missingAt(m.id) > 0,  canIgnore: m.side === 'Cleanup' && !!m.path && !!split(m.path)[1], ignore: () => ignoreNow(m.path, m.id), ignoreName: () => set({ menu: null, panel: true, draft: m.name }), leaveNote: 'Until you remove ' + split(m.path ?? '')[0] + ' from the list', everyLabel: 'Always ignore “' + m.name + '”…', everyNote: 'Every ' + (isFile(m.name) ? 'file' : 'folder') + ' with this name, from now on', side: m.side, name: m.name, ink: m.side === 'Reference' ? BLUE : WARN, x: m.x + 'px', y: m.y + 'px' } : { on: false, canCopy: false, copyLabel: '', copy: null, isOnly: false, canIgnore: false, ignore: null, ignoreName: null, leaveNote: '', everyLabel: '', everyNote: '', side: '', name: '', ink: '', x: '0px', y: '0px' }, closeMenu: (e) => { e.preventDefault(); set({ menu: null }); },
   asking: (s.ask ?? P.startAsk ?? false) && nDel > 0, ask: () => set({ ask: true }), cancel: () => set({ ask: false }),
   dlgHidden: hid ? files(hid).replace(/ (files?)$/, ' hidden $1') + ' included.' : '', dlgTitle: 'Move ' + files(nDel) + ' to the Recycle Bin?', dlgFree: size(mbDel) + ' freed. Every file has an identical copy that stays.'
  };
