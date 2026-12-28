@@ -256,6 +256,18 @@ next one is shown, and `Undo` brings it back.
 - On the command line, `--ignore` adds a rule, and `--system` checks the system folders too. A rule that
   matches nothing is shown with `0 files`, because it is probably a typing mistake.
 
+## CSV export
+
+- `Export CSV` saves the rows of the list, in the same order, with the filter and the name typed by the user.
+  In the tree and in blocks, it saves the files, not the folders.
+- In Missing files, there is one line for each file: status, path, size, date, closest copy in Reference,
+  number of other copies, and a note. The note says why a file could not be read, or which rule ignores it.
+- In Duplicates, there is one line for each copy. Those of the same content have the same number.
+- The separator is the one of the computer. Where the comma is for decimals, such as in French, Excel needs a
+  semicolon.
+- If the user types a name without an extension, `.csv` is added, and an existing file with that name is not
+  replaced: the window of the system could not warn about it.
+
 ## Where data is stored
 
 | | Windows | Linux |

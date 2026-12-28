@@ -1,5 +1,6 @@
 //! The window as the user sees it: real clicks, keys and drops, on real files.
 
+mod export;
 mod rules;
 
 use std::fs;

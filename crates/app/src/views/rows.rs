@@ -36,30 +36,36 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let with_date = layout.with_dates;
+        let list = div()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .child(self.toolbar(colors, cx))
+            .when(self.mode == Mode::Missing, |this| {
+                this.child(self.columns(with_date, colors, cx))
+            })
+            .child(self.rows(with_date, colors, cx));
         div()
             .flex_1()
             .min_h_0()
-            .relative()
             .flex()
+            .flex_col()
             .child(
                 div()
                     .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
+                    .min_h_0()
+                    .relative()
                     .flex()
-                    .flex_col()
-                    .child(self.toolbar(colors, cx))
-                    .when(self.mode == Mode::Missing, |this| {
-                        this.child(self.columns(with_date, colors, cx))
-                    })
-                    .child(self.rows(with_date, colors, cx))
-                    .child(self.footer(colors)),
+                    .child(list)
+                    .when_some(layout.right, |this, width| {
+                        let edge = self.edge(Panel::Right, colors, cx);
+                        this.child(self.details(width, window, colors, cx))
+                            .child(edge.right(px(width - 4.)))
+                    }),
             )
-            .when_some(layout.right, |this, width| {
-                let edge = self.edge(Panel::Right, colors, cx);
-                this.child(self.details(width, window, colors, cx))
-                    .child(edge.right(px(width - 4.)))
-            })
+            .child(self.bar(colors, cx))
             .into_any_element()
     }
 
@@ -447,42 +453,6 @@ impl MainWindow {
             menu = menu.separator().item(ignore).item(always);
         }
         menu
-    }
-
-    fn footer(&self, colors: &Colors) -> impl IntoElement + use<> {
-        let report = self.results.as_ref().map(|results| results.report());
-        let unread = report.map_or(0, |report| report.reference_problems.len());
-        let cache = report.and_then(|report| report.cache_problem.clone());
-        let mut warnings = Vec::new();
-        if unread > 0 {
-            warnings.push(format!(
-                "{} could not be read in Reference: some files may look missing.",
-                several(unread, "item")
-            ));
-        }
-        if let Some(problem) = cache {
-            warnings.push(format!(
-                "The next scan will read every file again ({problem})."
-            ));
-        }
-        div()
-            .flex_shrink_0()
-            .px(px(16.))
-            .py(px(7.))
-            .border_t_1()
-            .border_color(colors.line)
-            .child(small(colors).child(match self.mode {
-                Mode::Missing => "Files that exist only in Reference are not listed.",
-                Mode::Duplicates => {
-                    "What frees the most space comes first. Copies only in Reference come last: nothing is \
-                     deleted there."
-                }
-            }))
-            .children(
-                warnings
-                    .into_iter()
-                    .map(|text| small(colors).text_color(colors.orange_ink).child(text)),
-            )
     }
 }
 
