@@ -14,7 +14,7 @@ use std::ops::Bound::{Included, Unbounded};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
-use sleektwin_core::text::{files as count_files, number, several};
+use sleektwin_core::text::{files as count_files, number, several, size};
 use sleektwin_core::{Report, Status, Twin, Twins};
 
 use crate::results::{Folder, Item, Row, compare_names, is_left_out};
@@ -506,6 +506,19 @@ impl Duplicates {
         }
     }
 
+    pub fn gain_text(&self, item: Item) -> String {
+        let is_sure = match item {
+            Item::Block(block) => self.is_sure(block),
+            Item::Set(set) => self.sets[set].is_sure,
+            _ => true,
+        };
+        match self.gain_of_item(item) {
+            0 => "Nothing to free".into(),
+            gain if is_sure => format!("{} to free", size(gain)),
+            gain => format!("Up to {} to free", size(gain)),
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.blocks.iter().all(|block| block.sets.is_empty())
     }
@@ -517,6 +530,16 @@ impl Duplicates {
         let sets = blocks.map(|block| block.sets.len());
         sets.map(|sets| if as_list { sets } else { sets.min(1) })
             .sum()
+    }
+
+    /// How many other files of Cleanup have the same content as this one, as far as it is known.
+    pub fn others_in_cleanup(&self, file: usize, ground: Ground) -> usize {
+        let set = self.of_file.get(&file).copied();
+        let set = set.filter(|&set| self.sets[set].is_sure);
+        let copies = set.into_iter().flat_map(|set| self.copies(set, ground));
+        copies
+            .filter(|(side, _, id)| *side == Side::Cleanup && *id != Some(file))
+            .count()
     }
 
     /// The files of a set, those of Reference first. The ignored ones are left out.
@@ -864,16 +887,30 @@ impl Duplicates {
         let files = count_files(content.files);
         let key = &self.blocks[block].key;
         let ours = content.places.iter().find(|p| p.side == Side::Cleanup);
+        // They can still differ in the middle.
+        let is_sure = self.is_sure(block);
         match ours.or(content.places.first()) {
             Some(place) if !key.is_twice && content.places.iter().all(Place::is_whole) => {
-                (name(&place.path), format!("identical folders, {files}"))
+                let what = match is_sure {
+                    true => "identical folders",
+                    false => "folders that look identical",
+                };
+                (name(&place.path), format!("{what}, {files}"))
             }
             _ if key.is_twice && key.roots.len() == 1 => {
-                (files, "with copies in the same folder".into())
+                let what = match is_sure {
+                    true => "with copies in the same folder",
+                    false => "that look identical, in the same folder",
+                };
+                (files, what.into())
             }
             _ => {
                 let number = number(content.files as u64);
-                (format!("{number} identical files"), String::new())
+                let title = match is_sure {
+                    true => format!("{number} identical files"),
+                    false => format!("{number} files that look identical"),
+                };
+                (title, String::new())
             }
         }
     }

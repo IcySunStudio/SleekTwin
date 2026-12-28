@@ -93,12 +93,13 @@ impl MainWindow {
                 };
                 (picture, kind)
             }
-            Item::File(file) => {
-                let file = results.file(file);
+            Item::File(id) => {
+                let file = results.file(id);
+                let missing = results.missing_note(id);
                 let modified = file.modified.map(|time| format!("Modified {}", date(time)));
                 let modified = modified.unwrap_or_default();
                 let more = match &file.status {
-                    Status::Missing => "Only copy.",
+                    Status::Missing => &missing,
                     Status::SameFile(_) => {
                         "Reference shows this very file: deleting it deletes both."
                     }
