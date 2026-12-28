@@ -14,10 +14,12 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{TitleBar, VirtualListScrollHandle};
 use gpui_kit::*;
 use jiff::ZonedDateTime;
+use sleektwin_core::text::several;
 use sleektwin_core::{End, Error, News, Options, Phase, Progress, Status, Twins, watch};
 
 use crate::colors;
 use crate::duplicates;
+use crate::export::{Shown, Table, separator};
 use crate::panels::{Layout, Panel, Widths};
 use crate::preview::Previews;
 use crate::results::{Filter, Item, Results, Row, Sort, View};
@@ -62,6 +64,8 @@ pub struct MainWindow {
     /// The one of the other mode.
     selected_there: Option<Item>,
     pub toast: Option<Toast>,
+    /// The last one that the user chose.
+    export_folder: Option<PathBuf>,
     /// What the mouse holds, and what dropping it would do.
     pub drop: Option<Dropping>,
     pub name: Entity<InputState>,
@@ -160,8 +164,15 @@ struct Undo {
 
 pub struct Toast {
     pub text: SharedString,
-    pub can_undo: bool,
+    pub offer: Offer,
     _hide: Option<Task<()>>,
+}
+
+/// What a message proposes to do.
+pub enum Offer {
+    Nothing,
+    Undo,
+    Show(PathBuf),
 }
 
 /// The side that the mouse is making larger or smaller.
@@ -216,6 +227,7 @@ impl MainWindow {
             selected: None,
             selected_there: None,
             toast: None,
+            export_folder: None,
             drop: None,
             name,
             focus,
@@ -280,7 +292,7 @@ impl MainWindow {
         if let Some(text) = toast {
             // Emptying the lists is the largest change: it can be undone for as long as nothing else is.
             let hide = !self.session.is_empty();
-            self.show_toast(text, true, hide, cx);
+            self.show_toast(text, Offer::Undo, hide, cx);
         }
         self.save(cx);
         self.refresh(cx);
@@ -366,12 +378,12 @@ impl MainWindow {
         });
         // The new cards say the rest.
         match (refused, &done[..]) {
-            (Some(why), _) => self.show_toast(why, false, true, cx),
-            (None, [text]) => self.show_toast(text.clone(), true, true, cx),
+            (Some(why), _) => self.show_toast(why, Offer::Nothing, true, cx),
+            (None, [text]) => self.show_toast(text.clone(), Offer::Undo, true, cx),
             (None, []) => {}
             (None, several) => {
                 let text = format!("{} folders are ignored for now.", several.len());
-                self.show_toast(text, true, true, cx);
+                self.show_toast(text, Offer::Undo, true, cx);
             }
         }
     }
@@ -418,7 +430,7 @@ impl MainWindow {
             Err(why) => Some(why),
         });
         match wrong {
-            Some(why) => self.show_toast(why, false, true, cx),
+            Some(why) => self.show_toast(why, Offer::Nothing, true, cx),
             None => self.add_folders(side, paths, How::Drop, cx),
         }
     }
@@ -442,7 +454,7 @@ impl MainWindow {
                     let text = format!(
                         "The folders could not be shown ({error}). Drop them here instead."
                     );
-                    this.show_toast(text, false, true, cx);
+                    this.show_toast(text, Offer::Nothing, true, cx);
                 }
                 Ok(Ok(None)) | Err(_) => {} // Closed by the user.
             })
@@ -468,7 +480,7 @@ impl MainWindow {
             }
         });
         if let Some(why) = refused {
-            self.show_toast(why, false, true, cx);
+            self.show_toast(why, Offer::Nothing, true, cx);
         }
     }
 
@@ -1214,12 +1226,58 @@ impl MainWindow {
         }
     }
 
+    // The list, as a file.
+
+    pub fn export(&mut self, cx: &mut Context<Self>) {
+        let shown = Shown {
+            mode: self.mode,
+            view: self.view.clone(),
+            duplicates: self.duplicates.clone(),
+        };
+        let folder = self.export_folder.clone().unwrap_or_else(documents);
+        let answer = cx.prompt_for_new_path(&folder, Some(shown.file_name()));
+        cx.spawn(async move |this, cx| {
+            let path = match answer.await {
+                Ok(Ok(Some(path))) => path,
+                Ok(Err(error)) => {
+                    let text = format!("The window to save a file could not be shown ({error}).");
+                    return this.update(cx, |this, cx| {
+                        this.show_toast(text, Offer::Nothing, true, cx);
+                    });
+                }
+                Ok(Ok(None)) | Err(_) => return Ok(()), // Closed by the user.
+            };
+            let table = this.update(cx, |this, _| {
+                this.export_folder = path.parent().map(Path::to_path_buf);
+                let results = this.results.as_ref()?;
+                Some(Table::new(results, &this.session, &shown, separator()))
+            })?;
+            let Some(table) = table else {
+                return Ok(()); // The results have changed in the meantime.
+            };
+            let rows = several(table.rows, "row");
+            let file = name(&path);
+            let saved = cx.background_spawn(async move { table.save(path) }).await;
+            this.update(cx, |this, cx| match saved {
+                Ok(path) => {
+                    let text = format!("{rows} saved in {}.", name(&path));
+                    this.show_toast(text, Offer::Show(path), true, cx);
+                }
+                Err(error) => {
+                    let text = format!("{file} could not be saved: {error}");
+                    this.show_toast(text, Offer::Nothing, true, cx);
+                }
+            })
+        })
+        .detach_and_log_err(cx);
+    }
+
     // The rest.
 
     fn show_toast(
         &mut self,
         text: impl Into<SharedString>,
-        can_undo: bool,
+        offer: Offer,
         hide: bool,
         cx: &mut Context<Self>,
     ) {
@@ -1237,7 +1295,7 @@ impl MainWindow {
         });
         self.toast = Some(Toast {
             text: text.into(),
-            can_undo,
+            offer,
             _hide: hide,
         });
         cx.notify();
@@ -1265,9 +1323,16 @@ impl MainWindow {
         };
         if let Err(error) = self.store.save(&settings) {
             let text = format!("Your folders will not be remembered: {error}");
-            self.show_toast(text, false, true, cx);
+            self.show_toast(text, Offer::Nothing, true, cx);
         }
     }
+}
+
+/// Where to save a file, until the user chooses another folder.
+fn documents() -> PathBuf {
+    let home = std::env::home_dir().unwrap_or_default();
+    let documents = home.join("Documents");
+    if documents.is_dir() { documents } else { home }
 }
 
 fn scan(

@@ -3,6 +3,7 @@
 
 mod colors;
 mod duplicates;
+mod export;
 mod kind;
 mod panels;
 mod preview;
