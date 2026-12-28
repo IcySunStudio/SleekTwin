@@ -393,6 +393,26 @@ fn a_reference_folder_inside_cleanup_must_be_kept() {
     assert!(results.is_kept(find(&results, "Photos")));
 }
 
+/// The other way round: a folder to sort out, among those that are sorted.
+#[test]
+fn a_cleanup_folder_inside_reference_has_its_own_answers() {
+    let disk = Disk::new(&[
+        ("Photos/Old phone/a.jpg", "a"),
+        ("Photos/Old phone/b.jpg", "only here"),
+        ("Photos/Old phone/Ski/c.jpg", "ccc"),
+        ("Photos/2026/a.jpg", "a"),
+        ("Photos/2026/c.jpg", "ccc"),
+    ]);
+    let results = run(&disk.session(&["Photos/Old phone"], &["Photos"]));
+    let answer = |end| results.answer(find(&results, end)).1;
+    assert_eq!(answer("Old phone"), "! Keep: 1 missing");
+    assert_eq!(answer("Old phone/a.jpg"), "✓ Safe to delete");
+    assert_eq!(answer("Old phone/b.jpg"), "! Missing");
+    assert_eq!(answer("Ski"), "✓ Safe to delete");
+    let missing = find(&results, "Old phone/b.jpg");
+    assert_eq!(results.missing(None).len(), results.count_missing(missing));
+}
+
 #[test]
 fn copies_in_several_reference_folders() {
     let disk = Disk::new(&[

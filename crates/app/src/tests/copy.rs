@@ -385,3 +385,29 @@ fn the_copy_is_only_for_missing_files(cx: &mut TestAppContext) {
     app.click("mode-missing");
     assert!(app.shows("copy-missing"));
 }
+
+/// `Photos/Old phone` has to be sorted out, and `Photos` is Reference.
+#[gpui_kit::test]
+fn a_folder_inside_reference_can_be_sorted_out(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    for (path, content) in [("a.jpg", "sorted"), ("b.jpg", "nowhere else")] {
+        fs::create_dir_all(app.path("Photos/Old phone")).unwrap();
+        fs::write(app.path("Photos/Old phone").join(path), content).unwrap();
+    }
+    app.drop_on("cleanup", &["Photos/Old phone"]);
+    app.drop_on("reference", &["Photos"]);
+    app.click("scan");
+    assert_eq!(app.answer("a.jpg"), "✓ Safe to delete");
+    assert_eq!(app.answer("b.jpg"), "! Missing");
+
+    app.click("copy-missing");
+    assert_eq!(app.listed_to_copy(), ["Old phone/b.jpg"]);
+    app.click("start-copy");
+    app.press("escape");
+    assert_eq!(app.answer("b.jpg"), "✓ Safe to delete");
+    assert!(app.exists("Photos/To sort/Old phone/b.jpg"));
+
+    app.select("a.jpg");
+    app.press("i");
+    assert!(!app.rows().contains(&"a.jpg".into()), "it can be ignored");
+}
