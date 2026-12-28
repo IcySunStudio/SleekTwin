@@ -243,6 +243,7 @@
 <sc-if value="{{p.rest}}"><button onClick="{{p.showAll}}" style="{{plain}};align-self:flex-start;color:var(--blInk);text-decoration:underline">{{p.rest}}</button></sc-if>
 </div>
 </sc-if>
+<sc-if value="{{p.canCopy}}"><button onClick="{{p.copy}}" style="font:inherit;font-weight:500;flex-shrink:0;padding:7px 0;border:1px solid var(--blInk);border-radius:6px;background:var(--card);color:var(--blInk)">{{p.copyLabel}}</button></sc-if>
 <sc-if value="{{p.canIgnore}}"><button onClick="{{p.ignore}}" style="{{row}};{{btn}};flex-shrink:0;justify-content:center;gap:8px;padding:7px 0;border-radius:6px">Ignore for now <span style="{{hush}};padding:0 6px;border:1px solid var(--ctl);border-radius:4px">I</span></button></sc-if>
 </div>
 </div>
@@ -256,10 +257,9 @@
 <option value="short">All but the shortest path</option>
 </select>
 </sc-if>
-<button style="{{btn}};white-space:nowrap;padding:8px 14px;border-radius:8px">Export CSV</button>
+<button onClick="{{exportCsv}}" title="The rows of the list, with its filters" style="{{btn}};white-space:nowrap;padding:8px 14px;border-radius:8px">Export CSV</button>
 <sc-if value="{{hasCopy}}">
-<button style="font:inherit;white-space:nowrap;padding:8px 14px;border:1px solid var(--dangLine);border-radius:8px;background:var(--card);color:var(--missInk)">Delete only copy…</button>
-<button style="font:inherit;white-space:nowrap;font-weight:500;padding:8px 14px;border:1px solid var(--blInk);border-radius:8px;background:var(--card);color:var(--blInk)">{{copyLabel}}</button>
+<button onClick="{{copyAll}}" disabled="{{copyDis}}" title="{{copyTip}}" style="font:inherit;white-space:nowrap;font-weight:500;padding:8px 14px;border:1px solid var(--blInk);border-radius:8px;background:var(--card);color:var(--blInk);opacity:{{copyFade}}">{{copyLabel}}</button>
 </sc-if>
 <sc-if value="{{hasDel}}"><button onClick="{{ask}}" style="{{main}};white-space:nowrap;padding:9px 16px">{{delLabel}}</button></sc-if>
 </div></sc-if>
@@ -267,7 +267,7 @@
 </div>
 
 <sc-if value="{{toast}}">
-<div role="status" style="{{low}};{{row}};left:296px;bottom:76px;gap:14px;padding:9px 14px;border-radius:8px;background:var(--prim);color:var(--primInk)">{{toast}}<button onClick="{{undo}}" style="{{plain}};font-weight:600;color:inherit;text-decoration:underline;text-underline-offset:3px">Undo</button></div>
+<div role="status" style="{{low}};{{row}};left:296px;bottom:76px;gap:14px;padding:9px 14px;border-radius:8px;background:var(--prim);color:var(--primInk)">{{toast}}<button onClick="{{undo}}" style="{{plain}};font-weight:600;color:inherit;text-decoration:underline;text-underline-offset:3px">{{toastAct}}</button></div>
 </sc-if>
 
 <sc-if value="{{dropping}}">
@@ -284,6 +284,9 @@
 <button role="menuitem" onClick="{{closeMenu}}" style="font:inherit;text-align:left;padding:7px 10px;border:0;border-radius:6px;background:var(--focus);color:var(--ink)">Open</button>
 <button role="menuitem" onClick="{{closeMenu}}" style="{{item}}">Show in folder</button>
 <button role="menuitem" onClick="{{closeMenu}}" style="{{item}}">Copy path</button>
+<sc-if value="{{menu.canCopy}}"><div style="height:1px;margin:5px 0;background:var(--line)"></div>
+<button role="menuitem" onClick="{{menu.copy}}" style="{{item}}">{{menu.copyLabel}}</button>
+<sc-if value="{{menu.isOnly}}"><button role="menuitem" onClick="{{closeMenu}}" style="{{item}}">Delete only copy…</button></sc-if></sc-if>
 <sc-if value="{{menu.canIgnore}}"><div style="height:1px;margin:5px 0;background:var(--line)"></div>
 <button role="menuitem" onClick="{{menu.ignore}}" style="{{item}}">Ignore for now<span style="{{hush}};display:block">{{menu.leaveNote}}</span></button>
 <button role="menuitem" onClick="{{menu.ignoreName}}" style="{{item}}">{{menu.everyLabel}}<span style="{{hush}};display:block">{{menu.everyNote}}</span></button></sc-if>
@@ -315,6 +318,39 @@
 </sc-for>
 </div>
 <div style="{{row}};gap:12px;padding:14px 24px;border-top:1px solid var(--line)"><sc-if value="{{late}}"><span style="{{body}};color:var(--mut)">A new scan is needed.</span><button onClick="{{closePanel}}" style="{{btn}};font-weight:600;border-radius:8px;padding:9px 20px">Done</button><button onClick="{{scanNow}}" style="{{main}};padding:9px 20px">Scan again</button></sc-if><sc-if value="{{notLate}}"><span style="{{body}}"></span><button onClick="{{closePanel}}" style="{{main}};padding:9px 20px">Done</button></sc-if></div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{copying}}">
+<div style="{{shade}}">
+<div role="dialog" aria-modal="true" aria-labelledby="cp-title" style="{{col}};width:520px;box-sizing:border-box;padding:24px;border-radius:12px;background:var(--pop);gap:16px">
+<div><div id="cp-title" style="font-size:18px;font-weight:600;overflow-wrap:anywhere">{{cpTitle}}</div><div style="color:var(--mut)">{{cpSub}}</div></div>
+<sc-if value="{{cpAsk}}">
+<div style="{{col}};gap:10px;padding:12px;border-radius:8px;background:var(--soft)">
+<div style="{{row}};gap:10px"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 18 18" fill="var(--bl)" style="flex-shrink:0"><path d="{{folderIcon}}"/></svg><div style="{{body}}"><div style="{{cut}}">K:\Photos\<b style="font-weight:600">To sort</b></div><div style="{{hint}}">New folder. 480 GB free on K:</div></div><button style="{{btn}};padding:6px 12px;border-radius:6px">Change…</button></div>
+<div style="{{hint}};overflow-wrap:anywhere">{{cpKeep}}<span style="color:var(--ink)">{{cpPath}}</span></div>
+</div>
+<ul style="{{col}};margin:0;padding-left:18px;gap:7px">
+<li>Nothing is replaced: if a name is already taken, the copy gets a number.</li>
+<li>Each copy is read again, to be sure that it is identical.</li>
+<sc-if value="{{cpUnk}}"><li>{{cpUnk}}</li></sc-if>
+</ul>
+<div style="display:flex;justify-content:flex-end;gap:10px"><button onClick="{{cpClose}}" style="{{btn}};padding:9px 16px;border-radius:8px">Cancel</button><button onClick="{{cpGo}}" style="{{main}};padding:9px 16px">{{cpBtn}}</button></div>
+</sc-if>
+<sc-if value="{{cpRun}}">
+<div style="{{col}};gap:8px">
+<div style="{{row}};gap:12px"><span style="{{body}};{{num}};font-weight:500">{{cpCount}}</span><span style="color:var(--mut)">{{cpTime}}</span></div>
+<div role="progressbar" aria-label="Copy" style="height:8px;border-radius:4px;background:var(--soft);overflow:hidden"><div style="height:8px;width:{{cpW}};background:var(--bl)"></div></div>
+<div style="{{hint}};{{cut}}">{{cpNow}}</div>
+</div>
+<div style="display:flex;justify-content:flex-end"><button onClick="{{cpClose}}" title="The files already copied stay" style="{{btn}};padding:9px 16px;border-radius:8px">Stop</button></div>
+</sc-if>
+<sc-if value="{{cpDone}}">
+<div style="{{row}};gap:10px;padding:12px;border-radius:8px;background:var(--soft)"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 18 18" fill="var(--bl)" style="flex-shrink:0"><path d="{{folderIcon}}"/></svg><div style="{{body}};{{cut}}">K:\Photos\<b style="font-weight:600">To sort</b></div><button style="{{btn}};padding:6px 12px;border-radius:6px">Show in folder</button></div>
+<div>{{cpNext}}</div>
+<div style="display:flex;justify-content:flex-end"><button onClick="{{cpClose}}" style="{{main}};padding:9px 20px">Done</button></div>
+</sc-if>
 </div>
 </div>
 </sc-if>
