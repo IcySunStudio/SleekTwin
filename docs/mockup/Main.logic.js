@@ -184,9 +184,11 @@ class Component extends DCLogic {
  const units = GROUPS.flatMap((g) => g.twice ? g.files : g);
  if (!isCmp) units.forEach((g) => g.items.forEach((i, k) => { const n = g.n > 1 ? count(g, k) : ticked(g, k) ? 1 : 0; nDel += n; mbDel += n / g.n * g.mb; }));
  const shown = (g) => [...g.subs.flatMap((b) => [b, ...(gopen[b.id] ? shown(b) : [])]), ...g.files];
+ // Before they are read in full, they only look identical.
+ const named = (g, seen) => ({ title: seen ? g.title : g.title.replace('identical files', 'files that look identical'), info: seen ? g.info ?? '' : (g.info ?? '').replace('identical folders', 'folders that look identical').replace('with copies in', 'that look identical, in') });
  const groups = blocks.map((g, at) => {
   const cur = focus === g.id, pick = () => set({ focus: g.id }), many = g.n > 1, opened = many && !!gopen[g.id], seen = read >= TOTAL * (at + 1) / blocks.length;
-  return { title: g.title, icon: iconOf(g.title), info: g.info ?? '', isFolder: many, isFile: !many, many, cur: many ? 'pointer' : 'default', line: cur ? 'var(--ring)' : 'var(--line)', ring: cur ? 'var(--ring)' : CLEAR, bg: cur ? 'var(--focus)' : 'var(--soft)', free: gain(g) ? size(gain(g)) + ' to free' : 'Nothing to free', opened, spin: opened ? 90 : 0, open: many ? () => set({ gopen: { ...gopen, [g.id]: !opened }, focus: g.id }) : pick, more: num(g.n) + ' files' + (g.subs.length ? ', ' + inner(g).filter((b) => b.n > 1).length + ' subfolders' : '') ,
+  return { ...named(g, seen), icon: iconOf(g.title), isFolder: many, isFile: !many, many, cur: many ? 'pointer' : 'default', line: cur ? 'var(--ring)' : 'var(--line)', ring: cur ? 'var(--ring)' : CLEAR, bg: cur ? 'var(--focus)' : 'var(--soft)', free: gain(g) ? (seen ? '' : 'Up to ') + size(gain(g)) + ' to free' : 'Nothing to free', opened, spin: opened ? 90 : 0, open: many ? () => set({ gopen: { ...gopen, [g.id]: !opened }, focus: g.id }) : pick, more: num(g.n) + ' files' + (g.subs.length ? ', ' + inner(g).filter((b) => b.n > 1).length + ' subfolders' : '') ,
    items: g.items.map((i, k) => {
     const { on, last } = fate(g, i, k), some = / of /.test(i.part), n = many ? count(g, k) : 0;
     return { pre: i.pre, name: i.name, spread: i.spread ? 'spread over ' + i.spread + ' subfolders' : '', part: i.part, side: i.r ? 'Reference' : 'Cleanup', sideInk: i.r ? BLUE : WARN, locked: !!i.r, canTick: !i.r && !g.twice, on, dis: last, deco: on && !some ? 'line-through' : 'none', aria: 'Select ' + i.pre + i.name, focus: pick, menu: menuAt(g.id, i.r ? 'Reference' : 'Cleanup', i.name, !i.r && many ? i.pre + i.name : ''),
@@ -209,7 +211,7 @@ class Component extends DCLogic {
  } else if (focus[0] === 'f' || focus[0] === 'm') {
   const f = FILES.find((x) => x.id === focus), same = f.ref === f.name, kind = kindOf(f.name);
   p = { folder: false, photo: kind === 'Image', video: kind === 'Video', name: f.name, meta: (f.hid ? 'Hidden ' + kind.toLowerCase() : kind) + ', ' + size(f.mb), list: [],
-   copies: [{ ...side(0), path: LEAF[f.p].path + '\\' + f.name, note: 'Modified ' + f.date + (f.st === 'miss' ? '. Only copy.' : f.st === 'unk' ? '. Could not be read.' : ''), noteColor: f.st === 'ok' ? MUT : RED }].concat(f.ref ? [{ ...side(1), path: RF + f.dir + f.ref, note: same ? 'Same name' : 'Same content, name differs', noteColor: same ? MUT : WARN }] : []) };
+   copies: [{ ...side(0), path: LEAF[f.p].path + '\\' + f.name, note: 'Modified ' + f.date + (f.st === 'miss' ? '. Not in Reference.' : f.st === 'unk' ? '. Could not be read.' : ''), noteColor: f.st === 'ok' ? MUT : RED }].concat(f.ref ? [{ ...side(1), path: RF + f.dir + f.ref, note: same ? 'Same name' : 'Same content, name differs', noteColor: same ? MUT : WARN }] : []) };
  } else {
   const l = focus === 'dec' ? DEC : LEAF[focus], pct = l.found === l.n ? '100%' : (Math.floor(l.found / l.n * 1000) / 10) + '%';
   p = { folder: true, photo: false, video: false, pct: pct + ' found', barW: pct, found: num(l.found) + ' of ' + files(l.n), name: l.name, meta: 'Folder, ' + l.size, list: [],
