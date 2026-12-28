@@ -15,7 +15,7 @@ use sleektwin_core::text::{files as count_files, number, several, size};
 use sleektwin_core::{Answer, End, FileResult, News, Report, Rule, Status, Totals, Twins};
 
 use crate::duplicates::{self, Duplicates, Ground, Kind};
-use crate::session::{Session, Side, name};
+use crate::session::{How, Place, Session, Side, name};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Item {
@@ -121,6 +121,8 @@ pub struct Copies {
 pub struct Results {
     /// The folders of the check, with what was ignored in them.
     checked: Session,
+    /// The folders added to Reference since then that already had files.
+    not_scanned: Vec<PathBuf>,
     report: Report,
     /// A folder always comes before those inside it.
     folders: Vec<Folder>,
@@ -202,6 +204,7 @@ impl Results {
             first_ranks: None,
             paused_at: None,
             checked,
+            not_scanned: Vec::new(),
             report,
             folders,
             roots,
@@ -305,6 +308,23 @@ impl Results {
     pub fn knows_as_much(&self, before: &Results) -> bool {
         self.totals().unread <= before.totals().unread
             && self.duplicates.count_sure() >= before.duplicates.count_sure()
+    }
+
+    /// The user has just added this folder to Reference, for the copies. What it already had is not known.
+    pub fn add_reference(&mut self, place: &Place, had_files: bool) {
+        self.checked
+            .add(Side::Reference, place.clone(), How::Button);
+        self.report.add_reference(&place.real);
+        if had_files {
+            self.not_scanned.push(place.real.clone());
+        }
+        self.away.take();
+        self.copies.get_mut().clear();
+    }
+
+    /// Whether this folder of Reference has files that were never compared.
+    pub fn is_not_scanned(&self, folder: &Path) -> bool {
+        self.not_scanned.iter().any(|path| path == folder)
     }
 
     /// These files, by their place here, now have a copy in Reference.
