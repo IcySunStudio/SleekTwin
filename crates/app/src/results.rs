@@ -1007,7 +1007,9 @@ impl Results {
     /// It is in a Reference folder, which is itself in Cleanup.
     pub fn is_kept(&self, item: Item) -> bool {
         let path = self.path(item);
-        self.report.reference.iter().any(|r| path.starts_with(r))
+        // Cleanup can also be inside Reference: nothing protects its files then.
+        let mut kept = self.report.reference_in_cleanup();
+        kept.any(|reference| path.starts_with(reference))
     }
 
     pub fn answer(&self, item: Item) -> (Tone, String) {
