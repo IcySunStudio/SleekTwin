@@ -261,10 +261,7 @@ impl MainWindow {
     fn header(&self, row: Row, colors: &Colors) -> Option<Vec<AnyElement>> {
         let results = self.results.as_ref()?;
         let duplicates = results.duplicates();
-        let gain = match duplicates.gain_of_item(row.item) {
-            0 => "Nothing to free".into(),
-            gain => format!("{} to free", size(gain)),
-        };
+        let gain = duplicates.gain_text(row.item);
         let mut parts = Vec::new();
         let (title, note) = match row.item {
             Item::Block(block) => {

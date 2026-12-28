@@ -334,7 +334,7 @@ fn nothing_is_safe_before_it_is_read_in_full() {
         assert_eq!(
             rows,
             [
-                "# 2 identical files, 600000".to_string(),
+                "# 2 files that look identical, 600000".to_string(),
                 "= Lake, all its files: Always kept".into(),
                 format!("- Phone/Camera, 2 of 3 files: {answer}"),
                 "2 files, 1 subfolder".into(),
@@ -349,6 +349,88 @@ fn nothing_is_safe_before_it_is_read_in_full() {
     // The same after a pause: what was not read is never an answer.
     results.pause(0.5);
     rows(&results, "Not checked");
+}
+
+/// The words of the first block, before its videos are read in full and after it.
+#[test]
+fn a_block_says_that_it_is_not_sure_yet() {
+    let words = |videos: &[(u8, &str)]| {
+        let disk = Disk::new(&[]);
+        for (content, path) in videos {
+            disk.write(path, &vec![*content; 300_000]);
+        }
+        let session = disk.session(&["Phone"], &["Photos"]);
+        let mut first = None;
+        let _ = watch(&options(&session), &Progress::default(), |news| {
+            if let News::First(report) = news {
+                first = Some(report);
+            }
+        });
+        let first = Results::first(session.clone(), *first.unwrap());
+        [first, run(&session)].map(|results| {
+            let duplicates = results.duplicates();
+            let item = results.duplicate_rows(&View::default(), "")[0].item;
+            let Item::Block(block) = item else {
+                panic!("these files are together");
+            };
+            let (title, note) = duplicates.title(block, results.ground());
+            format!("{title}, {note}, {}", duplicates.gain_text(item))
+        })
+    };
+    let same = [(1, "Phone/Ski/a.mp4"), (2, "Phone/Ski/b.mp4")];
+    let sorted = [(1, "Photos/Lake/a.mp4"), (2, "Photos/Lake/b.mp4")];
+    let other = [(3, "Phone/Ski/c.mp4")];
+    assert_eq!(
+        words(&[&same[..], &sorted, &other].concat()),
+        [
+            "2 files that look identical, , Up to 600.0 KB to free",
+            "2 identical files, , 600.0 KB to free",
+        ]
+    );
+    assert_eq!(
+        words(&[&same[..], &sorted].concat()),
+        [
+            "Ski, folders that look identical, 2 files, Up to 600.0 KB to free",
+            "Ski, identical folders, 2 files, 600.0 KB to free",
+        ]
+    );
+    let again = [(1, "Phone/Ski/a (1).mp4"), (2, "Phone/Ski/b (1).mp4")];
+    assert_eq!(
+        words(&[&same[..], &again, &[(4, "Photos/d.mp4")]].concat()),
+        [
+            "2 files, that look identical, in the same folder, Up to 600.0 KB to free",
+            "2 files, with copies in the same folder, 600.0 KB to free",
+        ]
+    );
+}
+
+#[test]
+fn a_missing_file_says_where_its_other_copies_are() {
+    let disk = Disk::new(&[
+        ("twice", &["Phone/a.jpg", "Phone/WhatsApp/a.jpg"]),
+        (
+            "three times",
+            &["Phone/b.jpg", "Phone/1/b.jpg", "Phone/2/b.jpg"],
+        ),
+        ("once", &["Phone/c.jpg"]),
+        ("sorted", &["Photos/d.jpg"]),
+    ]);
+    let mut session = disk.session(&["Phone"], &["Photos"]);
+    let mut results = run(&session);
+    let note = |results: &Results, name: &str| {
+        let path = disk.path(name);
+        let files = &results.report().files;
+        results.missing_note(files.iter().position(|file| file.path == path).unwrap())
+    };
+    let one = "Not in Reference. 1 other copy in Cleanup.";
+    assert_eq!(note(&results, "Phone/a.jpg"), one);
+    let two = "Not in Reference. 2 other copies in Cleanup.";
+    assert_eq!(note(&results, "Phone/1/b.jpg"), two);
+    assert_eq!(note(&results, "Phone/c.jpg"), "Not in Reference.");
+    // An ignored copy is not counted.
+    session.ignore(Side::Cleanup, 0, &disk.path("Phone/2/b.jpg"), true);
+    assert!(results.follow(&session));
+    assert_eq!(note(&results, "Phone/1/b.jpg"), one);
 }
 
 /// Everything that has a copy is safe, but the folder has more than that.
