@@ -247,7 +247,8 @@ impl Part {
             // Renaming alone would replace a file that has this name. Creating it first never does.
             match create_new(&path) {
                 Ok(_) => {}
-                Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+                // When a folder has this name, Windows only says that the access is denied.
+                Err(_) if fs::symlink_metadata(&path).is_ok() => continue,
                 Err(error) => return Err(error),
             }
             if let Err(error) = rename(&self.path, &path) {
