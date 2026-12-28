@@ -646,6 +646,8 @@ impl MainWindow {
         let Some(scan) = &mut self.scan else {
             return;
         };
+        // Before the news, so that all the answers are there.
+        let is_answered = scan.progress.is_answered();
         let news: Vec<Message> = scan.news.try_iter().collect();
         for message in news {
             match message {
@@ -678,7 +680,11 @@ impl MainWindow {
         let is_reading = scan.progress.phase() == Phase::Confirming && scan.bytes_read() > 0;
         let before = self.results.as_ref();
         let first = scan.first.take_if(|first| {
-            is_reading || before.is_none_or(|before| first.1.knows_as_much(before))
+            // A file that was safe and is not any more does not wait for what is left to compare.
+            let is_better = |before| {
+                first.1.knows_as_much(before) || is_answered && first.1.has_lost_copies(before)
+            };
+            is_reading || before.is_none_or(is_better)
         });
         if let Some(first) = first {
             self.show_first(*first, cx);
@@ -742,6 +748,11 @@ impl MainWindow {
 
     fn end_scan(&mut self, outcome: Result<End, Error>, cx: &mut Context<Self>) {
         self.listen(cx);
+        // The answers of before a pause are too old now, even if they said more: a copy may have disappeared.
+        let first = self.scan.as_mut().and_then(|scan| scan.first.take());
+        if let Some(first) = first.filter(|_| outcome.is_ok()) {
+            self.show_first(*first, cx);
+        }
         if self.scan.take().is_none() {
             return;
         }

@@ -538,9 +538,8 @@ fn the_other_copies_of_a_file(cx: &mut TestAppContext) {
     assert!(app.shows("show-all-copies"));
 }
 
-/// A scan that only says what the test sends, for one minute.
-fn slow_scan(app: &mut App) -> (Sender<Message>, Results, Vec<(usize, Status)>) {
-    let options = Options {
+fn phone_and_photos(app: &App) -> Options {
+    Options {
         cleanup: vec![app.path("Phone")],
         reference: vec![app.path("Photos")],
         ignore: Vec::new(),
@@ -548,7 +547,12 @@ fn slow_scan(app: &mut App) -> (Sender<Message>, Results, Vec<(usize, Status)>) 
         duplicates: true,
         skip_hidden: true,
         cache: None,
-    };
+    }
+}
+
+/// A scan that only says what the test sends, for one minute.
+fn slow_scan(app: &mut App) -> (Sender<Message>, Results, Vec<(usize, Status)>) {
+    let options = phone_and_photos(app);
     let session = app.read(|w| w.folders_to_scan().clone());
     let (mut first, mut after) = (None, Vec::new());
     let end = watch(&options, &Progress::default(), |news| match news {
@@ -762,6 +766,69 @@ fn resuming_changes_nothing_on_screen(cx: &mut TestAppContext) {
     app.wait(60_000);
     assert_eq!(app.action(), ScanAction::ScanAgain);
     assert_eq!(app.answer("w.mp4"), "✓ Safe to delete");
+}
+
+/// `p.jpg` is in Reference before the pause, and not after it. Nothing has to be read to know it.
+fn app_that_loses_a_copy(cx: &mut TestAppContext) -> App<'_> {
+    let mut app = app_with_video(cx);
+    for folder in ["Phone/Portraits", "Photos/2026"] {
+        fs::create_dir_all(app.path(folder)).unwrap();
+        fs::write(app.path(folder).join("p.jpg"), "a portrait").unwrap();
+    }
+    let (tell, results, _) = slow_scan(&mut app);
+    app.begins(&tell, results);
+    assert_eq!(app.answer("Portraits"), "✓ Safe to delete");
+    app.click("pause");
+    for copy in ["p.jpg", "v.mp4"] {
+        fs::remove_file(app.path("Photos/2026").join(copy)).unwrap();
+    }
+    app
+}
+
+#[gpui_kit::test]
+fn a_copy_that_disappears_during_a_pause_does_not_count(cx: &mut TestAppContext) {
+    let mut app = app_that_loses_a_copy(cx);
+    app.click("resume");
+    assert_eq!(app.action(), ScanAction::ScanAgain);
+    assert_eq!(app.answer("Portraits"), "! Keep: 1 missing");
+    assert_eq!(app.answer("Videos"), "! Keep: 1 missing");
+    assert_eq!(app.headline().unwrap(), "4 files are not in Reference");
+}
+
+/// No answer is worse than before, but there are fewer duplicates.
+#[gpui_kit::test]
+fn what_disappears_during_a_pause_leaves_the_results(cx: &mut TestAppContext) {
+    let mut app = app_with_video(cx);
+    fs::create_dir(app.path("Phone/Twice")).unwrap();
+    fs::write(app.path("Phone/Twice/a.jpg"), "only here").unwrap();
+    // With the same size, so that both are compared at the beginning.
+    fs::write(app.path("Photos/2026/f.jpg"), "elsewhere").unwrap();
+    let (tell, results, _) = slow_scan(&mut app);
+    app.begins(&tell, results);
+    app.click("pause");
+    fs::remove_dir_all(app.path("Phone/Twice")).unwrap();
+    fs::remove_file(app.path("Photos/2026/v.mp4")).unwrap();
+    app.click("resume");
+    assert_eq!(app.action(), ScanAction::ScanAgain);
+    assert!(!app.rows().contains(&"Twice".into()));
+    assert_eq!(app.headline().unwrap(), "3 files are not in Reference");
+}
+
+/// The scan still looks for the copies that are only on one side, which can take a long time.
+#[gpui_kit::test]
+fn a_copy_that_disappeared_is_said_before_the_end_of_the_scan(cx: &mut TestAppContext) {
+    let mut app = app_that_loses_a_copy(cx);
+    let (tell, results, _) = slow_scan(&mut app);
+    app.begins(&tell, results);
+    assert_eq!(app.answer("Portraits"), "✓ Safe to delete");
+    let progress = Progress::default();
+    watch(&phone_and_photos(&app), &progress, drop).unwrap();
+    app.window.update(app.cx, |window, _| {
+        window.scan.as_mut().unwrap().progress = Arc::new(progress);
+    });
+    app.wait(100);
+    assert_eq!(app.action(), ScanAction::Pause);
+    assert_eq!(app.answer("Portraits"), "! Keep: 1 missing");
 }
 
 /// A video ignored during the pause is not read. If it is not ignored any more when the scan begins to

@@ -362,6 +362,7 @@ The [mockup](mockup) is the model.
 - After `Pause`, what is already known stays, and the rest is `Not checked`.
 - `Resume` first looks for what has changed in the folders. The results stay on screen in the meantime.
   Files already read are not read again, even if the app was closed since.
+  If a copy has disappeared during the pause, its files are not safe any more.
 - A file ignored during the pause is not read.
 
 | Key | Action |
