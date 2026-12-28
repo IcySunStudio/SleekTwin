@@ -610,11 +610,16 @@ mod windows {
         let disk = Disk::new();
         disk.write("cleanup/a.jpg", "photo");
         disk.write("cleanup/large.mp4", large(0));
+        // Each of them must not be the copy of another one either.
+        disk.write("cleanup/a again.jpg", "photo");
+        disk.write("cleanup/large again.mp4", large(0));
         let reference = through_the_network(&disk.path("cleanup"));
         assert!(reference.is_dir(), "{} is needed", reference.display());
         let report = run(vec![disk.path("cleanup")], vec![reference]).unwrap();
-        assert!(matches!(status(&report, "a.jpg"), Status::SameFile(_)));
-        assert!(matches!(status(&report, "large.mp4"), Status::SameFile(_)));
+        for name in ["a.jpg", "a again.jpg", "large.mp4", "large again.mp4"] {
+            let found = status(&report, name);
+            assert!(matches!(found, Status::SameFile(_)), "{name}: {found:?}");
+        }
         assert_eq!(report.totals().answer(), Answer::Keep);
 
         // With a real copy, the file itself still does not count.
@@ -624,11 +629,13 @@ mod windows {
             disk.path("reference"),
         ];
         let report = run(vec![disk.path("cleanup")], reference).unwrap();
-        let Status::Safe(copies) = status(&report, "a.jpg") else {
-            panic!("there is a copy");
-        };
-        assert!(copies.closest().ends_with("reference/b.jpg"));
-        assert_eq!(copies.count_others(), 0);
+        for name in ["a.jpg", "a again.jpg"] {
+            let Status::Safe(copies) = status(&report, name) else {
+                panic!("there is a copy of {name}");
+            };
+            assert!(copies.closest().ends_with("reference/b.jpg"));
+            assert_eq!(copies.count_others(), 0);
+        }
     }
 
     #[test]
