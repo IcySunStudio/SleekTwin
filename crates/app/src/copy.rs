@@ -1,4 +1,7 @@
-//! Copying the missing files to Reference: which ones, where to, and how far it is.
+//! Copying the missing files: which ones, where to, and how far it is.
+//!
+//! The user copies wherever they want, because a copy deletes nothing. A file only becomes safe to delete if
+//! the next scan will find its copy.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -6,13 +9,12 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 
 use gpui_kit::*;
-use sleektwin_core::text::size;
-use sleektwin_core::{CopyProgress, Listed, Refusal, ToCopy, copy, display_path, free_space};
+use sleektwin_core::{CopyProgress, Listed, NotCounted, ToCopy, copy, free_space};
 
 use crate::results::{Item, Results};
-use crate::session::{Session, Side, name};
+use crate::session::{How, Place, Session, Side, name};
 use crate::time_left::Speed;
-use crate::window::MainWindow;
+use crate::window::{MainWindow, Offer};
 
 /// The folder proposed in Reference, so that nothing is mixed with what is already sorted.
 const TO_SORT: &str = "To sort";
@@ -26,19 +28,24 @@ pub struct Copying {
     pub bytes: u64,
     /// Files that could not be read, so nothing says whether they are missing.
     pub unreadable: usize,
-    /// Files whose copy would not count, because of their name or of their folder.
-    pub left_out: usize,
+    /// Files that will still be missing because of their own name or folder, wherever the copies go.
+    pub not_counted: usize,
     pub folder: Destination,
     pub step: Step,
 }
 
 /// Where the copies go.
+#[derive(Clone)]
 pub struct Destination {
-    pub path: PathBuf,
+    pub place: Place,
     pub is_new: bool,
+    /// Otherwise, a scan has to read what it already has.
+    is_empty: bool,
     pub free: Option<u64>,
-    /// Why nothing can be copied there.
-    pub problem: Option<String>,
+    /// Why a scan does not look there.
+    pub why_not: Option<NotCounted>,
+    /// Whether to add it to Reference. Only asked when it makes the copies count.
+    pub add: Option<bool>,
 }
 
 pub enum Step {
@@ -64,6 +71,13 @@ pub struct Done {
     /// The files that are still missing, from the folder chosen by the user, and why.
     pub failed: Vec<(String, String)>,
     pub is_stopped: bool,
+    /// How many of the copies the next scan will not find, and why.
+    pub not_counted: usize,
+    pub why_not: Option<NotCounted>,
+    /// It comes from the folder that the user chose, not from these files.
+    pub is_whole_folder: bool,
+    /// The folder of the copies is now in Reference.
+    pub is_added: bool,
 }
 
 /// What happened to each file.
@@ -85,12 +99,16 @@ impl Copying {
     /// Where a file goes, from the folder of the copies.
     pub fn inside(&self, file: usize) -> Option<String> {
         let (_, file) = self.files.get(file)?;
-        let inside = file.to.strip_prefix(&self.folder.path).ok()?;
+        let inside = file.to.strip_prefix(&self.folder.place.real).ok()?;
         Some(inside.display().to_string())
     }
 
+    pub fn has_room(&self) -> bool {
+        self.folder.free.is_none_or(|free| self.bytes <= free)
+    }
+
     pub fn can_start(&self) -> bool {
-        !self.files.is_empty() && self.folder.problem.is_none()
+        !self.files.is_empty() && self.has_room()
     }
 }
 
@@ -137,10 +155,14 @@ fn real(path: &Path) -> PathBuf {
     }
 }
 
-/// A name for the folder of each Cleanup folder. A whole drive has one that is not allowed, and two folders
-/// can have the same.
-fn folder_names(session: &Session) -> Vec<String> {
+/// A name in `to` for the folder of each Cleanup folder. A whole drive has one that is not allowed, two
+/// folders can have the same, and it can be the Cleanup folder itself.
+fn folder_names(session: &Session, to: &Path) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
+    let is_cleanup = |path: &Path| {
+        let mut folders = session.folders(Side::Cleanup).iter();
+        folders.any(|folder| folder.real.starts_with(path))
+    };
     for folder in session.folders(Side::Cleanup) {
         let allowed = |c: char| !c.is_control() && !r#"<>:"/\|?*"#.contains(c);
         let name = folder.name().replace(|c| !allowed(c), " ");
@@ -155,6 +177,7 @@ fn folder_names(session: &Session) -> Vec<String> {
         while names
             .iter()
             .any(|n| n.to_lowercase() == free.to_lowercase())
+            || is_cleanup(&to.join(&free))
         {
             n += 1;
             free = format!("{name} ({n})");
@@ -165,75 +188,67 @@ fn folder_names(session: &Session) -> Vec<String> {
 }
 
 impl Destination {
-    fn new(path: PathBuf, listed: &Listed) -> Destination {
-        let problem = listed.refuses(&path, false).map(|why| {
-            let why = match why {
-                Refusal::Outside => "This folder is not in Reference",
-                Refusal::InCleanup => "This folder is in Cleanup",
-                Refusal::InRecycleBin => "This folder is in a recycle bin",
-                Refusal::Ignored => "This folder is ignored",
-            };
-            format!("{why}, so the copies would not count.")
-        });
+    fn new(session: &Session, place: Place) -> Destination {
+        let real = &place.real;
+        let why_not = listed(session).why_not(real, false);
+        let can_ask = matches!(why_not, Some(NotCounted::Outside | NotCounted::InCleanup));
+        let add = can_ask && {
+            let mut after = session.clone();
+            after.add(Side::Reference, place.clone(), How::Button);
+            listed(&after).why_not(real, false).is_none()
+        };
+        let mut inside = std::fs::read_dir(real).into_iter().flatten();
         Destination {
-            is_new: !path.exists(),
-            free: free_space(&path),
-            problem,
-            path,
+            is_new: !real.exists(),
+            is_empty: inside.next().is_none(),
+            free: free_space(real),
+            why_not,
+            // The copies are usually made to delete the originals.
+            add: add.then_some(true),
+            place,
         }
     }
 
-    /// The last one of the user, or the usual one.
-    fn first(session: &Session, last: Option<&Path>, listed: &Listed) -> Option<Destination> {
-        let last = last.map(real);
+    /// The last one of the user while a scan looks there, or the usual one.
+    fn first(session: &Session, last: Option<&Path>) -> Option<Destination> {
+        let place = |path: PathBuf| Place {
+            shown: session.shown(&path),
+            real: path,
+            is_folder: true,
+        };
         let usual = session.folders(Side::Reference).iter();
         let usual = usual.map(|folder| real(&folder.real.join(TO_SORT)));
-        let mut folders = last.into_iter().chain(usual);
-        let mut first = None;
-        let is_good = |folder: &PathBuf| listed.refuses(folder, false).is_none();
-        let good = folders.find(|folder| {
-            first.get_or_insert_with(|| folder.clone());
-            is_good(folder)
-        });
-        Some(Destination::new(good.or(first)?, listed))
+        let last = last.map(real);
+        let mut folders = last.into_iter().chain(usual.clone());
+        let listed = listed(session);
+        let good = folders.find(|folder| listed.why_not(folder, false).is_none());
+        let folder = good.or_else(|| usual.clone().next())?;
+        Some(Destination::new(session, place(folder)))
     }
 }
 
-/// The missing files, with their place in this folder: `To sort/Phone/Camera/a.jpg`. Then how many would not
-/// count there.
+/// The missing files, with their place in this folder: `To sort/Phone/Camera/a.jpg`.
 fn plan(
     results: &Results,
     session: &Session,
     of: Option<Item>,
     folder: &Path,
-    listed: &Listed,
-) -> (Vec<(usize, ToCopy)>, usize) {
-    let names = folder_names(session);
-    let mut left_out = 0;
-    let mut files = Vec::new();
-    for id in results.missing(of) {
+) -> Vec<(usize, ToCopy)> {
+    let names = folder_names(session, folder);
+    let files = results.missing(of).into_iter().filter_map(|id| {
         let file = results.file(id);
-        let Some(chosen) = session.cleanup_folder_of(&file.path) else {
-            continue;
-        };
+        let chosen = session.cleanup_folder_of(&file.path)?;
         let real = &session.folders(Side::Cleanup)[chosen].real;
         let inside = file.path.strip_prefix(real).unwrap_or(&file.path);
-        let to = folder.join(&names[chosen]).join(inside);
-        let is_refused = listed.refuses(&to, true);
-        // When the whole folder is refused, that is what to say.
-        if is_refused.is_some() && listed.refuses(folder, false).is_none() {
-            left_out += 1;
-            continue;
-        }
         let file = ToCopy {
             from: file.path.clone(),
             size: file.size,
             modified: file.modified,
-            to,
+            to: folder.join(&names[chosen]).join(inside),
         };
-        files.push((id, file));
-    }
-    (files, left_out)
+        Some((id, file))
+    });
+    files.collect()
 }
 
 impl MainWindow {
@@ -246,35 +261,35 @@ impl MainWindow {
         if !self.can_copy() || self.is_copying() {
             return;
         }
-        let listed = listed(&self.session);
         let last = self.copy_to.as_deref();
-        let Some(folder) = Destination::first(&self.session, last, &listed) else {
+        let Some(folder) = Destination::first(&self.session, last) else {
             return;
         };
         self.is_large = false;
-        self.set_destination(of, folder, &listed);
+        self.set_destination(of, folder);
         // So that Enter starts the copy, and not the button that opened this window.
         self.focus.focus(window, cx);
         cx.notify();
     }
 
-    fn set_destination(&mut self, of: Option<Item>, mut folder: Destination, listed: &Listed) {
+    fn set_destination(&mut self, of: Option<Item>, folder: Destination) {
         let Some(results) = &self.results else {
             return;
         };
-        let (files, left_out) = plan(results, &self.session, of, &folder.path, listed);
-        let bytes = files.iter().map(|(_, file)| file.size).sum();
-        if let Some(free) = folder.free.filter(|free| *free < bytes) {
-            let (needed, free) = (size(bytes), size(free));
-            let problem = format!("Not enough space: {needed} needed, {free} free.");
-            folder.problem.get_or_insert(problem);
+        let files = plan(results, &self.session, of, &folder.place.real);
+        let mut not_counted = 0;
+        // When it is the whole folder, that is what to say.
+        if folder.why_not.is_none() {
+            let listed = listed(&self.session);
+            let is_lost = |(_, file): &&(usize, ToCopy)| listed.why_not(&file.to, true).is_some();
+            not_counted = files.iter().filter(is_lost).count();
         }
         self.copying = Some(Copying {
             of,
+            bytes: files.iter().map(|(_, file)| file.size).sum(),
             files,
-            bytes,
             unreadable: results.unreadable(of),
-            left_out,
+            not_counted,
             folder,
             step: Step::Ask,
         });
@@ -289,15 +304,26 @@ impl MainWindow {
                 return;
             }
             let of = copying.of;
-            let listed = listed(&this.session);
-            let folder = Destination::new(real(path), &listed);
-            if folder.problem.is_none() {
-                this.copy_to = Some(display_path(&folder.path).into());
-                this.save(cx);
+            match Place::find(path) {
+                Ok(place) => {
+                    this.copy_to = Some(place.shown.clone());
+                    this.save(cx);
+                    this.set_destination(of, Destination::new(&this.session, place));
+                }
+                Err(problem) => this.show_toast(problem, Offer::Nothing, true, cx),
             }
-            this.set_destination(of, folder, &listed);
             cx.notify();
         });
+    }
+
+    /// Whether the folder of the copies will join Reference.
+    pub fn add_copy_folder(&mut self, add: bool, cx: &mut Context<Self>) {
+        if let Some(copying) = &mut self.copying
+            && copying.folder.add.is_some()
+        {
+            copying.folder.add = Some(add);
+            cx.notify();
+        }
     }
 
     pub fn is_copying(&self) -> bool {
@@ -306,7 +332,6 @@ impl MainWindow {
     }
 
     pub fn start_copy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let listed = listed(&self.session);
         let Some(copying) = &mut self.copying else {
             return;
         };
@@ -319,9 +344,7 @@ impl MainWindow {
             let progress = progress.clone();
             async move {
                 let mut outcome = Outcome::new();
-                copy(&files, &listed, &progress, |i, result| {
-                    outcome.push((i, result))
-                });
+                copy(&files, &progress, |i, result| outcome.push((i, result)));
                 outcome
             }
         });
@@ -379,7 +402,23 @@ impl MainWindow {
         }
         done.copied = copies.len();
         done.first = copies.first().map(|(_, copy)| copy.clone());
-        copying.step = Step::Done(done);
+        let folder = copying.folder.clone();
+        copying.step = Step::Done(Done::default());
+        if folder.add == Some(true) && !copies.is_empty() {
+            done.is_added = self.join_reference(&folder, cx);
+        }
+        // Where they really are: a link could lead them somewhere else.
+        let listed = listed(&self.session);
+        copies.retain(|(_, copy)| {
+            let why_not = listed.why_not(copy, true);
+            done.why_not = done.why_not.or(why_not);
+            why_not.is_none()
+        });
+        done.not_counted = done.copied - copies.len();
+        done.is_whole_folder = listed.why_not(&folder.place.real, false).is_some();
+        if let Some(copying) = &mut self.copying {
+            copying.step = Step::Done(done);
+        }
         if let Some(results) = &mut self.results {
             results.add_copies(&copies);
         }
@@ -388,6 +427,26 @@ impl MainWindow {
         if is_closing {
             window.remove_window();
         }
+    }
+
+    /// Adds the folder of the copies to Reference. The answers stay, because one more folder there can only
+    /// make more files safe to delete.
+    fn join_reference(&mut self, folder: &Destination, cx: &mut Context<Self>) -> bool {
+        // It exists now, so its real path can be another one.
+        let Ok(place) = Place::find(&folder.place.shown) else {
+            return false;
+        };
+        if let Some(results) = &mut self.results {
+            results.add_reference(&place, !folder.is_empty);
+        }
+        // Any other change closes the window.
+        let copying = self.copying.take();
+        self.change(cx, None, |session| {
+            session.add(Side::Reference, place.clone(), How::Button);
+        });
+        self.copying = copying;
+        let mut folders = self.session.folders(Side::Reference).iter();
+        folders.any(|folder| folder.real == place.real)
     }
 
     pub fn stop_copy(&mut self, cx: &mut Context<Self>) {

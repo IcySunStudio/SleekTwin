@@ -1,11 +1,13 @@
 //! The window that copies the missing files: before, during and after.
 
 use gpui_kit::component::button::ButtonVariants;
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::progress::Progress as Bar;
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{Disableable, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use sleektwin_core::NotCounted;
 use sleektwin_core::text::{files, number, several, size};
 
 use super::button;
@@ -78,7 +80,7 @@ impl MainWindow {
         let free = folder.free.map(|free| format!("{} free", size(free)));
         let new = folder.is_new.then(|| "New folder".to_string());
         let notes: Vec<String> = new.into_iter().chain(free).collect();
-        let shown = self.session.shown(&folder.path);
+        let shown = &folder.place.shown;
         let example = copying.inside(0).map(|example| {
             let keep = match count {
                 1 => "It keeps its folder: ",
@@ -109,7 +111,7 @@ impl MainWindow {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(folder_name(&shown, colors))
+                            .child(folder_name(shown, colors))
                             .child(small(colors).child(notes.join(". "))),
                     )
                     .child(
@@ -120,13 +122,18 @@ impl MainWindow {
                     ),
             )
             .children(example)
-            .children(folder.problem.clone().map(|problem| {
-                div()
-                    .id("copy-problem")
-                    .test_support()
-                    .text_color(colors.red_ink)
-                    .child(problem)
-            }));
+            .children(self.where_it_counts(copying, colors, cx))
+            .when(!copying.has_room(), |this| {
+                let (needed, free) = (size(copying.bytes), size(folder.free.unwrap_or(0)));
+                let problem = format!("Not enough space: {needed} needed, {free} free.");
+                this.child(
+                    div()
+                        .id("copy-problem")
+                        .test_support()
+                        .text_color(colors.red_ink)
+                        .child(problem),
+                )
+            });
         let mut notes = vec![
             "Nothing is replaced: if a name is already taken, the copy gets a number.".to_string(),
             "Each copy is read again, to be sure that it is identical.".into(),
@@ -140,13 +147,15 @@ impl MainWindow {
                 they(n)
             ));
         }
-        if copying.left_out > 0 {
-            let n = copying.left_out;
-            let verb = if n == 1 { "comes" } else { "come" };
+        if copying.not_counted > 0 {
+            let n = copying.not_counted;
+            let (verb, are, it) = match n {
+                1 => ("comes", "is", "it"),
+                _ => ("come", "are", "they"),
+            };
             notes.push(format!(
-                "{} {verb} from a recycle bin or from an ignored folder, so {} not copied.",
-                files(n),
-                they(n)
+                "{} {verb} from a recycle bin or {are} ignored, so {it} will still show as Missing.",
+                files(n)
             ));
         }
         let notes = notes.into_iter().map(|note| {
@@ -158,7 +167,7 @@ impl MainWindow {
         });
         vec![
             head(
-                format!("Copy {what} to Reference?"),
+                format!("Copy {what}?"),
                 format!("{}. {originals} in Cleanup.", size(copying.bytes)),
                 colors,
             ),
@@ -189,6 +198,53 @@ impl MainWindow {
         ]
     }
 
+    /// Where a scan does not look, a copy does not make the original safe to delete.
+    fn where_it_counts(
+        &self,
+        copying: &Copying,
+        colors: &Colors,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let why = copying.folder.why_not?;
+        let one = copying.count() == 1;
+        let Some(add) = copying.folder.add else {
+            let them = if one { "file" } else { "files" };
+            let note = format!(
+                "This folder is {}, so the {them} will still show as Missing.",
+                because(why)
+            );
+            let note = div().id("copy-warning").test_support().child(note);
+            return Some(note.text_color(colors.orange_ink).into_any_element());
+        };
+        let leaves = match why {
+            NotCounted::InCleanup => "It will leave Cleanup. ",
+            _ => "",
+        };
+        let otherwise = match one {
+            true => "Otherwise the file is copied, but still shows as Missing.",
+            false => "Otherwise the files are copied, but still show as Missing.",
+        };
+        let toggle = cx.listener(|this, add: &bool, _, cx| this.add_copy_folder(*add, cx));
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    Checkbox::new("add-copy-folder")
+                        .checked(add)
+                        .label("Add this folder to Reference")
+                        .on_click(toggle),
+                )
+                .child(
+                    small(colors)
+                        .pl(px(22.))
+                        .child(format!("{leaves}{otherwise}")),
+                )
+                .into_any_element(),
+        )
+    }
+
     fn during_copy(
         &self,
         copying: &Copying,
@@ -210,14 +266,18 @@ impl MainWindow {
         );
         let left = run.time_left(copying.bytes).map(time_left::text);
         let now = copying.inside(run.files_done()).unwrap_or_default();
-        let folder = self.session.shown(&copying.folder.path);
+        let what = match copying.only() {
+            Some(name) => name,
+            None => files(copying.count()),
+        };
+        let folder = &copying.folder.place.shown;
         let stop = match run.is_stopping() {
             true => "Stopping…",
             false => "Stop",
         };
         vec![
             head(
-                "Copying to Reference".into(),
+                format!("Copying {what}"),
                 format!("To {}", folder.display()),
                 colors,
             ),
@@ -260,7 +320,7 @@ impl MainWindow {
                         .h(px(36.))
                         .px(px(16.))
                         .disabled(run.is_stopping())
-                        .tooltip("What was already copied stays in Reference")
+                        .tooltip("The files already copied stay")
                         .on_click(cx.listener(|this, _, _, cx| this.stop_copy(cx))),
                 )
                 .into_any_element(),
@@ -280,9 +340,9 @@ impl MainWindow {
             // One file is shown by itself, several by their folder.
             let path = match done.copied {
                 1 => first.clone(),
-                _ => copying.folder.path.clone(),
+                _ => copying.folder.place.real.clone(),
             };
-            let shown = self.session.shown(&copying.folder.path);
+            let shown = &copying.folder.place.shown;
             let place = div()
                 .p(px(12.))
                 .flex()
@@ -291,7 +351,7 @@ impl MainWindow {
                 .rounded(px(8.))
                 .bg(colors.soft)
                 .child(icon(FOLDER, colors.blue).size(px(22.)))
-                .child(div().flex_1().min_w_0().child(folder_name(&shown, colors)))
+                .child(div().flex_1().min_w_0().child(folder_name(shown, colors)))
                 .child(
                     button("show-copies", "Show in folder")
                         .outline()
@@ -300,12 +360,11 @@ impl MainWindow {
                             this.show_in_folder(&path, cx);
                         })),
                 );
-            let them = if done.copied == 1 { "it" } else { "them" };
-            let next = format!(
-                "You can move {them} anywhere in Reference: the next scan finds {them} by content."
-            );
             parts.push(place.into_any_element());
-            parts.push(div().child(next).into_any_element());
+            let notes = what_next(done).into_iter();
+            let notes = notes.map(|note| div().child(note));
+            let notes = div().flex().flex_col().gap(px(7.)).children(notes);
+            parts.push(notes.into_any_element());
         }
         if !done.failed.is_empty() {
             parts.push(failures(done, colors));
@@ -346,17 +405,56 @@ pub fn summary(count: usize, done: &Done) -> (String, String) {
             format!("Stopped after {copied} of {}", files(count)),
             still.into(),
         ),
-        _ if done.copied < count => (
-            format!("{copied} of {} copied to Reference", files(count)),
-            still.into(),
-        ),
+        _ if done.copied < count => (format!("{copied} of {} copied", files(count)), still.into()),
         _ => (
-            format!("✓ {} copied to Reference", files(count)),
+            format!("✓ {} copied", files(count)),
             match count {
                 1 => "The copy is identical to its original.".into(),
                 _ => "Each copy is identical to its original.".into(),
             },
         ),
+    }
+}
+
+/// Whether the next scan will find the copies, and what it means.
+pub fn what_next(done: &Done) -> Vec<String> {
+    let mut notes = Vec::new();
+    if done.is_added {
+        notes.push("This folder is now in Reference.".into());
+    }
+    let counted = done.copied - done.not_counted;
+    if let Some(why) = done.why_not.filter(|_| done.not_counted > 0) {
+        let who = match (done.not_counted, counted) {
+            (1, 0) => "It still shows".into(),
+            (_, 0) => "They still show".into(),
+            (1, _) => "1 of them still shows".into(),
+            (n, _) => format!("{} of them still show", number(n as u64)),
+        };
+        let what = match done.not_counted {
+            _ if done.is_whole_folder => "this folder is",
+            1 => "it is",
+            _ => "they are",
+        };
+        notes.push(format!(
+            "{who} as Missing, because {what} {}.",
+            because(why)
+        ));
+    }
+    if counted > 0 {
+        let them = if done.copied == 1 { "it" } else { "them" };
+        notes.push(format!(
+            "You can move {them} anywhere in Reference: the next scan finds {them} by content."
+        ));
+    }
+    notes
+}
+
+fn because(why: NotCounted) -> &'static str {
+    match why {
+        NotCounted::Outside => "not in Reference",
+        NotCounted::InCleanup => "in Cleanup",
+        NotCounted::InRecycleBin => "in a recycle bin",
+        NotCounted::Ignored => "ignored",
     }
 }
 

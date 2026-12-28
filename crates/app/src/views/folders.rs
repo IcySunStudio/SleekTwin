@@ -319,6 +319,9 @@ impl MainWindow {
                 (totals.files, totals.bytes)
             }
             Side::Reference => {
+                if results.is_not_scanned(real) {
+                    return Some("Not scanned yet".into());
+                }
                 let i = report.reference.iter().position(|r| r == real)?;
                 report.reference_totals[i]
             }
