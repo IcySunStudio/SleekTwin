@@ -23,6 +23,8 @@ finder, even though it finds duplicates.
 - Nothing is ever deleted in Reference. It may only receive copies of missing files.
 - A Reference folder placed inside a Cleanup folder is refused, unless it is ignored there. The answer
   then says to keep it.
+- A Cleanup folder can be inside a Reference folder, for example `Photos\Old phone` in `Photos`. Its own files
+  then do not count as copies.
 - A chosen folder that another chosen folder ignores is refused, because it would not be checked.
 - The app reopens the last folders used, with what was ignored in them. There are no saved checks, and it
   does not scan by itself.
