@@ -74,7 +74,13 @@ fn the_last_folder_is_proposed_while_it_makes_sense() {
 fn why_a_folder_is_refused() {
     let disk = tempfile::tempdir().unwrap();
     let root = disk.path().canonicalize().unwrap();
-    let session = session(&disk);
+    let mut session = session(&disk);
+    session.ignore(
+        Side::Reference,
+        0,
+        &root.join("Photos").join("Private"),
+        false,
+    );
     let listed = listed(&session);
     let problem = |name: &str| Destination::new(root.join(name), &listed).problem;
     assert_eq!(problem("Photos"), None);
@@ -82,7 +88,7 @@ fn why_a_folder_is_refused() {
         ("Other", "This folder is not in Reference"),
         ("Phone/Camera", "This folder is not in Reference"),
         ("Photos/$RECYCLE.BIN", "This folder is in a recycle bin"),
-        ("Photos/lost+found/a", "This folder is ignored"),
+        ("Photos/Private/a", "This folder is ignored"),
     ] {
         let expected = format!("{why}, so the copies would not count.");
         assert_eq!(problem(name), Some(expected), "{name}");
