@@ -144,6 +144,9 @@ The same file can be reached through two paths, for example a network drive and 
 is not a copy, and deleting one would delete both. SleekTwin compares the real paths, then the identity
 of the file on its disk (volume and file number).
 
+A path of Reference that leads to a file of Cleanup is not a copy of any file of Cleanup. Otherwise, two
+identical photos of the same backup would each make the other one safe, and both would be deleted.
+
 Known limit: some online drives give no identity. SleekTwin then cannot see that such a drive shows a
 folder of this computer.
 
