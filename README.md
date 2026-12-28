@@ -30,6 +30,7 @@ It also finds duplicates: files and folders that exist more than once.
 - **Several folders at once** on each side, on any drive your computer can see.
 - **No guessing**: a file is only called safe to delete once its whole content has been compared.
 - **Careful deletion**: files go to the Recycle Bin, after a last check.
+- **CSV export**: the list on screen, for a spreadsheet.
 
 It runs on Windows and Linux.
 
