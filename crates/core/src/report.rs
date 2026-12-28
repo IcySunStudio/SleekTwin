@@ -339,6 +339,21 @@ impl Report {
         }
     }
 
+    /// The user has just added this folder to Reference. What it already had is not known.
+    pub fn add_reference(&mut self, folder: &Path) {
+        let mut totals = (0, 0);
+        // A check does not list twice the folders that it contains.
+        for i in (0..self.reference.len()).rev() {
+            if self.reference[i].starts_with(folder) {
+                self.reference.remove(i);
+                let (files, bytes) = self.reference_totals.remove(i);
+                totals = (totals.0 + files, totals.1 + bytes);
+            }
+        }
+        self.reference.push(folder.to_path_buf());
+        self.reference_totals.push(totals);
+    }
+
     /// Counts these new copies in the folders of Reference.
     pub fn count_copies(&mut self, copies: &[(usize, PathBuf)]) {
         for (file, copy) in copies {

@@ -1,7 +1,9 @@
-//! Copies the missing files to Reference.
+//! Copies the missing files, usually to Reference.
 //!
 //! The user will then delete the originals, so a copy only counts once it was read again and is identical.
 //! Nothing is ever replaced, and a file that is not complete never has the name of the original.
+//!
+//! The user copies wherever they want. [`Listed`] says whether a check will find the copy there.
 
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, FileTimes, OpenOptions};
@@ -51,12 +53,12 @@ impl CopyProgress {
     }
 }
 
-/// Why a check would not count a file as a copy.
+/// Why a check does not count a file as a copy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Refusal {
+pub enum NotCounted {
     /// It is not in a Reference folder.
     Outside,
-    /// It is in a Cleanup folder, even if that one is itself in Reference.
+    /// It is in a Cleanup folder.
     InCleanup,
     InRecycleBin,
     Ignored,
@@ -79,34 +81,40 @@ impl Listed {
         }
     }
 
-    pub fn refuses(&self, path: &Path, is_file: bool) -> Option<Refusal> {
+    /// The path has to be the real one: a link can lead somewhere else.
+    pub fn why_not(&self, path: &Path, is_file: bool) -> Option<NotCounted> {
         // The largest one, as a check does when one is inside another.
         let around = self.reference.iter().filter(|r| path.starts_with(r));
         let Some(chosen) = around.min_by_key(|folder| folder.as_os_str().len()) else {
-            return Some(Refusal::Outside);
+            return Some(if path.ancestors().any(is_recycle_bin) {
+                NotCounted::InRecycleBin
+            } else if self.cleanup.iter().any(|folder| path.starts_with(folder)) {
+                NotCounted::InCleanup
+            } else {
+                NotCounted::Outside
+            });
         };
         // A folder chosen by the user is always listed.
         for part in path.ancestors().take_while(|part| part != chosen) {
             if self.cleanup.iter().any(|folder| folder == part) {
-                return Some(Refusal::InCleanup);
+                return Some(NotCounted::InCleanup);
             }
             if is_recycle_bin(part) {
-                return Some(Refusal::InRecycleBin);
+                return Some(NotCounted::InRecycleBin);
             }
             let is_file = is_file && part == path;
             if self.rules.iter().any(|rule| rule.matches(part, is_file)) {
-                return Some(Refusal::Ignored);
+                return Some(NotCounted::Ignored);
             }
         }
         None
     }
 }
 
-/// Copies these files, one after the other, and tells where each copy is, or why there is none. After
-/// [`CopyProgress::cancel`], nothing is said of the files that are left.
+/// Copies these files, one after the other, and tells the real path of each copy, or why there is none.
+/// After [`CopyProgress::cancel`], nothing is said of the files that are left.
 pub fn copy(
     files: &[ToCopy],
-    listed: &Listed,
     progress: &CopyProgress,
     mut tell: impl FnMut(usize, Result<PathBuf, String>),
 ) {
@@ -117,7 +125,7 @@ pub fn copy(
         let result = match &is_full {
             Some(why) => Err(String::clone(why)),
             None => {
-                let copied = copy_one(file, listed, &mut buffer, before, progress);
+                let copied = copy_one(file, &mut buffer, before, progress);
                 if copied.is_err() && progress.is_cancelled() {
                     return;
                 }
@@ -140,22 +148,16 @@ pub fn copy(
 
 fn copy_one(
     file: &ToCopy,
-    listed: &Listed,
     buffer: &mut Buffer,
     before: u64,
     progress: &CopyProgress,
 ) -> io::Result<PathBuf> {
-    let refuse = |path: &Path| match listed.refuses(path, true) {
-        Some(_) => Err(io::Error::other("a copy there would not count")),
-        None => Ok(()),
-    };
     if progress.is_cancelled() {
         return Err(cancelled());
     }
     let (Some(folder), Some(name)) = (file.to.parent(), file.to.file_name()) else {
         return Err(io::Error::other("it has no name"));
     };
-    refuse(&file.to)?;
 
     let metadata = fs::symlink_metadata(&file.from)?;
     if !metadata.is_file() {
@@ -171,9 +173,8 @@ fn copy_one(
     let stamp = identify(&source)?.stamp;
 
     fs::create_dir_all(folder)?;
-    // A link on the way could lead somewhere else, where a check does not look.
+    // A link on the way can lead somewhere else, where a check does not look: the caller has to know.
     let folder = folder.canonicalize()?;
-    refuse(&folder.join(name))?;
 
     let (part, mut copy) = Part::new(&folder)?;
     let hash = write(&mut source, &mut copy, file.size, buffer, |bytes| {
@@ -193,7 +194,7 @@ fn copy_one(
             .store(before + file.size + bytes, Relaxed);
         progress.is_cancelled()
     })?;
-    part.give_name(&folder, name, refuse)
+    part.give_name(&folder, name)
 }
 
 fn cancelled() -> io::Error {
@@ -235,15 +236,9 @@ impl Part {
     }
 
     /// Gives it the first name that is free, and says which one.
-    fn give_name(
-        self,
-        folder: &Path,
-        name: &OsStr,
-        refuse: impl Fn(&Path) -> io::Result<()>,
-    ) -> io::Result<PathBuf> {
+    fn give_name(self, folder: &Path, name: &OsStr) -> io::Result<PathBuf> {
         for n in 1..10_000 {
             let path = folder.join(numbered(name, n));
-            refuse(&path)?;
             // Renaming alone would replace a file that has this name. Creating it first never does.
             match create_new(&path) {
                 Ok(_) => {}

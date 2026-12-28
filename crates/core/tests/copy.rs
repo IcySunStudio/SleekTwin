@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, SystemTime};
 
 use sleektwin_core::{
-    CopyProgress, Listed, News, Options, Progress, Refusal, Report, Rule, Status, ToCopy, Twins,
+    CopyProgress, Listed, News, NotCounted, Options, Progress, Report, Rule, Status, ToCopy, Twins,
     check, copy, free_space, watch,
 };
 use tempfile::TempDir;
@@ -58,11 +58,6 @@ impl Disk {
         check(&self.options(rules), &Progress::default()).unwrap()
     }
 
-    fn listed(&self, rules: &[&str]) -> Listed {
-        let rules: Vec<Rule> = rules.iter().map(|rule| Rule::new(rule).unwrap()).collect();
-        Listed::new(&[self.path("Phone")], &[self.path("Photos")], &rules)
-    }
-
     /// Everything in a folder, at any level.
     fn list(&self, folder: &str) -> Vec<String> {
         let mut names = Vec::new();
@@ -89,7 +84,7 @@ impl Disk {
     fn copy_missing(&self, report: &Report) -> Vec<(String, Result<String, String>)> {
         let files = self.missing(report);
         let files: Vec<ToCopy> = files.into_iter().map(|(_, file)| file).collect();
-        self.copy(&files, &self.listed(&[]))
+        self.copy(&files)
     }
 
     fn missing(&self, report: &Report) -> Vec<(usize, ToCopy)> {
@@ -108,10 +103,10 @@ impl Disk {
         to_copy.collect()
     }
 
-    fn copy(&self, files: &[ToCopy], listed: &Listed) -> Vec<(String, Result<String, String>)> {
+    fn copy(&self, files: &[ToCopy]) -> Vec<(String, Result<String, String>)> {
         let mut told = Vec::new();
         let progress = CopyProgress::default();
-        copy(files, listed, &progress, |i, result| {
+        copy(files, &progress, |i, result| {
             let from = self.name(&files[i].from);
             told.push((from, result.map(|path| self.name(&path))));
         });
@@ -248,7 +243,6 @@ fn a_stopped_copy_leaves_no_part_of_a_file() {
     ]);
     let files = disk.missing(&disk.check(&[]));
     let files: Vec<ToCopy> = files.into_iter().map(|(_, file)| file).collect();
-    let listed = disk.listed(&[]);
     // While it writes, then while it reads again.
     for share in [0.3, 1.5] {
         let progress = CopyProgress::default();
@@ -261,7 +255,7 @@ fn a_stopped_copy_leaves_no_part_of_a_file() {
                 }
                 progress.cancel();
             });
-            copy(&files, &listed, &progress, |i, result| {
+            copy(&files, &progress, |i, result| {
                 told.push((i, result.is_ok()));
             });
         });
@@ -279,62 +273,64 @@ fn a_stopped_copy_leaves_no_part_of_a_file() {
 
     let progress = CopyProgress::default();
     progress.cancel();
-    copy(&files, &listed, &progress, |_, _| {
-        panic!("nothing is copied")
-    });
+    copy(&files, &progress, |_, _| panic!("nothing is copied"));
     assert!(disk.list("Photos").is_empty());
 }
 
+/// The user can copy anywhere. What is said of the copy has to be what the next check finds.
 #[test]
-fn a_copy_goes_where_a_check_looks() {
-    let disk = Disk::new(&[
-        ("Photos/Backup/a.jpg", "a"),
-        ("Photos/Family/b.jpg", "b"),
-        ("Elsewhere/c.jpg", "c"),
-    ]);
-    let (photos, backup) = (disk.path("Photos"), disk.path("Photos/Backup"));
-    let rule = Rule::new("*.tmp").unwrap();
-    let private = Rule::new("Private").unwrap();
-    let listed = Listed::new(&[backup], &[photos], &[rule, private]);
-    let refuses = |name: &str, is_file| listed.refuses(&disk.path(name), is_file);
-    for name in ["Photos/a.jpg", "Photos/Family/2026/a.jpg"] {
-        assert_eq!(refuses(name, true), None, "{name}");
+fn a_copy_counts_when_the_next_check_finds_it() {
+    let backup = "Photos/Backup";
+    for (to, expected) in [
+        ("Photos", None),
+        ("Photos/Family/New", None),
+        ("Elsewhere", Some(NotCounted::Outside)),
+        ("Photos 2", Some(NotCounted::Outside)),
+        ("Phone", Some(NotCounted::InCleanup)),
+        ("Phone/New", Some(NotCounted::InCleanup)),
+        ("Photos/Backup/New", Some(NotCounted::InCleanup)),
+        ("Photos/#recycle/New", Some(NotCounted::InRecycleBin)),
+        (
+            "Photos/.trashed-1799020800-New",
+            Some(NotCounted::InRecycleBin),
+        ),
+        ("Elsewhere/$RECYCLE.BIN", Some(NotCounted::InRecycleBin)),
+        ("Photos/Private/New", Some(NotCounted::Ignored)),
+        ("Photos/New.tmp", Some(NotCounted::Ignored)),
+    ] {
+        let disk = Disk::new(&[("Phone/a.jpg", "a"), ("Photos/Backup/b.jpg", "b")]);
+        let options = Options {
+            cleanup: vec![disk.path("Phone"), disk.path(backup)],
+            ..disk.options(&["*.tmp", "Private"])
+        };
+        let answer = |report: Report| {
+            let mut files = report.files.into_iter();
+            files.find(|f| f.path == disk.path("Phone/a.jpg")).unwrap()
+        };
+        let file = answer(check(&options, &Progress::default()).unwrap());
+        assert_eq!(file.status, Status::Missing);
+        let told = disk.copy(&[ToCopy {
+            from: file.path,
+            size: file.size,
+            modified: file.modified,
+            to: disk.path(to).join("a.jpg"),
+        }]);
+        let copy = disk.path(told[0].1.as_ref().unwrap());
+        let listed = Listed::new(&options.cleanup, &options.reference, &options.ignore);
+        assert_eq!(listed.why_not(&copy, true), expected, "{to}");
+        assert_eq!(listed.why_not(&disk.path(to), false), expected, "{to}");
+        let again = answer(check(&options, &Progress::default()).unwrap());
+        let is_found = matches!(again.status, Status::Safe(_));
+        assert_eq!(is_found, expected.is_none(), "{to}: {:?}", again.status);
     }
-    assert_eq!(refuses("Photos", false), None);
-    assert_eq!(refuses("Elsewhere/a.jpg", true), Some(Refusal::Outside));
-    assert_eq!(refuses("Photos 2/a.jpg", true), Some(Refusal::Outside));
-    let in_cleanup = refuses("Photos/Backup/New/a.jpg", true);
-    assert_eq!(in_cleanup, Some(Refusal::InCleanup));
-    for name in ["Photos/.trashed-1799020800-a.jpg", "Photos/#recycle/a.jpg"] {
-        assert_eq!(refuses(name, true), Some(Refusal::InRecycleBin), "{name}");
-    }
-    for name in ["Photos/a.tmp", "Photos/Private/a.jpg"] {
-        assert_eq!(refuses(name, true), Some(Refusal::Ignored), "{name}");
-    }
-
-    // The copy itself follows the same rules, and makes no folder.
-    let file = |to: &str| {
-        let from = disk.path("Elsewhere/c.jpg");
-        let metadata = fs::metadata(&from).unwrap();
-        ToCopy {
-            from,
-            size: metadata.len(),
-            modified: metadata.modified().ok(),
-            to: disk.path(to),
-        }
-    };
-    let files = ["Photos/Private/c.jpg", "Nowhere/c.jpg", "Photos/New/c.jpg"].map(file);
-    let told = disk.copy(&files, &listed);
-    assert!(told[0].1.is_err() && told[1].1.is_err() && told[2].1.is_ok());
-    assert!(!disk.path("Photos/Private").exists() && !disk.path("Nowhere").exists());
 }
 
 /// What the check would answer, without doing it again.
-fn learned(disk: &Disk, mut report: Report, files: &[(usize, ToCopy)]) -> Report {
+fn learned(mut report: Report, files: &[(usize, ToCopy)]) -> Report {
     let to_copy: Vec<ToCopy> = files.iter().map(|(_, file)| file.clone()).collect();
     let mut copies = Vec::new();
     let progress = CopyProgress::default();
-    copy(&to_copy, &disk.listed(&[]), &progress, |i, result| {
+    copy(&to_copy, &progress, |i, result| {
         copies.push((files[i].0, result.unwrap()));
     });
     let news = report.copied(&copies);
@@ -375,7 +371,7 @@ fn the_answers_after_a_copy_are_those_of_a_new_check() {
             names.contains(&name.strip_prefix("Phone/").unwrap())
         });
         assert_eq!(missing.len(), names.len());
-        let learned = learned(&disk, report, &missing);
+        let learned = learned(report, &missing);
         let again = disk.check(&[]);
         assert_eq!(learned.totals(), again.totals(), "{names:?}");
         assert_eq!(sets(&learned), sets(&again), "{names:?}");
@@ -393,6 +389,44 @@ fn the_answers_after_a_copy_are_those_of_a_new_check() {
             };
             assert_eq!(places(&ours.status), places(&theirs.status), "{names:?}");
         }
+    }
+}
+
+#[test]
+fn a_folder_can_join_reference_with_the_copies() {
+    for (folder, count) in [("Elsewhere", 3), ("Phone/z", 3), ("Above", 2)] {
+        let disk = Disk::new(&[
+            ("Phone/a.jpg", "a"),
+            ("Phone/b.jpg", "b"),
+            ("Above/Photos/b.jpg", "b"),
+        ]);
+        let mut options = Options {
+            reference: vec![disk.path("Photos"), disk.path("Above/Photos")],
+            ..disk.options(&[])
+        };
+        let mut report = check(&options, &Progress::default()).unwrap();
+        let mut missing = disk.missing(&report);
+        assert_eq!(missing.len(), 1);
+        missing[0].1.to = disk.path(folder).join("a.jpg");
+        report.add_reference(&disk.path(folder));
+        let learned = learned(report, &missing);
+
+        options.reference.push(disk.path(folder));
+        // In Cleanup, it has to be ignored. The app does it.
+        options.ignore = vec![Rule::path(&disk.path("Phone/z"))];
+        let again = check(&options, &Progress::default()).unwrap();
+        assert_eq!(learned.reference.len(), count, "{folder}");
+        assert_eq!(learned.totals().missing, 0);
+        assert_eq!(again.totals().missing, 0);
+        assert_eq!(sets(&learned), sets(&again), "{folder}");
+        for (path, totals) in learned.reference.iter().zip(&learned.reference_totals) {
+            let place = again.reference.iter().position(|r| r == path).unwrap();
+            assert_eq!(*totals, again.reference_totals[place], "{folder}");
+        }
+        assert_eq!(learned.reference_folders, again.reference_folders);
+        // Deleting the whole Cleanup folder by hand would delete the copies.
+        let inside = usize::from(folder == "Phone/z");
+        assert_eq!(learned.reference_in_cleanup().count(), inside);
     }
 }
 
@@ -419,7 +453,7 @@ fn a_file_that_only_looks_like_a_copied_one_stays_missing() {
     let report = known.unwrap();
     assert_eq!(report.twins.len(), 1);
     let copied = &disk.missing(&report)[..1];
-    let report = learned(&disk, report, copied);
+    let report = learned(report, copied);
     assert!(matches!(report.files[0].status, Status::Safe(_)));
     assert_eq!(report.files[1].status, Status::Missing);
     assert!(!report.twins[0][0].is_sure);
@@ -439,19 +473,22 @@ mod on_linux {
     use super::*;
 
     #[test]
-    fn a_link_does_not_lead_the_copy_elsewhere() {
+    fn a_link_leads_the_copy_elsewhere_and_this_is_said() {
         let disk = Disk::new(&[("Phone/a.jpg", "a"), ("Phone/link.jpg", "b")]);
         fs::create_dir(disk.path("Elsewhere")).unwrap();
         let report = disk.check(&[]);
         symlink(disk.path("Elsewhere"), disk.path("Photos/To sort")).unwrap();
         let told = disk.copy_missing(&report);
-        assert!(told.iter().all(|(_, result)| result.is_err()));
-        assert!(disk.list("Elsewhere").is_empty());
+        assert_eq!(told[0].1, Ok("Elsewhere/a.jpg".into()));
+        let listed = Listed::new(&report.cleanup, &report.reference, &[]);
+        let why = listed.why_not(&disk.path("Elsewhere/a.jpg"), true);
+        assert_eq!(why, Some(NotCounted::Outside));
+        assert_eq!(disk.check(&[]).totals().missing, 2);
 
         // A file replaced by a link since the check is not followed.
         fs::remove_file(disk.path("Photos/To sort")).unwrap();
-        fs::rename(disk.path("Phone/link.jpg"), disk.path("Elsewhere/link.jpg")).unwrap();
-        symlink(disk.path("Elsewhere/link.jpg"), disk.path("Phone/link.jpg")).unwrap();
+        fs::rename(disk.path("Phone/link.jpg"), disk.path("Elsewhere/b.jpg")).unwrap();
+        symlink(disk.path("Elsewhere/b.jpg"), disk.path("Phone/link.jpg")).unwrap();
         let told = disk.copy_missing(&report);
         assert!(told[0].1.is_ok() && told[1].1.is_err());
     }
@@ -516,9 +553,8 @@ mod on_windows {
         let files = disk.missing(&report).into_iter();
         let files: Vec<ToCopy> = files.map(|(_, file)| file).collect();
         assert_eq!(files.len(), report.files.len());
-        let listed = Listed::new(&report.cleanup, &report.reference, &[]);
         let mut told = Vec::new();
-        copy(&files, &listed, &CopyProgress::default(), |_, result| {
+        copy(&files, &CopyProgress::default(), |_, result| {
             told.push(result);
         });
         (told, check(&options, &Progress::default()).unwrap())
@@ -579,9 +615,8 @@ mod on_windows {
                     to: to(file.path.file_name().unwrap().to_str().unwrap()),
                 })
                 .collect();
-            let listed = Listed::new(&report.cleanup, &report.reference, &[]);
             let mut told = Vec::new();
-            copy(&files, &listed, &CopyProgress::default(), |_, result| {
+            copy(&files, &CopyProgress::default(), |_, result| {
                 told.push(result);
             });
             assert_eq!(told[0], Ok(to("a.jpg")), "{format}");
@@ -594,5 +629,5 @@ mod on_windows {
 #[test]
 fn a_copy_of_nothing() {
     let disk = Disk::new(&[]);
-    assert!(is_ok(&disk.copy(&[], &disk.listed(&[]))));
+    assert!(is_ok(&disk.copy(&[])));
 }
