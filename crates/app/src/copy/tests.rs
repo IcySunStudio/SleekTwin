@@ -1,15 +1,18 @@
 use std::fs;
+use std::path::Path;
 
-use super::{Destination, folder_names, listed, plan};
+use sleektwin_core::NotCounted;
+
+use super::{Destination, folder_names, plan};
 use crate::results::Results;
 use crate::session::{How, Place, Session, Side};
-use crate::views::copy::summary;
+use crate::views::copy::{summary, what_next};
 
 use super::Done;
 
 #[test]
 fn each_cleanup_folder_has_its_own_name() {
-    let names = |folders: &[&str]| {
+    let names_in = |to: &str, folders: &[&str]| {
         let mut session = Session::default();
         for folder in folders {
             let place = Place {
@@ -19,10 +22,14 @@ fn each_cleanup_folder_has_its_own_name() {
             };
             session.add(Side::Cleanup, place, How::Button);
         }
-        folder_names(&session)
+        folder_names(&session, Path::new(to))
     };
+    let names = |folders: &[&str]| names_in("/photos", folders);
     let names_of_three = names(&["/backup/2025/Phone", "/backup/2026/phone", "/other/Tablet"]);
     assert_eq!(names_of_three, ["Phone", "phone (2)", "Tablet"]);
+    // Next to the Cleanup folder: the copies do not go in it.
+    assert_eq!(names_in("/backup", &["/backup/Phone"]), ["Phone (2)"]);
+    assert_eq!(names_in("/", &["/backup"]), ["backup (2)"]);
     // A whole drive.
     assert_eq!(names(&["/"]), ["Cleanup"]);
     #[cfg(windows)]
@@ -43,20 +50,17 @@ fn session(folder: &tempfile::TempDir) -> Session {
 }
 
 #[test]
-fn the_last_folder_is_proposed_while_it_makes_sense() {
+fn the_last_folder_is_proposed_while_a_scan_looks_there() {
     let disk = tempfile::tempdir().unwrap();
     let root = disk.path().canonicalize().unwrap();
     let session = session(&disk);
-    let listed = listed(&session);
     let first = |last: Option<&str>| {
         let last = last.map(|name| root.join(name));
-        let folder = Destination::first(&session, last.as_deref(), &listed).unwrap();
-        assert_eq!(folder.problem, None);
-        let inside = folder.path.strip_prefix(&root).unwrap().to_path_buf();
-        (
-            inside.display().to_string().replace('\\', "/"),
-            folder.is_new,
-        )
+        let folder = Destination::first(&session, last.as_deref()).unwrap();
+        assert_eq!((folder.why_not, folder.add), (None, None));
+        let inside = folder.place.real.strip_prefix(&root).unwrap();
+        let inside = inside.display().to_string().replace('\\', "/");
+        (inside, folder.is_new)
     };
     let usual = ("Photos/To sort".to_string(), true);
     assert_eq!(first(None), usual);
@@ -64,34 +68,34 @@ fn the_last_folder_is_proposed_while_it_makes_sense() {
     assert_eq!(first(Some("Photos/New")), ("Photos/New".into(), true));
     fs::create_dir(root.join("Photos/New")).unwrap();
     assert_eq!(first(Some("Photos/New")), ("Photos/New".into(), false));
-    // From another Reference folder, that is not there any more.
+    // A USB stick for a friend, or another Reference folder of last month.
     assert_eq!(first(Some("Other")), usual);
     assert_eq!(first(Some("Other/Deep/Folder")), usual);
     assert_eq!(first(Some("Phone")), usual);
 }
 
 #[test]
-fn why_a_folder_is_refused() {
+fn a_folder_can_join_reference_when_it_makes_the_copies_count() {
     let disk = tempfile::tempdir().unwrap();
     let root = disk.path().canonicalize().unwrap();
     let mut session = session(&disk);
-    session.ignore(
-        Side::Reference,
-        0,
-        &root.join("Photos").join("Private"),
-        false,
-    );
-    let listed = listed(&session);
-    let problem = |name: &str| Destination::new(root.join(name), &listed).problem;
-    assert_eq!(problem("Photos"), None);
-    for (name, why) in [
-        ("Other", "This folder is not in Reference"),
-        ("Phone/Camera", "This folder is not in Reference"),
-        ("Photos/$RECYCLE.BIN", "This folder is in a recycle bin"),
-        ("Photos/Private/a", "This folder is ignored"),
+    let private = root.join("Photos").join("Private");
+    session.ignore(Side::Reference, 0, &private, false);
+    let (yes, no) = (Some(true), None);
+    for (name, why_not, add) in [
+        ("Photos", None, no),
+        ("Other", Some(NotCounted::Outside), yes),
+        ("Phone/Camera", Some(NotCounted::InCleanup), yes),
+        // It is what the user wants to empty.
+        ("Phone", Some(NotCounted::InCleanup), no),
+        ("Photos/$RECYCLE.BIN", Some(NotCounted::InRecycleBin), no),
+        ("Other/$RECYCLE.BIN/a", Some(NotCounted::InRecycleBin), no),
+        ("Photos/Private/a", Some(NotCounted::Ignored), no),
     ] {
-        let expected = format!("{why}, so the copies would not count.");
-        assert_eq!(problem(name), Some(expected), "{name}");
+        fs::create_dir_all(root.join(name)).unwrap();
+        let place = Place::find(&root.join(name)).unwrap();
+        let folder = Destination::new(&session, place);
+        assert_eq!((folder.why_not, folder.add), (why_not, add), "{name}");
     }
 }
 
@@ -111,24 +115,23 @@ fn results(session: &Session) -> Results {
 }
 
 #[test]
-fn a_file_whose_copy_would_not_count_is_left_out() {
+fn everything_missing_keeps_its_folders() {
     let disk = tempfile::tempdir().unwrap();
     let session = session(&disk);
     let phone = session.folders(Side::Cleanup)[0].real.clone();
-    let photos = session.folders(Side::Reference)[0].real.clone();
     for name in ["a.jpg", "Camera/.trashed-1799020800-b.jpg"] {
         fs::create_dir_all(phone.join(name).parent().unwrap()).unwrap();
         fs::write(phone.join(name), name).unwrap();
     }
     let results = results(&session);
-    let to_sort = photos.join("To sort");
-    let (files, left_out) = plan(&results, &session, None, &to_sort, &listed(&session));
-    let to: Vec<_> = files.iter().map(|(_, file)| file.to.clone()).collect();
-    assert_eq!(to, [to_sort.join("Phone").join("a.jpg")]);
-    assert_eq!(left_out, 1);
-    // Not when nothing at all can be copied there: the window says that instead.
-    let (files, left_out) = plan(&results, &session, None, &phone, &listed(&session));
-    assert_eq!((files.len(), left_out), (2, 0));
+    let to_sort = session.folders(Side::Reference)[0].real.join("To sort");
+    let files = plan(&results, &session, None, &to_sort);
+    let to = |name: &str| to_sort.join("Phone").join(name);
+    let mut places: Vec<_> = files.iter().map(|(_, file)| file.to.clone()).collect();
+    places.sort();
+    let mut expected = [to("a.jpg"), to("Camera").join(".trashed-1799020800-b.jpg")];
+    expected.sort();
+    assert_eq!(places, expected);
 }
 
 #[test]
@@ -137,9 +140,9 @@ fn what_the_window_says_at_the_end() {
     let say = |count, copied, failures, is_stopped| {
         let done = Done {
             copied,
-            first: None,
             failed: failed(failures),
             is_stopped,
+            ..Done::default()
         };
         let (title, note) = summary(count, &done);
         format!("{title}. {note}")
@@ -147,15 +150,15 @@ fn what_the_window_says_at_the_end() {
     for (said, expected) in [
         (
             say(1, 1, 0, false),
-            "✓ 1 file copied to Reference. The copy is identical to its original.",
+            "✓ 1 file copied. The copy is identical to its original.",
         ),
         (
             say(1200, 1200, 0, false),
-            "✓ 1,200 files copied to Reference. Each copy is identical to its original.",
+            "✓ 1,200 files copied. Each copy is identical to its original.",
         ),
         (
             say(12, 11, 1, false),
-            "11 of 12 files copied to Reference. The other one is still missing.",
+            "11 of 12 files copied. The other one is still missing.",
         ),
         (
             say(12, 5, 0, true),
@@ -168,6 +171,58 @@ fn what_the_window_says_at_the_end() {
         (
             say(1, 0, 1, false),
             "Nothing was copied. This file is still missing.",
+        ),
+    ] {
+        assert_eq!(said, expected);
+    }
+}
+
+#[test]
+fn what_the_window_says_of_the_next_scan() {
+    let say = |copied, not_counted, is_whole_folder, is_added, why_not| {
+        let done = Done {
+            copied,
+            not_counted,
+            is_whole_folder,
+            is_added,
+            why_not,
+            ..Done::default()
+        };
+        what_next(&done).join(" ")
+    };
+    let outside = Some(NotCounted::Outside);
+    let bin = Some(NotCounted::InRecycleBin);
+    for (said, expected) in [
+        (
+            say(1, 0, false, false, None),
+            "You can move it anywhere in Reference: the next scan finds it by content.",
+        ),
+        (
+            say(2, 0, false, true, None),
+            "This folder is now in Reference. You can move them anywhere in Reference: the next \
+             scan finds them by content.",
+        ),
+        (
+            say(1, 1, true, false, outside),
+            "It still shows as Missing, because this folder is not in Reference.",
+        ),
+        (
+            say(12, 12, true, false, outside),
+            "They still show as Missing, because this folder is not in Reference.",
+        ),
+        (
+            say(1, 1, false, false, bin),
+            "It still shows as Missing, because it is in a recycle bin.",
+        ),
+        (
+            say(12, 1, false, false, bin),
+            "1 of them still shows as Missing, because it is in a recycle bin. You can move them \
+             anywhere in Reference: the next scan finds them by content.",
+        ),
+        (
+            say(12, 3, false, false, Some(NotCounted::Ignored)),
+            "3 of them still show as Missing, because they are ignored. You can move them \
+             anywhere in Reference: the next scan finds them by content.",
         ),
     ] {
         assert_eq!(said, expected);

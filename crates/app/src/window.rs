@@ -1299,7 +1299,7 @@ impl MainWindow {
 
     // The rest.
 
-    fn show_toast(
+    pub fn show_toast(
         &mut self,
         text: impl Into<SharedString>,
         offer: Offer,
