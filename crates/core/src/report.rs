@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::{AddAssign, SubAssign};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -58,6 +58,14 @@ pub struct Copies {
 }
 
 impl Copies {
+    fn only(copy: &Path) -> Copies {
+        Copies {
+            all: Arc::new([copy.to_path_buf()]),
+            closest: 0,
+            itself: Vec::new(),
+        }
+    }
+
     /// The copy with the path that looks most like the one of the file.
     pub fn closest(&self) -> &Path {
         &self.all[self.closest]
@@ -254,6 +262,96 @@ impl Report {
             News::Twins(from, sets) => {
                 let to = self.twins.len().min(from + sets.len());
                 self.twins.splice(from..to, sets);
+            }
+        }
+    }
+
+    /// What changes in the answers once these files were copied to Reference. Each one is a file of the
+    /// report, and its copy.
+    pub fn copied(&self, copies: &[(usize, PathBuf)]) -> Vec<News> {
+        let places: HashMap<usize, &PathBuf> = copies.iter().map(|(f, copy)| (*f, copy)).collect();
+        let mut news = Vec::new();
+        let mut answers = Vec::new();
+        let mut in_sets = HashSet::new();
+        for (group, sets) in self.twins.iter().enumerate() {
+            let has_new = |set: &Twins| set.cleanup.iter().any(|file| places.contains_key(file));
+            if !sets.iter().any(has_new) {
+                continue;
+            }
+            let mut sets = sets.clone();
+            for set in sets.iter_mut().filter(|set| has_new(set)) {
+                for file in &set.cleanup {
+                    if let Some(copy) = places.get(file) {
+                        in_sets.insert(*file);
+                        set.reference.push(self.twin_of(*file, copy));
+                    }
+                }
+                set.reference.sort_by(|a, b| a.path.cmp(&b.path));
+                let all: Arc<[PathBuf]> = set.reference.iter().map(|t| t.path.clone()).collect();
+                for &file in &set.cleanup {
+                    let copy = places.get(&file);
+                    // The others have the same content only if they were read in full.
+                    let is_missing = self.files[file].status == Status::Missing;
+                    if set.is_sure && (copy.is_some() || is_missing) {
+                        let closest = all.iter().position(|path| Some(&path) == copy);
+                        let copies = Copies {
+                            all: all.clone(),
+                            closest: closest.unwrap_or(0),
+                            itself: Vec::new(),
+                        };
+                        answers.push((file, Status::Safe(copies)));
+                    } else if let Some(copy) = copy {
+                        answers.push((file, Status::Safe(Copies::only(copy))));
+                    }
+                }
+            }
+            news.push(News::Twins(group, vec![sets]));
+        }
+        let mut alone = Vec::new();
+        for (file, copy) in copies.iter().filter(|(file, _)| !in_sets.contains(file)) {
+            answers.push((*file, Status::Safe(Copies::only(copy))));
+            alone.push(vec![Twins {
+                size: self.files[*file].size,
+                cleanup: vec![*file],
+                reference: vec![self.twin_of(*file, copy)],
+                is_sure: true,
+            }]);
+        }
+        if !alone.is_empty() {
+            news.push(News::Twins(self.twins.len(), alone));
+        }
+        news.push(News::Files(answers));
+        news
+    }
+
+    fn twin_of(&self, file: usize, copy: &Path) -> Twin {
+        let around = copy.ancestors().skip(1);
+        let mut inside = around.take_while(|folder| !self.reference.iter().any(|r| r == folder));
+        let is_hidden = |folder: &Path| {
+            folder
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with('.'))
+        };
+        Twin {
+            path: copy.to_path_buf(),
+            modified: self.files[file].modified,
+            in_hidden: inside.any(is_hidden),
+        }
+    }
+
+    /// Counts these new copies in the folders of Reference.
+    pub fn count_copies(&mut self, copies: &[(usize, PathBuf)]) {
+        for (file, copy) in copies {
+            if let Some(folder) = copy.parent() {
+                *self
+                    .reference_folders
+                    .entry(folder.to_path_buf())
+                    .or_default() += 1;
+            }
+            let chosen = self.reference.iter().position(|r| copy.starts_with(r));
+            if let Some(totals) = chosen.and_then(|i| self.reference_totals.get_mut(i)) {
+                totals.0 += 1;
+                totals.1 += self.files[*file].size;
             }
         }
     }
