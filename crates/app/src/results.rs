@@ -377,6 +377,18 @@ impl Results {
         self.files_of(item).filter(is_missing).collect()
     }
 
+    /// What to say of a missing file. Not that it is the only copy: there may be others elsewhere.
+    pub fn missing_note(&self, file: usize) -> String {
+        match self.duplicates.others_in_cleanup(file, self.ground()) {
+            0 => "Not in Reference.".into(),
+            1 => "Not in Reference. 1 other copy in Cleanup.".into(),
+            n => {
+                let others = number(n as u64);
+                format!("Not in Reference. {others} other copies in Cleanup.")
+            }
+        }
+    }
+
     /// The files that could not be read.
     pub fn unreadable(&self, item: Option<Item>) -> usize {
         let is_unreadable = |file: &usize| {
