@@ -1,5 +1,6 @@
 //! What the main window looks like.
 
+mod bar;
 mod details;
 pub mod duplicates;
 mod folders;
@@ -17,7 +18,7 @@ use crate::colors::{Colors, START_OVER};
 use crate::panels::Panel;
 use crate::results::Results;
 use crate::session::Side;
-use crate::window::{MainWindow, Mode, Toast};
+use crate::window::{MainWindow, Mode, Offer, Toast};
 
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -438,12 +439,35 @@ fn steps(question: &'static str, steps: [Step; 3], colors: &Colors) -> AnyElemen
 }
 
 fn toast(toast: &Toast, colors: &Colors, cx: &mut Context<MainWindow>) -> impl IntoElement {
+    let link = |id: &'static str, label: &'static str| {
+        div()
+            .id(id)
+            .test_support()
+            .flex_shrink_0()
+            .cursor_pointer()
+            .font_weight(FontWeight::SEMIBOLD)
+            .underline()
+            .child(label)
+    };
+    let offer = match &toast.offer {
+        Offer::Nothing => None,
+        Offer::Undo => {
+            let undo = link("undo", "Undo");
+            Some(undo.on_click(cx.listener(|this, _, _, cx| this.undo(cx))))
+        }
+        Offer::Show(path) => {
+            let (path, show) = (path.clone(), link("show-saved", "Show in folder"));
+            Some(show.on_click(cx.listener(move |this, _, _, cx| {
+                this.show_in_folder(&path, cx);
+            })))
+        }
+    };
     div()
         .id("toast")
         .test_support()
         .absolute()
         .left(px(16.))
-        .bottom(px(44.))
+        .bottom(px(62.))
         .max_w(px(640.))
         .px(px(14.))
         .py(px(9.))
@@ -455,19 +479,7 @@ fn toast(toast: &Toast, colors: &Colors, cx: &mut Context<MainWindow>) -> impl I
         .shadow_lg()
         .occlude()
         .child(div().min_w_0().child(toast.text.clone()))
-        .when(toast.can_undo, |this| {
-            this.child(
-                div()
-                    .id("undo")
-                    .test_support()
-                    .flex_shrink_0()
-                    .cursor_pointer()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .underline()
-                    .child("Undo")
-                    .on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
-            )
-        })
+        .children(offer)
 }
 
 fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
