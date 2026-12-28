@@ -1,5 +1,7 @@
 //! Copying the missing files to Reference.
 
+use std::collections::BTreeMap;
+
 use super::*;
 use crate::copy::{Done, Step};
 
@@ -13,11 +15,8 @@ impl App<'_> {
         })
     }
 
-    fn copy_folder(&mut self) -> (PathBuf, Option<String>) {
-        self.read(|w| {
-            let folder = &w.copying.as_ref().unwrap().folder;
-            (folder.path.clone(), folder.problem.clone())
-        })
+    fn copy_folder(&mut self) -> PathBuf {
+        self.read(|w| w.copying.as_ref().unwrap().folder.place.real.clone())
     }
 
     fn copy_done<R>(&mut self, read: impl FnOnce(&Done) -> R) -> R {
@@ -60,10 +59,7 @@ fn everything_missing_is_copied(cx: &mut TestAppContext) {
         app.listed_to_copy(),
         ["Phone/Camera/a.jpg", "Phone/Camera/b.jpg"]
     );
-    assert_eq!(
-        app.copy_folder(),
-        (app.path("Photos").join("To sort"), None)
-    );
+    assert_eq!(app.copy_folder(), app.path("Photos").join("To sort"));
     // Nothing happens before the user agrees.
     assert!(!app.exists("Photos/To sort"));
     app.click("start-copy");
@@ -132,28 +128,152 @@ fn another_folder_is_remembered(cx: &mut TestAppContext) {
     app.click("copy-missing");
     app.click("change-copy-folder");
     app.choose(None);
-    assert_eq!(
-        app.copy_folder(),
-        (app.path("Photos").join("To sort"), None)
-    );
+    assert_eq!(app.copy_folder(), app.path("Photos").join("To sort"));
 
     app.click("change-copy-folder");
+    app.choose(Some("Photos/2026"));
+    assert!(!app.shows("copy-warning") && !app.shows("add-copy-folder"));
+    app.press("escape");
+    app.click("copy-missing");
+    assert_eq!(app.copy_folder(), app.path("Photos/2026"));
+    app.click("start-copy");
+    assert!(app.exists("Photos/2026/Phone/Camera/b.jpg"));
+}
+
+#[gpui_kit::test]
+fn a_folder_can_join_reference(cx: &mut TestAppContext) {
+    let mut app = App::with_results(cx);
+    fs::create_dir(app.path("Drive")).unwrap();
+    app.click("copy-missing");
+    app.click("change-copy-folder");
+    app.choose(Some("Drive"));
+    assert!(app.shows("add-copy-folder"));
+    app.click("start-copy");
+    assert!(app.copy_done(|done| done.is_added && done.not_counted == 0));
+    assert!(app.exists("Drive/Phone/Camera/a.jpg"));
+    app.click("close-copy");
+    // Without a new scan.
+    assert_eq!(app.headline().unwrap(), "Everything is in Reference");
+    let names: Vec<String> = app
+        .folders(Side::Reference)
+        .into_iter()
+        .map(|f| f.0)
+        .collect();
+    assert_eq!(names, ["Photos", "Drive"]);
+    let numbers = |app: &mut App| {
+        app.read(|w| {
+            let report = w.results.as_ref().unwrap().report();
+            let folders = report.reference.iter().cloned();
+            folders
+                .zip(report.reference_totals.clone())
+                .collect::<BTreeMap<_, _>>()
+        })
+    };
+    let before = numbers(&mut app);
+    assert_eq!(before[&app.path("Drive")].0, 2);
+    app.click("scan");
+    assert_eq!(app.headline().unwrap(), "Everything is in Reference");
+    assert_eq!(before, numbers(&mut app));
+}
+
+#[gpui_kit::test]
+fn a_folder_with_files_is_not_scanned_yet(cx: &mut TestAppContext) {
+    let mut app = App::with_results(cx);
+    fs::create_dir(app.path("Drive")).unwrap();
+    fs::write(app.path("Drive/other.jpg"), "other").unwrap();
+    app.click("copy-missing");
+    app.click("change-copy-folder");
+    app.choose(Some("Drive"));
+    app.click("start-copy");
+    app.click("close-copy");
+    let drive = app.path("Drive");
+    let is_not_scanned =
+        |app: &mut App| app.read(|w| w.results.as_ref().unwrap().is_not_scanned(&drive));
+    assert!(is_not_scanned(&mut app));
+    app.click("scan");
+    assert!(!is_not_scanned(&mut app));
+
+    // Undoing removes the folder, and the answers that need it.
+    app.press("ctrl-z");
+    assert_eq!(app.folders(Side::Reference).len(), 1);
+    assert!(app.read(|w| w.results.is_none()));
+}
+
+/// For example a USB stick for a friend.
+#[gpui_kit::test]
+fn a_copy_elsewhere_does_not_make_a_file_safe(cx: &mut TestAppContext) {
+    let mut app = App::with_results(cx);
+    fs::create_dir(app.path("Stick")).unwrap();
+    app.click("copy-missing");
+    app.click("change-copy-folder");
+    app.choose(Some("Stick"));
+    app.click("add-copy-folder");
+    app.click("start-copy");
+    let (copied, not_counted) = app.copy_done(|done| (done.copied, done.not_counted));
+    assert_eq!((copied, not_counted), (2, 2));
+    assert!(app.exists("Stick/Phone/Camera/a.jpg"));
+    app.click("close-copy");
+    assert_eq!(app.headline().unwrap(), "2 files are not in Reference");
+    assert_eq!(app.folders(Side::Reference).len(), 1);
+    // The next copy is for Reference again.
+    app.click("copy-missing");
+    assert_eq!(app.copy_folder(), app.path("Photos").join("To sort"));
+}
+
+/// The user could then delete the whole Cleanup folder, and the copies with it.
+#[gpui_kit::test]
+fn copies_inside_cleanup_have_to_be_kept(cx: &mut TestAppContext) {
+    let mut app = App::with_results(cx);
+    fs::create_dir(app.path("Phone/Sorted")).unwrap();
+    app.click("copy-missing");
+    app.click("change-copy-folder");
+    app.choose(Some("Phone/Sorted"));
+    app.click("add-copy-folder");
+    app.click("start-copy");
+    app.click("close-copy");
+    assert_eq!(app.headline().unwrap(), "2 files are not in Reference");
+
+    app.click("copy-missing");
+    app.click("change-copy-folder");
+    app.choose(Some("Phone/Sorted"));
+    app.click("start-copy");
+    app.click("close-copy");
+    assert_eq!(app.answer("Phone"), "✓ Safe, keep Sorted");
+    app.click("scan");
+    assert_eq!(app.answer("Phone"), "✓ Safe, keep Sorted");
+}
+
+#[gpui_kit::test]
+fn a_copy_that_cannot_count_is_only_warned_about(cx: &mut TestAppContext) {
+    let mut app = App::with_results(cx);
+    app.click("copy-missing");
+    app.click("change-copy-folder");
     app.choose(Some("Phone"));
-    let (_, problem) = app.copy_folder();
-    assert!(problem.unwrap().contains("not in Reference"));
+    assert!(app.shows("copy-warning") && !app.shows("add-copy-folder"));
+    app.click("start-copy");
+    assert_eq!(
+        app.copy_done(|done| (done.copied, done.not_counted)),
+        (2, 2)
+    );
+    app.click("close-copy");
+    assert_eq!(app.headline().unwrap(), "2 files are not in Reference");
+}
+
+#[gpui_kit::test]
+fn there_must_be_enough_room(cx: &mut TestAppContext) {
+    let mut app = App::with_results(cx);
+    app.click("copy-missing");
+    let window = app.window.clone();
+    window.update(app.cx, |this, cx| {
+        this.copying.as_mut().unwrap().folder.free = Some(3);
+        cx.notify();
+    });
+    app.cx.run_until_parked();
     assert!(app.shows("copy-problem"));
     app.click("start-copy");
     app.press("enter");
     assert!(app.read(|w| matches!(w.copying.as_ref().unwrap().step, Step::Ask)));
-
-    app.click("change-copy-folder");
-    app.choose(Some("Photos/2026"));
-    assert!(!app.shows("copy-problem"));
-    app.press("escape");
-    app.click("copy-missing");
-    assert_eq!(app.copy_folder(), (app.path("Photos/2026"), None));
-    app.click("start-copy");
-    assert!(app.exists("Photos/2026/Phone/Camera/b.jpg"));
+    assert!(!app.exists("Photos/To sort"));
 }
 
 #[gpui_kit::test]

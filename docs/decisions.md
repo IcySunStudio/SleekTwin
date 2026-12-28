@@ -154,11 +154,20 @@ nothing, but frees no space. Known limit: Duplicates counts it as space to free.
 
 - `Copy 12 missing files…` copies everything that is missing, whatever the filter. The right-click menu and
   the details do the same for one file or one folder. What is not wanted is ignored first.
-- There is no checkbox for it: a ticked checkbox always means "to the Recycle Bin".
+- There is no checkbox for it in the list: there, a ticked checkbox always means "to the Recycle Bin".
 - The copies go to `To sort`, in the first Reference folder. They keep their folders:
-  `To sort\Phone\Camera\a.jpg`. The user can choose another folder, and the app remembers it.
-- The folder must be one where a scan looks. Outside Reference, in Cleanup, in a recycle bin or in an ignored
-  folder, a copy would not count, so it is refused. A link that leads out of Reference is refused too.
+  `To sort\Phone\Camera\a.jpg`. The user can choose another folder. The app proposes it again while it is in
+  Reference.
+- The user copies wherever they want, because a copy deletes nothing. What stays strict is the answer: a file
+  only becomes `Safe to delete` if the next scan will find its copy. Otherwise, it is copied and stays
+  `Missing`, and the window says why.
+- When the folder is not in Reference, a checkbox proposes to add it. It is ticked, because the copies are
+  usually made to delete the originals. The answers stay, without a new scan: one more folder in Reference can
+  only make more files safe. If this folder already had files, they are not compared until the next scan.
+- It is the same for a folder in Cleanup, which leaves Cleanup when it joins Reference.
+- In a recycle bin or in an ignored folder, there is only a warning, because a scan never looks there.
+- What counts is where the copies really are, after following the links.
+- The only thing that prevents a copy is a drive without enough space.
 - Nothing is ever replaced. If `a.jpg` already exists, the copy is `a (2).jpg`.
 - Each copy is read again from the drive, and only counts if it is identical. The original can then be deleted
   safely, without a new scan.
