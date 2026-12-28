@@ -720,8 +720,13 @@ impl MainWindow {
             self.selected = self.selected.and_then(find);
             self.selected_there = self.selected_there.and_then(find);
             self.all_copies_of = self.all_copies_of.and_then(find);
+            for undo in &mut self.undo {
+                undo.selected = undo.selected.and_then(find);
+            }
         } else {
             self.session = session;
+            // The files do not have the same places any more.
+            self.undo.iter_mut().for_each(|undo| undo.selected = None);
             self.view.opened.clear();
             self.opened.clear();
             self.duplicates.opened.clear();

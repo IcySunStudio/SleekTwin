@@ -216,3 +216,34 @@ fn a_long_list_of_rules_scrolls(cx: &mut TestAppContext) {
     let (last, button) = last_and_button(&mut app);
     assert!(last.bottom() < button.top());
 }
+
+/// The scan finds fewer files than the row that was selected before the change.
+#[gpui_kit::test]
+fn undo_after_a_scan_that_finds_fewer_files(cx: &mut TestAppContext) {
+    let mut app = App::with_results(cx);
+    app.click("edit-rules");
+    app.write("*.tmp");
+    app.press("enter");
+    app.press("escape");
+    app.click("scan");
+    app.click("as-list");
+    app.press("end");
+    assert_eq!(app.selected(), "d.jpg");
+    // This needs another scan.
+    app.click("edit-rules");
+    app.click(("remove-rule", 0_usize));
+    app.press("escape");
+    assert!(app.read(|w| w.results.is_none()));
+
+    for photo in ["a.jpg", "b.jpg", "c.jpg"] {
+        fs::remove_file(app.path("Phone/Camera").join(photo)).unwrap();
+    }
+    app.click("scan");
+    assert_eq!(app.rows(), ["d.jpg"]);
+    app.press("secondary-z");
+    assert_eq!(app.added(), ["*.tmp"]);
+    assert_eq!(
+        (app.rows(), app.selected()),
+        (vec!["d.jpg".into()], "d.jpg".into())
+    );
+}
