@@ -30,6 +30,7 @@ pub struct Colors {
     pub green: Hsla,
     pub green_ink: Hsla,
     pub green_soft: Hsla,
+    pub red: Hsla,
     pub red_ink: Hsla,
     pub red_soft: Hsla,
     pub gray_ink: Hsla,
@@ -62,6 +63,7 @@ impl Colors {
             green: pick(0x1B7F4B, 0x4FBF84),
             green_ink: pick(0x135C36, 0x8EDDB0),
             green_soft: pick(0xDDF3E6, 0x1B3A2A),
+            red: pick(0xA3201A, 0xC2352D),
             red_ink: pick(0x98201A, 0xF6ACA6),
             red_soft: pick(0xFBE3E1, 0x47211F),
             gray_ink: pick(0x3D4550, 0xC8CFD7),
@@ -132,6 +134,10 @@ pub fn apply(dark: Option<bool>, window: &mut Window, cx: &mut App) {
         theme.button_primary_foreground = colors.strong_ink;
         theme.button_primary_hover = colors.gray_ink;
         theme.button_primary_active = colors.gray_ink;
+        theme.button_danger = colors.red;
+        theme.button_danger_foreground = white();
+        theme.button_danger_hover = colors.red.opacity(0.85);
+        theme.button_danger_active = colors.red.opacity(0.85);
         theme.secondary = colors.card;
         theme.secondary_foreground = colors.ink;
         theme.secondary_hover = colors.line;
@@ -164,7 +170,10 @@ fn font(cx: &App) -> Option<SharedString> {
 pub struct Icons;
 
 // These are not used by the components.
-gpui_kit::assets::icon_assets!(MoreIcons, [Archive, Film, Image, Music, Pause, Play]);
+gpui_kit::assets::icon_assets!(
+    MoreIcons,
+    [Archive, Film, Image, Lock, Music, Pause, Play, Trash]
+);
 
 pub const FOLDER: &str = "app/folder.svg";
 pub const START_OVER: &str = "app/start-over.svg";
