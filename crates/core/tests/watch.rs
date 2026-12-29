@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use sleektwin_core::{Answer, Error, News, Options, Progress, Report, Status, check, watch};
+use sleektwin_core::{Answer, Doubt, Error, News, Options, Progress, Report, Status, check, watch};
 use tempfile::TempDir;
 
 /// Large enough to need a full reading after the start and the end.
@@ -181,7 +181,7 @@ fn a_copy_that_changes_or_goes_away_is_not_a_copy() {
     };
     assert_eq!(changed, &Status::Missing);
     assert!(
-        matches!(gone, Status::CantTell(why) if why.contains("gone.mp4")),
+        matches!(gone, Status::CantTell(Doubt::CouldBe(file)) if file.path.ends_with("gone.mp4")),
         "{gone:?}"
     );
 }

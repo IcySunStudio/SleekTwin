@@ -209,6 +209,9 @@ fn is_hidden(folder: &DirEntry) -> bool {
     folder.file_name().to_string_lossy().starts_with('.')
 }
 
+/// The reason given for a file that is not on this computer.
+pub const ONLY_ONLINE: &str = "only online, not downloaded";
+
 /// Reading such a file would download it.
 #[cfg(windows)]
 pub fn is_online_only(metadata: &Metadata) -> bool {
