@@ -6,12 +6,12 @@ use tempfile::TempDir;
 use super::*;
 use crate::session::{Always, How, Place};
 
-struct Disk(TempDir);
+pub struct Disk(TempDir);
 
 impl Disk {
     /// Each file is a path, with its content.
-    fn new(files: &[(&str, &str)]) -> Disk {
-        let disk = Disk(tempfile::tempdir().unwrap());
+    pub fn new(files: &[(&str, &str)]) -> Disk {
+        let disk = Disk(crate::test_folder());
         for (path, content) in files {
             let path = disk.path(path);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -20,12 +20,12 @@ impl Disk {
         disk
     }
 
-    fn path(&self, name: &str) -> PathBuf {
+    pub fn path(&self, name: &str) -> PathBuf {
         let root = self.0.path().canonicalize().unwrap();
         root.join(name.split('/').collect::<PathBuf>())
     }
 
-    fn session(&self, cleanup: &[&str], reference: &[&str]) -> Session {
+    pub fn session(&self, cleanup: &[&str], reference: &[&str]) -> Session {
         let mut session = Session::default();
         for (side, folders) in [(Side::Cleanup, cleanup), (Side::Reference, reference)] {
             for folder in folders {
@@ -37,7 +37,7 @@ impl Disk {
     }
 }
 
-fn run(session: &Session) -> Results {
+pub fn run(session: &Session) -> Results {
     let folders = |side| session.folders(side).iter().map(|f| f.real.clone());
     let options = Options {
         cleanup: folders(Side::Cleanup).collect(),
@@ -444,7 +444,7 @@ fn every_chosen_folder_has_a_row() {
     assert_eq!(show(&results, &View::default()), expected);
     assert_eq!(
         results.answer(find(&results, "Empty")),
-        (Tone::Quiet, "No files".into())
+        (Tone::Quiet, "Empty".into())
     );
     assert!(results.is_root(find(&results, "Empty")));
     assert_eq!(results.headline().0, "Everything is in Reference");

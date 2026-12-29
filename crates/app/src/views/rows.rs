@@ -13,7 +13,8 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use sleektwin_core::text::{number, several, size};
+use sleektwin_core::BIN;
+use sleektwin_core::text::{files, number, several, size};
 
 use super::button;
 use super::folders::{icon, small};
@@ -159,6 +160,13 @@ impl MainWindow {
         colors: &Colors,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let tick = self.tick_box(
+            "tick-all",
+            self.ticks.shown,
+            "Select everything that is safe to delete".into(),
+            |this, cx| this.tick_shown(cx),
+            cx,
+        );
         let title = |id: &'static str, label: &'static str, sort: Sort| {
             let on = self.view.sort == sort;
             // Names go up, from A to Z. The others start with the largest, the newest or the worst.
@@ -191,6 +199,7 @@ impl MainWindow {
             .border_color(colors.line)
             .child(cells(
                 with_date,
+                tick,
                 [
                     title("sort-name", "Cleanup", Sort::Name)
                         .pl(px(20.))
@@ -264,6 +273,8 @@ impl MainWindow {
         let path = results.path(item);
         let (tone, answer) = results.answer(item);
         let twin = results.twin(item, &self.session);
+        let ticked = results.ticked(item, false);
+        let label = format!("Select {}", name(path));
         let is_selected = self.selected == Some(item);
         let (id, note, bytes, modified) = match item {
             Item::Folder(folder) => {
@@ -276,6 +287,10 @@ impl MainWindow {
                 };
                 // The size of what was left out is not in the totals.
                 let bytes = (totals.files > 0).then_some(totals.bytes);
+                let note = match ticked.files {
+                    0 => note,
+                    n => format!("{} to the {BIN}", files(n)),
+                };
                 (("folder", folder), note, bytes, None)
             }
             Item::File(file) => {
@@ -289,6 +304,11 @@ impl MainWindow {
             _ => return None,
         };
         let is_hidden = name(path).starts_with('.');
+        // Something stays in the others.
+        let goes_whole = match item {
+            Item::Folder(folder) => ticked.files == results.folder(folder).totals.files,
+            _ => true,
+        };
         let arrow = match (item, is_open) {
             (Item::Folder(_), true) => Some(IconName::ChevronDown),
             (Item::Folder(_), false) => Some(IconName::ChevronRight),
@@ -333,14 +353,28 @@ impl MainWindow {
                         _ => file_icon(path, colors).into_any_element(),
                     }),
             )
-            .child(two_lines(
-                prefix,
-                name(path),
-                String::new(),
-                note,
-                String::new(),
-                colors,
-            ));
+            .child(match ticked.files {
+                0 => two_lines(
+                    prefix,
+                    name(path),
+                    String::new(),
+                    note,
+                    String::new(),
+                    colors,
+                )
+                .into_any_element(),
+                _ => {
+                    // The one of a file says where it is.
+                    let is_folder = matches!(item, Item::Folder(_));
+                    let color = if is_folder {
+                        colors.red_ink
+                    } else {
+                        colors.muted
+                    };
+                    leaving(prefix, name(path), goes_whole, (note, color), colors)
+                        .into_any_element()
+                }
+            });
         let sign = div()
             .text_size(px(16.))
             .text_center()
@@ -375,6 +409,17 @@ impl MainWindow {
             }
         };
         let pill = div().flex().child(pill(answer, tone, colors));
+        let tick_id = SharedString::from(format!("tick-{}-{}", id.0, id.1));
+        let tick = self.tick_box(
+            tick_id,
+            ticked,
+            label,
+            move |this, cx| {
+                this.selected = Some(item);
+                this.tick(item, false, cx);
+            },
+            cx,
+        );
         let window = cx.entity();
         Some(
             div()
@@ -401,6 +446,7 @@ impl MainWindow {
                 }))
                 .child(cells(
                     with_date,
+                    tick,
                     [
                         name_cell.into_any_element(),
                         div()
@@ -538,7 +584,7 @@ pub fn entry(
 }
 
 /// The columns, for the titles and for the rows.
-fn cells(with_date: bool, cells: [AnyElement; 6]) -> impl IntoElement {
+fn cells(with_date: bool, tick: AnyElement, cells: [AnyElement; 6]) -> impl IntoElement {
     let [name, size, date, sign, twin, status] = cells;
     let fixed = |width: f32| div().w(px(width)).flex_shrink_0();
     // The two sides share what is left, with more for Cleanup.
@@ -553,6 +599,7 @@ fn cells(with_date: bool, cells: [AnyElement; 6]) -> impl IntoElement {
         .flex()
         .items_center()
         .gap(px(10.))
+        .child(tick)
         .child(shared(220., 2.).child(name))
         .child(fixed(66.).flex().justify_end().child(size))
         .when(with_date, |this| this.child(fixed(80.).child(date)))
@@ -624,6 +671,42 @@ fn two_lines(
                     .truncate()
                     .child(StyledText::new(second).with_highlights([(marked, orange)])),
             )
+        })
+}
+
+/// The same for what goes to the Recycle Bin. The name is only struck through when nothing stays.
+fn leaving(
+    before: String,
+    name: String,
+    is_whole: bool,
+    (note, color): (String, Hsla),
+    colors: &Colors,
+) -> impl IntoElement {
+    div()
+        .flex_1()
+        .min_w_0()
+        .child(
+            div()
+                .flex()
+                .child(
+                    div()
+                        .min_w_0()
+                        .text_color(colors.muted)
+                        .truncate()
+                        .child(before),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .max_w_full()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .truncate()
+                        .when(is_whole, |this| this.line_through())
+                        .child(name),
+                ),
+        )
+        .when(!note.is_empty(), |this| {
+            this.child(small(colors).text_color(color).truncate().child(note))
         })
 }
 
