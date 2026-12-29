@@ -367,7 +367,7 @@ impl MainWindow {
             parts.push(notes.into_any_element());
         }
         if !done.failed.is_empty() {
-            parts.push(failures(done, colors));
+            parts.push(failures("could not be copied", &done.failed, colors));
         }
         parts.push(
             buttons()
@@ -458,12 +458,12 @@ fn because(why: NotCounted) -> &'static str {
     }
 }
 
-fn head(title: String, note: String, colors: &Colors) -> AnyElement {
+pub fn head(title: String, note: String, colors: &Colors) -> AnyElement {
     div()
         .flex_shrink_0()
         .child(
             div()
-                .id("copy-title")
+                .id("window-title")
                 .test_support()
                 .text_size(px(18.))
                 .line_height(px(24.))
@@ -474,7 +474,7 @@ fn head(title: String, note: String, colors: &Colors) -> AnyElement {
         .into_any_element()
 }
 
-fn buttons() -> Div {
+pub fn buttons() -> Div {
     div().flex_shrink_0().flex().justify_end().gap(px(10.))
 }
 
@@ -504,8 +504,9 @@ fn folder_name(path: &std::path::Path, colors: &Colors) -> impl IntoElement {
         )
 }
 
-fn failures(done: &Done, colors: &Colors) -> AnyElement {
-    let shown = done.failed.iter().take(FAILURES);
+/// The files that stay, and why.
+pub fn failures(title: &str, failed: &[(String, String)], colors: &Colors) -> AnyElement {
+    let shown = failed.iter().take(FAILURES);
     let lines = shown.map(|(file, why)| {
         div()
             .py(px(6.))
@@ -514,9 +515,9 @@ fn failures(done: &Done, colors: &Colors) -> AnyElement {
             .child(div().child(file.clone()))
             .child(small(colors).child(capitalized(why)))
     });
-    let more = done.failed.len().saturating_sub(FAILURES);
+    let more = failed.len().saturating_sub(FAILURES);
     div()
-        .id("copy-failures")
+        .id("failures")
         .test_support()
         .min_h_0()
         .flex()
@@ -525,11 +526,11 @@ fn failures(done: &Done, colors: &Colors) -> AnyElement {
         .child(
             div()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(format!("{} could not be copied", files(done.failed.len()))),
+                .child(format!("{} {title}", files(failed.len()))),
         )
         .child(
             div()
-                .id("copy-failures-list")
+                .id("failures-list")
                 .max_h(px(180.))
                 .flex()
                 .flex_col()
