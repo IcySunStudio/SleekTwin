@@ -89,6 +89,7 @@ impl Table {
                     let note = format!("This very file, through {}", path.display());
                     (None, None, note)
                 }
+                (Status::CantTell(doubt), _) => (None, None, doubt.to_string()),
                 _ => (None, None, results.twin(row.item, session).note),
             };
             // Nothing is known of what is inside a folder of the system.
