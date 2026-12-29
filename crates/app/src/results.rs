@@ -165,6 +165,11 @@ pub struct Copy {
 }
 
 impl Copy {
+    /// Some files may not have a copy any more, for these reasons.
+    pub fn doubt(&mut self, files: Vec<(usize, String)>) {
+        self.report.doubt(files);
+    }
+
     /// Without these files, and without all that was in these folders. Slow, like [`Results::new`].
     pub fn without(mut self, files: &HashSet<usize>, folders: &[PathBuf]) -> Results {
         let mut files = files.clone();
