@@ -8,7 +8,7 @@ use gpui_kit::*;
 use sleektwin_core::text::number;
 
 use super::folders::small;
-use super::rows::pill;
+use super::rows::{file_icon, pill};
 use super::{button, toast};
 use crate::colors::Colors;
 use crate::kind::Kind;
@@ -18,7 +18,8 @@ use crate::session::{Side, name};
 use crate::window::MainWindow;
 
 impl MainWindow {
-    /// The place is the same for every file, so that nothing moves from one to the next.
+    /// Its place always has the same size, so that nothing moves from one picture to the next. A file without
+    /// a picture has no empty place.
     pub fn picture(
         &self,
         item: Item,
@@ -27,7 +28,7 @@ impl MainWindow {
         colors: &Colors,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.has_content(item) {
+        if !self.has_content(item) || !self.has_picture {
             return None;
         };
         let pixels = width * window.scale_factor();
@@ -49,7 +50,7 @@ impl MainWindow {
         )
     }
 
-    /// The picture, entire, or why there is none.
+    /// The picture, entire. Without one, the icon of the file and a way to open it.
     fn content(
         &self,
         item: Item,
@@ -59,20 +60,23 @@ impl MainWindow {
     ) -> impl IntoElement + use<> {
         let path = self.path_of(item).unwrap_or_default();
         let is_video = Kind::of(&path) == Kind::Video;
-        let mut words = "";
-        let mut picture = None;
+        let (mut picture, mut words, mut icon) = (None, None, None);
         match self.previews.get(&path) {
             Preview::Ready(found) => {
                 picture = Some(found.fit(width).clone());
             }
-            Preview::Nothing if is_video => {}
-            Preview::Nothing => words = "No preview",
-            Preview::Reading { is_long: true } => words = "Reading…",
+            Preview::Nothing => icon = Some(file_icon(&path, colors).size(px(72.))),
+            Preview::Reading { is_long: true } => words = Some("Reading…"),
             Preview::Reading { is_long: false } => {}
         }
-        let open = is_video.then(|| {
+        let open = match is_video {
+            true => Some(("open-video", IconName::Play, "Open video")),
+            false if icon.is_some() => Some(("open-file", IconName::ExternalLink, "Open")),
+            false => None,
+        };
+        let open = open.map(|(id, icon, label)| {
             div()
-                .id("open-video")
+                .id(id)
                 .test_support()
                 .h(px(40.))
                 .pl(px(13.))
@@ -84,8 +88,8 @@ impl MainWindow {
                 .bg(colors.strong)
                 .text_color(colors.strong_ink)
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(Icon::new(IconName::Play).size(px(16.)))
-                .child("Open video")
+                .child(Icon::new(icon).size(px(16.)))
+                .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.open(&path, cx);
@@ -95,6 +99,8 @@ impl MainWindow {
             .relative()
             .size_full()
             .flex()
+            .flex_col()
+            .gap(px(20.))
             .items_center()
             .justify_center()
             .text_color(colors.muted)
@@ -105,7 +111,8 @@ impl MainWindow {
                     .absolute()
                     .size_full()
             }))
-            .child(words)
+            .children(words)
+            .children(icon)
             .children(open)
     }
 
