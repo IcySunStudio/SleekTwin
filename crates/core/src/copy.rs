@@ -289,7 +289,7 @@ fn create_new(path: &Path) -> io::Result<File> {
 }
 
 /// `a.jpg`, then `a (2).jpg`.
-fn numbered(name: &OsStr, n: u32) -> OsString {
+pub(crate) fn numbered(name: &OsStr, n: u32) -> OsString {
     if n == 1 {
         return name.to_os_string();
     }

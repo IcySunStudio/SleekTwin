@@ -1,0 +1,62 @@
+//! What only shows on other drives. The rest is tested next to the code, with a Recycle Bin of its own.
+#![cfg(windows)]
+
+use std::fs::{self, File, FileTimes};
+use std::path::PathBuf;
+
+use sleektwin_core::{DeleteProgress, Deletion, ToDelete, delete};
+
+#[allow(dead_code)] // The other tests use the rest.
+mod drives;
+use drives::Card;
+
+/// Their dates are not enough: they do not know when a program puts an old one back.
+#[test]
+#[ignore = "makes virtual disks, which only an administrator can do"]
+fn a_copy_on_a_memory_card_is_read_again() {
+    for (format, letter) in [("fat32", 'W'), ("exfat", 'X')] {
+        let disk = tempfile::tempdir().unwrap();
+        let card = Card::new(disk.path().join("card.vhd"), format, letter);
+        let phone = disk.path().join("Phone");
+        fs::create_dir(&phone).unwrap();
+        let date = |path: &PathBuf| fs::metadata(path).unwrap().modified().ok();
+        let files = ["same.jpg", "changed.jpg"].map(|name| {
+            let (path, copy) = (
+                phone.join(name),
+                PathBuf::from(format!(r"{letter}:\{name}")),
+            );
+            fs::write(&path, "photo").unwrap();
+            fs::write(&copy, "photo").unwrap();
+            ToDelete {
+                size: 5,
+                modified: date(&path),
+                copies: vec![(copy.clone(), date(&copy))],
+                path,
+            }
+        });
+        let (copy, modified) = &files[1].copies[0];
+        fs::write(copy, "PHOTO").unwrap();
+        let times = FileTimes::new().set_modified(modified.unwrap());
+        File::options()
+            .write(true)
+            .open(copy)
+            .unwrap()
+            .set_times(times)
+            .unwrap();
+        assert_eq!(date(copy), *modified);
+
+        let deletion = Deletion {
+            files: files.to_vec(),
+            folders: vec![phone],
+            ..Deletion::default()
+        };
+        let mut said = Vec::new();
+        delete(&deletion, &DeleteProgress::default(), |i, result| {
+            said.push((i, result))
+        });
+        let why = "its copy has changed, or is not there any more";
+        assert_eq!(said, [(1, Err(why.to_string())), (0, Ok(()))], "{format}");
+        assert!(files[1].path.exists() && !files[0].path.exists());
+        drop(card);
+    }
+}
