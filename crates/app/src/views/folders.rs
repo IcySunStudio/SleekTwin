@@ -316,6 +316,9 @@ impl MainWindow {
         let (count, bytes) = match side {
             Side::Cleanup => {
                 let totals = results.root_totals(real)?;
+                if totals.files + totals.ignored + totals.system == 0 {
+                    return Some("Empty".into());
+                }
                 (totals.files, totals.bytes)
             }
             Side::Reference => {
