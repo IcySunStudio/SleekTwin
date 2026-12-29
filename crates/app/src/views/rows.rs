@@ -66,7 +66,7 @@ impl MainWindow {
                             .child(edge.right(px(width - 4.)))
                     }),
             )
-            .child(self.bar(colors, cx))
+            .child(self.bar(layout.is_wide, colors, cx))
             .into_any_element()
     }
 
