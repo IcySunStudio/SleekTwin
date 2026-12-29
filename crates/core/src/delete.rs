@@ -1,0 +1,476 @@
+//! Moves files of Cleanup to the Recycle Bin, once it is sure again that each one has a copy that stays.
+//!
+//! A folder goes in one piece when nothing would be left in it, so that it can be put back in one piece.
+
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, File};
+use std::io::{self, ErrorKind, Read};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::time::SystemTime;
+
+use crate::Rule;
+use crate::identity::{identify, is_same_place};
+use crate::list::{ONLY_ONLINE, is_online_only, is_recycle_bin};
+use crate::recycle::Bin;
+
+/// How many files are moved at once. The system is much faster that way, but cannot be stopped in between.
+const TOGETHER: usize = 50;
+const BUFFER: usize = 1024 * 1024;
+
+/// A file, as it was during the check.
+#[derive(Clone, Debug)]
+pub struct ToDelete {
+    pub path: PathBuf,
+    pub size: u64,
+    pub modified: Option<SystemTime>,
+    /// Some of its copies, with their dates. One of them is enough. None are needed for an empty file.
+    pub copies: Vec<(PathBuf, Option<SystemTime>)>,
+}
+
+/// What goes, and what has to stay.
+#[derive(Clone, Debug, Default)]
+pub struct Deletion {
+    pub files: Vec<ToDelete>,
+    /// The chosen folders around them. Those that are inside go when nothing is left in them.
+    pub folders: Vec<PathBuf>,
+    /// Folders that stay even when they are empty, such as those of Reference.
+    pub keep: Vec<PathBuf>,
+    /// The files that go with their folder, because the system made them.
+    pub leftovers: Vec<Rule>,
+    /// The folders of the system and of the programs. Nothing in them ever goes.
+    pub system: Vec<Rule>,
+}
+
+/// Shared with the caller, which can read it to show the progress, and cancel from another thread.
+#[derive(Default)]
+pub struct DeleteProgress {
+    cancelled: AtomicBool,
+    pub files_done: AtomicU64,
+    pub bytes_done: AtomicU64,
+    current: Mutex<PathBuf>,
+}
+
+impl DeleteProgress {
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Relaxed);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Relaxed)
+    }
+
+    pub fn current(&self) -> PathBuf {
+        self.current
+            .lock()
+            .map_or_else(|_| PathBuf::new(), |path| path.clone())
+    }
+}
+
+/// Moves these files to the Recycle Bin, and tells for each one whether it is gone, or why it is still
+/// there. After [`DeleteProgress::cancel`], nothing is said of the files that are left.
+///
+/// Gives back the chosen folders that are gone with all that was inside.
+pub fn delete(
+    deletion: &Deletion,
+    progress: &DeleteProgress,
+    tell: impl FnMut(usize, Result<(), String>),
+) -> Vec<PathBuf> {
+    match Bin::new() {
+        Ok(bin) => Work::new(deletion, &bin, progress, tell).run(),
+        Err(error) => {
+            let mut tell = tell;
+            (0..deletion.files.len()).for_each(|i| tell(i, Err(error.to_string())));
+            Vec::new()
+        }
+    }
+}
+
+struct Work<'a, T> {
+    deletion: &'a Deletion,
+    bin: &'a Bin,
+    progress: &'a DeleteProgress,
+    tell: T,
+    /// Those that are left to move, by path.
+    planned: HashSet<&'a Path>,
+    keep: HashSet<&'a Path>,
+    buffers: [Vec<u8>; 2],
+}
+
+/// What is moved in one piece.
+enum Piece {
+    /// With the files that it contains.
+    Folder(PathBuf, Vec<usize>),
+    File(usize),
+}
+
+impl<'a, T: FnMut(usize, Result<(), String>)> Work<'a, T> {
+    fn new(
+        deletion: &'a Deletion,
+        bin: &'a Bin,
+        progress: &'a DeleteProgress,
+        tell: T,
+    ) -> Work<'a, T> {
+        Work {
+            deletion,
+            bin,
+            progress,
+            tell,
+            planned: deletion
+                .files
+                .iter()
+                .map(|file| file.path.as_path())
+                .collect(),
+            keep: deletion.keep.iter().map(PathBuf::as_path).collect(),
+            buffers: [vec![0; BUFFER], vec![0; BUFFER]],
+        }
+    }
+
+    fn run(mut self) -> Vec<PathBuf> {
+        let mut order: Vec<usize> = (0..self.deletion.files.len()).collect();
+        order.sort_by_key(|i| &self.deletion.files[*i].path);
+        let mut together = Vec::new();
+        for piece in self.pieces(&order) {
+            if self.progress.is_cancelled() {
+                break;
+            }
+            match piece {
+                Piece::File(i) => {
+                    if self.check(i) {
+                        together.push(i);
+                    }
+                    if together.len() == TOGETHER {
+                        self.move_files(&std::mem::take(&mut together));
+                    }
+                }
+                Piece::Folder(folder, files) => self.move_folder(&folder, &files),
+            }
+        }
+        // They were checked before the stop, and nothing was said of them yet.
+        if !self.progress.is_cancelled() {
+            self.move_files(&together);
+        }
+        let folders = self.deletion.folders.iter();
+        let is_gone = |folder: &&PathBuf| {
+            fs::symlink_metadata(folder).is_err_and(|error| error.kind() == ErrorKind::NotFound)
+        };
+        folders.filter(is_gone).cloned().collect()
+    }
+
+    /// The largest folders that would be empty, and the files that are left. The files are in order.
+    fn pieces(&self, files: &[usize]) -> Vec<Piece> {
+        // Only for now: something can appear in a folder later.
+        let mut known = HashMap::new();
+        let mut pieces = Vec::new();
+        let mut left = files;
+        while let Some(&first) = left.first() {
+            let path = &self.deletion.files[first].path;
+            let whole = self.whole_around(path, &mut known);
+            let count = match &whole {
+                None => 1,
+                Some(folder) => {
+                    let is_inside = |i: &&usize| self.deletion.files[**i].path.starts_with(folder);
+                    left.iter().take_while(is_inside).count()
+                }
+            };
+            let (inside, after) = left.split_at(count);
+            pieces.push(match whole {
+                None => Piece::File(first),
+                Some(folder) => Piece::Folder(folder, inside.to_vec()),
+            });
+            left = after;
+        }
+        pieces
+    }
+
+    fn whole_around(&self, file: &Path, known: &mut HashMap<PathBuf, bool>) -> Option<PathBuf> {
+        let folders = &self.deletion.folders;
+        let chosen = folders.iter().filter(|folder| file.starts_with(folder));
+        let chosen = chosen.min_by_key(|folder| folder.as_os_str().len())?;
+        let around = file
+            .ancestors()
+            .skip(1)
+            .take_while(|f| f.starts_with(chosen));
+        let whole = around.take_while(|folder| self.would_be_empty(folder, known));
+        whole.last().map(Path::to_path_buf)
+    }
+
+    /// Whether everything in this folder is about to go.
+    fn would_be_empty(&self, folder: &Path, known: &mut HashMap<PathBuf, bool>) -> bool {
+        if let Some(answer) = known.get(folder) {
+            return *answer;
+        }
+        let answer = !self.keep.contains(folder)
+            && !self
+                .deletion
+                .system
+                .iter()
+                .any(|rule| rule.matches(folder, false))
+            && self.has_only_what_goes(folder, known);
+        known.insert(folder.to_path_buf(), answer);
+        answer
+    }
+
+    fn has_only_what_goes(&self, folder: &Path, known: &mut HashMap<PathBuf, bool>) -> bool {
+        let Ok(entries) = fs::read_dir(folder) else {
+            return false;
+        };
+        let mut inside = Vec::new();
+        for entry in entries {
+            let Ok((path, kind)) = entry.and_then(|e| Ok((e.path(), e.file_type()?))) else {
+                return false;
+            };
+            // A link is neither.
+            if kind.is_dir() {
+                inside.push(path);
+            } else if !kind.is_file() || !(self.planned.contains(&*path) || self.is_leftover(&path))
+            {
+                return false;
+            }
+        }
+        inside
+            .iter()
+            .all(|folder| self.would_be_empty(folder, known))
+    }
+
+    fn is_leftover(&self, path: &Path) -> bool {
+        self.deletion
+            .leftovers
+            .iter()
+            .any(|rule| rule.matches(path, true))
+    }
+
+    /// Says why if it cannot go.
+    fn check(&mut self, i: usize) -> bool {
+        let file = &self.deletion.files[i];
+        if let Ok(mut current) = self.progress.current.lock() {
+            current.clone_from(&file.path);
+        }
+        let result = self.still_has_a_copy(file);
+        if self.progress.is_cancelled() {
+            return false;
+        }
+        match result {
+            Ok(()) => true,
+            Err(error) => {
+                self.planned.remove(&*file.path);
+                self.done(i, Err(error.to_string()));
+                false
+            }
+        }
+    }
+
+    fn done(&mut self, i: usize, result: Result<(), String>) {
+        self.progress.files_done.fetch_add(1, Relaxed);
+        self.progress
+            .bytes_done
+            .fetch_add(self.deletion.files[i].size, Relaxed);
+        (self.tell)(i, result);
+    }
+
+    /// The file and one copy at least are as they were during the check.
+    fn still_has_a_copy(&mut self, file: &ToDelete) -> io::Result<()> {
+        let metadata = fs::symlink_metadata(&file.path).map_err(|error| match error.kind() {
+            ErrorKind::NotFound => io::Error::other("it is not there any more"),
+            _ => error,
+        })?;
+        if !is_as_before(&metadata, file.size, file.modified) {
+            return Err(io::Error::other("it has changed since the scan"));
+        }
+        let is_system = |folder: &Path| {
+            let mut rules = self.deletion.system.iter();
+            rules.any(|rule| rule.matches(folder, false))
+        };
+        if file.path.ancestors().skip(1).any(is_system) {
+            return Err(io::Error::other("it is in a system folder"));
+        }
+        if file.path.ancestors().skip(1).any(is_recycle_bin) {
+            return Err(io::Error::other("it is already in a recycle bin"));
+        }
+        if file.size == 0 {
+            return Ok(());
+        }
+        let mut why = io::Error::other("it has no copy any more");
+        for (copy, modified) in &file.copies {
+            match self.is_a_copy(file, copy, *modified) {
+                Ok(()) => return Ok(()),
+                Err(error) => why = error,
+            }
+            if self.progress.is_cancelled() {
+                break;
+            }
+        }
+        Err(why)
+    }
+
+    fn is_a_copy(
+        &mut self,
+        file: &ToDelete,
+        copy: &Path,
+        modified: Option<SystemTime>,
+    ) -> io::Result<()> {
+        let changed = || io::Error::other("its copy has changed, or is not there any more");
+        // It has to be one that stays.
+        if self.planned.contains(copy) {
+            return Err(io::Error::other("its copy is about to be deleted too"));
+        }
+        let metadata = fs::symlink_metadata(copy).map_err(|_| changed())?;
+        if !is_as_before(&metadata, file.size, modified) {
+            return Err(changed());
+        }
+        if is_online_only(&metadata) {
+            return Err(io::Error::other(format!("its copy is {ONLY_ONLINE}")));
+        }
+        let (ours, theirs) = (File::open(&file.path)?, File::open(copy)?);
+        let identities = (identify(&ours)?, identify(&theirs)?);
+        if is_same_place((&file.path, &identities.0), (copy, &identities.1)) {
+            return Err(io::Error::other(
+                "its copy is the same file, through another path",
+            ));
+        }
+        // Their dates are not enough: they can stay the same after a change.
+        if (has_rough_dates(&ours) || has_rough_dates(&theirs))
+            && !self.has_same_content(ours, theirs)?
+        {
+            return Err(changed());
+        }
+        Ok(())
+    }
+
+    fn has_same_content(&mut self, mut a: File, mut b: File) -> io::Result<bool> {
+        let [ours, theirs] = &mut self.buffers;
+        loop {
+            if self.progress.is_cancelled() {
+                return Ok(false);
+            }
+            let n = read_all(&mut a, ours)?;
+            if read_all(&mut b, theirs)? != n || ours[..n] != theirs[..n] {
+                return Ok(false);
+            }
+            if n < ours.len() {
+                return Ok(true);
+            }
+        }
+    }
+
+    fn move_files(&mut self, files: &[usize]) {
+        let paths: Vec<PathBuf> = files
+            .iter()
+            .map(|i| self.deletion.files[*i].path.clone())
+            .collect();
+        let results = self.bin.take(&paths);
+        for ((&i, path), result) in files.iter().zip(&paths).zip(results) {
+            self.planned.remove(path.as_path());
+            self.done(i, result.map_err(|error| error.to_string()));
+        }
+    }
+
+    fn move_folder(&mut self, folder: &Path, files: &[usize]) {
+        let mut good = Vec::new();
+        for &i in files {
+            if self.progress.is_cancelled() {
+                return;
+            }
+            if self.check(i) {
+                good.push(i);
+            }
+        }
+        if self.progress.is_cancelled() {
+            return;
+        }
+        // The folder may have to stay now, because of one of its files or of something new.
+        for piece in self.pieces(&good) {
+            match piece {
+                Piece::File(i) => self.move_files(&[i]),
+                Piece::Folder(folder, files) => {
+                    let result = self.bin.take(std::slice::from_ref(&folder)).pop();
+                    if let Some(Ok(())) = result {
+                        for i in files {
+                            self.planned.remove(&*self.deletion.files[i].path);
+                            self.done(i, Ok(()));
+                        }
+                    } else {
+                        // One of its files may be in use. The others can still go.
+                        files
+                            .chunks(TOGETHER)
+                            .for_each(|files| self.move_files(files));
+                    }
+                }
+            }
+        }
+        self.tidy(folder);
+    }
+
+    /// Removes the folders that are empty after all. Only possible for an empty one, so nothing can be lost.
+    fn tidy(&self, folder: &Path) {
+        if self.keep.contains(folder) {
+            return;
+        }
+        let Ok(entries) = fs::read_dir(folder) else {
+            return;
+        };
+        let entries = entries.flatten();
+        let folders = entries.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()));
+        folders.for_each(|inside| self.tidy(&inside.path()));
+        let _ = fs::remove_dir(folder);
+    }
+}
+
+fn is_as_before(metadata: &fs::Metadata, size: u64, modified: Option<SystemTime>) -> bool {
+    metadata.is_file() && metadata.len() == size && metadata.modified().ok() == modified
+}
+
+fn read_all(file: &mut File, buffer: &mut [u8]) -> io::Result<usize> {
+    let mut n = 0;
+    while n < buffer.len() {
+        match file.read(&mut buffer[n..]) {
+            Ok(0) => break,
+            Ok(more) => n += more,
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(n)
+}
+
+/// Memory cards and USB sticks count their dates in steps of two seconds, and do not know when a program puts
+/// an old date back.
+#[cfg(unix)]
+fn has_rough_dates(file: &File) -> bool {
+    const FAT: u64 = 0x4d44;
+    const EXFAT: u64 = 0x2011_bab0;
+    // In doubt, the files are read again.
+    rustix::fs::fstatfs(file).map_or(true, |drive| [FAT, EXFAT].contains(&(drive.f_type as u64)))
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)] // The standard library does not give this information.
+fn has_rough_dates(file: &File) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use std::ptr::null_mut;
+    use windows_sys::Win32::Storage::FileSystem::GetVolumeInformationByHandleW;
+    let mut format = [0_u16; 64];
+    // SAFETY: the file is open, and the text has the size that is given. The rest is not asked for.
+    let ok = unsafe {
+        GetVolumeInformationByHandleW(
+            file.as_raw_handle(),
+            null_mut(),
+            0,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            format.as_mut_ptr(),
+            format.len() as u32,
+        )
+    };
+    // FAT, FAT32 and exFAT. In doubt, the files are read again.
+    let end = format.iter().position(|c| *c == 0).unwrap_or_default();
+    ok == 0
+        || String::from_utf16_lossy(&format[..end])
+            .to_ascii_uppercase()
+            .contains("FAT")
+}
+
+#[cfg(test)]
+mod tests;
