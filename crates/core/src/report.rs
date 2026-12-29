@@ -1,12 +1,13 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt::{self, Display, Formatter};
 use std::ops::{AddAssign, SubAssign};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use crate::Rule;
 use crate::compare::{End, News};
 use crate::list::Problem;
+use crate::{Rule, display_path};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -19,7 +20,7 @@ pub enum Status {
     /// Reference only shows this very file, through another path. Deleting it deletes both.
     SameFile(PathBuf),
     /// It could not be compared, and why.
-    CantTell(String),
+    CantTell(Doubt),
     /// It looks like a file of Reference, but they have not been read in full yet. Only during a check, or
     /// after one that was stopped.
     Unread,
@@ -29,6 +30,60 @@ pub enum Status {
     Leftover(usize),
     /// A folder of the system or of the programs, which was not even listed. Says which rule found it.
     System(usize),
+}
+
+/// Why a file could not be compared.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Doubt {
+    /// It cannot be read itself, for this reason.
+    NotRead(String),
+    /// Nothing identical was found, but this one cannot be read. Shared by all the files of this size.
+    CouldBe(Arc<Suspect>),
+}
+
+/// A file of Reference that cannot be read. It could be a copy, because it has the same size.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Suspect {
+    pub path: PathBuf,
+    pub reason: String,
+    /// How many other ones there are.
+    pub others: usize,
+}
+
+impl Suspect {
+    /// The first one by path, whatever the order in which they were read.
+    pub(crate) fn add(suspect: &mut Option<Arc<Suspect>>, path: &Path, reason: &str) {
+        let new = |others| Suspect {
+            path: path.to_path_buf(),
+            reason: reason.to_string(),
+            others,
+        };
+        let Some(known) = suspect else {
+            *suspect = Some(Arc::new(new(0)));
+            return;
+        };
+        let known = Arc::make_mut(known);
+        known.others += 1;
+        if path < known.path {
+            *known = new(known.others);
+        }
+    }
+}
+
+impl Display for Doubt {
+    fn fmt(&self, f: &mut Formatter) -> fmt::Result {
+        match self {
+            Doubt::NotRead(reason) => f.write_str(reason),
+            Doubt::CouldBe(suspect) => {
+                let path = display_path(&suspect.path);
+                let reason = &suspect.reason;
+                write!(
+                    f,
+                    "it could be this one, which cannot be read: {path}, {reason}"
+                )
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -440,5 +495,30 @@ impl Report {
             .filter(|(path, _)| is_safe(path) && !covered(path))
             .map(|(path, totals)| (*path, *totals))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_suspect_by_path_is_kept() {
+        let mut suspect = None;
+        let files = [("b", "denied"), ("a", "busy"), ("c", "denied")];
+        for (path, reason) in files {
+            Suspect::add(&mut suspect, Path::new(path), reason);
+        }
+        let expected = Suspect {
+            path: "a".into(),
+            reason: "busy".into(),
+            others: 2,
+        };
+        assert_eq!(suspect.as_deref(), Some(&expected));
+        // Another file of Cleanup still has the first answer.
+        let before = suspect.clone();
+        Suspect::add(&mut suspect, Path::new("0"), "denied");
+        assert_eq!(before.as_deref(), Some(&expected));
+        assert_eq!(suspect.map(|s| s.others), Some(3));
     }
 }

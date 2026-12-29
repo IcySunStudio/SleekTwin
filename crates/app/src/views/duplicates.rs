@@ -557,8 +557,7 @@ impl MainWindow {
             {
                 kind += &format!(", {width} × {height}");
             }
-            let picture = file_icon(path, colors).size(px(24.)).into_any_element();
-            let mut parts = vec![title(picture, name(path), kind, colors)];
+            let mut parts = vec![self.file_title(path, kind, colors)];
             let modified = duplicates.modified(set, ground);
             let copies = duplicates.copies(set, ground).zip(modified);
             for (i, ((side, path, _), modified)) in copies.enumerate() {

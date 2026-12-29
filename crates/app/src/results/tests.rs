@@ -1,6 +1,6 @@
 use std::fs;
 
-use sleektwin_core::{Options, Progress, check};
+use sleektwin_core::{Options, Progress, Suspect, check};
 use tempfile::TempDir;
 
 use super::*;
@@ -462,7 +462,7 @@ fn a_folder_that_cannot_be_read_is_not_safe() {
         status,
         in_hidden: false,
     };
-    let unread = || Status::CantTell("denied".into());
+    let unread = || Status::CantTell(Doubt::NotRead("denied".into()));
     let report = Report {
         cleanup: vec![root.clone()],
         files: vec![
@@ -490,6 +490,36 @@ fn a_folder_that_cannot_be_read_is_not_safe() {
         ["v Phone", "  v b", "    b", "    c", "  a"]
     );
     assert_eq!(results.headline().0, "2 files could not be checked");
+}
+
+#[test]
+fn a_file_that_could_have_a_copy_says_so() {
+    let root: PathBuf = std::path::absolute("Phone").unwrap();
+    let suspect = Suspect {
+        path: "b.jpg".into(),
+        reason: "denied".into(),
+        others: 0,
+    };
+    let doubts = [
+        Doubt::NotRead("denied".into()),
+        Doubt::CouldBe(suspect.into()),
+    ];
+    let files = doubts.into_iter().enumerate().map(|(i, doubt)| FileResult {
+        path: root.join(i.to_string()),
+        size: 1,
+        modified: None,
+        status: Status::CantTell(doubt),
+        in_hidden: false,
+    });
+    let report = Report {
+        files: files.collect(),
+        cleanup: vec![root.clone()],
+        ..Report::default()
+    };
+    let results = Results::new(Session::default(), report);
+    let twins = [0, 1].map(|file| results.twin(Item::File(file), &Session::default()));
+    let said = twins.map(|twin| (twin.sign, twin.note));
+    assert_eq!(said, [("?", "denied".into()), ("?", "Not compared".into())]);
 }
 
 #[test]

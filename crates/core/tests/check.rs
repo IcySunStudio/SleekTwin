@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use sleektwin_core::{Answer, Error, Options, Progress, Report, Rule, Status, check};
+use sleektwin_core::{Answer, Doubt, Error, Options, Progress, Report, Rule, Status, check};
 use tempfile::TempDir;
 
 #[cfg(windows)]
@@ -572,7 +572,14 @@ mod unix {
             return;
         }
         let report = disk.check();
-        assert!(matches!(status(&report, "a.jpg"), Status::CantTell(_)));
+        let Status::CantTell(Doubt::CouldBe(file)) = status(&report, "a.jpg") else {
+            panic!("{:?}", status(&report, "a.jpg"));
+        };
+        assert_eq!(
+            (&file.path, file.others),
+            (&report.reference_problems[0].path, 0)
+        );
+        assert_eq!(file.reason, report.reference_problems[0].reason);
         assert_eq!(status(&report, "b.jpg"), &Status::Missing);
         assert_eq!(report.reference_problems.len(), 1);
     }
@@ -603,6 +610,7 @@ fn the_copy_shown_is_the_one_that_looks_like_the_original() {
 mod windows {
     use super::*;
     use crate::drives::{Card, through_the_network};
+    use sleektwin_core::ONLY_ONLINE;
     use std::process::Command;
 
     #[test]
@@ -704,7 +712,28 @@ mod windows {
         let done = Command::new("attrib").arg("+O").arg(&online).status();
         assert!(done.unwrap().success());
         let report = disk.check();
-        assert!(matches!(status(&report, "online.jpg"), Status::CantTell(_)));
+        let doubt = Doubt::NotRead(ONLY_ONLINE.into());
+        assert_eq!(status(&report, "online.jpg"), &Status::CantTell(doubt));
+    }
+
+    #[test]
+    fn an_online_copy_is_shown_with_its_reason() {
+        let disk = Disk::new();
+        disk.write("cleanup/a.jpg", "photo");
+        disk.write("cleanup/b.jpg", "other");
+        disk.write("reference/b.jpg", "other");
+        for name in ["2.jpg", "1.jpg", "3.jpg"] {
+            let online = disk.write(&format!("reference/{name}"), "12345");
+            let done = Command::new("attrib").arg("+O").arg(&online).status();
+            assert!(done.unwrap().success());
+        }
+        let report = disk.check();
+        assert!(is_safe(&report, "b.jpg"));
+        let Status::CantTell(Doubt::CouldBe(file)) = status(&report, "a.jpg") else {
+            panic!("{:?}", status(&report, "a.jpg"));
+        };
+        assert!(file.path.ends_with("1.jpg"), "{file:?}");
+        assert_eq!((&file.reason[..], file.others), (ONLY_ONLINE, 2));
     }
 
     #[test]

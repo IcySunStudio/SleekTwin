@@ -21,8 +21,9 @@ use crate::colors;
 use crate::copy::Copying;
 use crate::duplicates;
 use crate::export::{Shown, Table, separator};
+use crate::kind::Kind;
 use crate::panels::{Layout, Panel, Widths};
-use crate::preview::Previews;
+use crate::preview::{Preview, Previews};
 use crate::results::{Filter, Item, Results, Row, Sort, View};
 use crate::rules::Rules;
 use crate::session::{Effect, How, Place, Session, Side, name};
@@ -77,6 +78,8 @@ pub struct MainWindow {
     /// The file with the whole list of its copies on screen.
     pub all_copies_of: Option<Item>,
     pub previews: Previews,
+    /// Whether the details start with a picture. While one is read, they stay as they were for the file before.
+    pub has_picture: bool,
     /// The selected file is shown in large, over everything else.
     pub is_large: bool,
     /// The window for what is always ignored, when it is open.
@@ -247,6 +250,7 @@ impl MainWindow {
             blocks: VirtualListScrollHandle::new(),
             all_copies_of: None,
             previews: Previews::default(),
+            has_picture: false,
             is_large: false,
             rules: None,
             copying: None,
@@ -1211,6 +1215,18 @@ impl MainWindow {
         let has_content = self.selected.is_some_and(|item| self.has_content(item));
         self.is_large &= has_content && self.answers().is_some();
         self.read_pictures(layout.right.is_some(), cx);
+        let file = self.selected.filter(|item| self.has_content(*item));
+        if let Some(path) = file.and_then(|item| self.path_of(item)) {
+            self.has_picture = match self.previews.get(&path) {
+                Preview::Ready(_) => true,
+                Preview::Nothing => false,
+                // Only these are worth waiting for.
+                Preview::Reading { is_long: true } => {
+                    matches!(Kind::of(&path), Kind::Photo | Kind::Video)
+                }
+                Preview::Reading { is_long: false } => self.has_picture,
+            };
+        }
     }
 
     // The two sides.

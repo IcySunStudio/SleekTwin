@@ -24,6 +24,7 @@ when opened directly in a browser.
 | 15. During the copy | `CopyRun.dc.html` |
 | 16. After the copy | `CopyDone.dc.html` |
 | 17. Copying to a folder that is not in Reference | `CopyOutside.dc.html` |
+| 18. A file without a picture | `NoPicture.dc.html` |
 
 `Main.dc.html` holds the whole interface, and the other boards show it in another state. As it is long, it
 is kept in two parts: `Main.layout.html` (layout and colors) and `Main.logic.js` (sample data, texts and

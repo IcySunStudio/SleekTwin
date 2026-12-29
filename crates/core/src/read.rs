@@ -7,7 +7,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 
 use crate::cache::{Cache, SAVE_EVERY};
 use crate::identity::{Identity, Stamp, identify};
-use crate::list::Found;
+use crate::list::{Found, ONLY_ONLINE};
 use crate::{Error, Phase, Progress};
 
 pub type Hash = [u8; 32];
@@ -141,7 +141,7 @@ fn read(
 ) -> io::Result<Content> {
     let changed = || io::Error::other("changed during the check");
     if found.online_only {
-        return Err(io::Error::other("only online, not downloaded"));
+        return Err(io::Error::other(ONLY_ONLINE));
     }
     let mut file = File::open(&found.path)?;
     let identity = identify(&file)?;

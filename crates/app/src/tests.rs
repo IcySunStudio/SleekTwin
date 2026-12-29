@@ -927,8 +927,10 @@ fn go_through_the_pictures_in_large(cx: &mut TestAppContext) {
     app.wait(50);
     assert_eq!(app.picture(), "none");
 
-    app.click("picture");
-    assert!(app.shows("large"));
+    // No empty place in the details, but the large view still says what it is.
+    assert!(!app.shows("picture") && app.shows("large-icon"));
+    app.press("space");
+    assert!(app.shows("large") && app.shows("open-file"));
     app.press("right");
     assert_eq!(app.selected(), "b.jpg");
     app.click("previous-file");
@@ -950,6 +952,44 @@ fn go_through_the_pictures_in_large(cx: &mut TestAppContext) {
     app.press("i");
     assert!(!app.shows("large"));
     assert!(app.rows().is_empty());
+}
+
+/// The details move only when the answer is known, so they never blink.
+#[gpui_kit::test]
+fn a_file_without_a_picture_has_no_empty_place(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    let photo = image::RgbImage::new(40, 30);
+    for name in ["a.jpg", "c.jpg"] {
+        let path = app.path("Phone/Camera").join(name);
+        photo
+            .save_with_format(path, image::ImageFormat::Png)
+            .unwrap();
+    }
+    fs::write(app.path("Phone/Camera/b.json"), "{}").unwrap();
+    fs::remove_file(app.path("Phone/Camera/b.jpg")).unwrap();
+    app.drop_on("cleanup", &["Phone"]);
+    app.drop_on("reference", &["Photos"]);
+    app.click("scan");
+    app.click("filter-missing");
+    app.click("as-list");
+    assert_eq!(app.rows()[..3], ["a.jpg", "b.json", "c.jpg"]);
+    // Nothing is known of the first one yet.
+    assert!(!app.shows("picture") && app.shows("large-icon"));
+    app.wait(100);
+    assert!(app.shows("picture") && !app.shows("large-icon"));
+    app.press("down");
+    assert_eq!(app.picture(), "reading");
+    assert!(app.shows("picture"));
+    app.wait(100);
+    assert!(!app.shows("picture") && app.shows("large-icon"));
+    app.press("down");
+    assert_eq!(app.picture(), "reading");
+    assert!(!app.shows("picture"));
+    app.wait(100);
+    assert!(app.shows("picture"));
+    // Back to one that is known: at once.
+    app.press("up");
+    assert!(!app.shows("picture"));
 }
 
 #[gpui_kit::test]

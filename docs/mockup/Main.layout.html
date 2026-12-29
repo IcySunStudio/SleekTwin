@@ -210,7 +210,8 @@
 <div style="display:flex;gap:10px">
 <sc-if value="{{p.folder}}"><svg aria-hidden="true" width="26" height="26" viewBox="0 0 18 18" fill="var(--mut)" style="flex-shrink:0;margin-top:2px"><path d="{{folderIcon}}"/></svg></sc-if>
 <sc-if value="{{p.file}}"><svg aria-hidden="true" width="26" height="26" viewBox="0 0 18 18" fill="none" stroke="var(--mut)" stroke-width="1.2" stroke-linejoin="round" style="flex-shrink:0;margin-top:2px"><path d="{{p.icon}}"/></svg></sc-if>
-<div style="min-width:0">
+<sc-if value="{{p.tile}}"><div style="width:52px;height:52px;flex-shrink:0;border-radius:8px;background:var(--soft);display:flex;align-items:center;justify-content:center"><svg aria-hidden="true" width="30" height="30" viewBox="0 0 18 18" fill="none" stroke="var(--mut)" stroke-width="1.100" stroke-linejoin="round"><path d="{{p.icon}}"/></svg></div></sc-if>
+<div style="min-width:0;align-self:{{p.mid}}">
 <div style="font-size:15px;font-weight:600;overflow-wrap:anywhere">{{p.name}}</div>
 <div style="color:var(--mut)">{{p.meta}}</div>
 </div>
@@ -309,7 +310,7 @@
 <sc-for list="{{s.rows}}" as="x">
 <div style="{{row}};gap:12px;padding:8px 0;border-top:1px solid var(--line)">
 <sc-if value="{{x.canTick}}"><input type="checkbox" checked="{{x.on}}" onChange="{{x.toggle}}" aria-label="{{x.aria}}" style="{{tick}}"></sc-if>
-<div style="{{body}}"><div style="font-weight:500;overflow-wrap:anywhere">{{x.name}}</div><div style="{{hush}}">{{x.why}}</div></div>
+<div style="{{body}}"><div style="font-weight:500;overflow-wrap:anywhere">{{x.name}}</div><div style="{{hush}}">{{x.why}}</div><sc-if value="{{x.list}}"><div style="{{hush}};overflow-wrap:anywhere">{{x.list}}</div></sc-if></div>
 <span style="flex-shrink:0;font-variant-numeric:tabular-nums;color:{{x.nInk}}">{{x.n}}</span>
 <sc-if value="{{x.mine}}"><button onClick="{{x.remove}}" aria-label="{{x.aria}}" title="Stop ignoring" style="width:24px;height:24px;padding:0;border:0;border-radius:6px;background:transparent;font:inherit;font-size:16px;color:var(--mut2)">×</button></sc-if>
 </div>

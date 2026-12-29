@@ -139,7 +139,7 @@ Names and dates never prove that two files are identical. Only the content does.
 - A copy in a recycle bin does not count, because it is about to disappear. This includes the bins of
   a NAS and the photos that Android has marked as deleted.
 - If a Reference file cannot be read, the Cleanup files of the same size are `Can't tell`, not
-  `Missing`.
+  `Missing`. The details show this Reference file, why it was not read, and how many others there are.
 - Files that only exist online are never downloaded without asking. If one has to be read, the answer is
   `Can't tell`.
 
@@ -258,7 +258,8 @@ next one is shown, and `Undo` brings it back.
 
 - They come from the system in use, not from a list of names: the `Windows` folder of an old computer's
   backup, or a photo folder with that name, is checked. On Windows, they are `Windows`, `Program Files`,
-  `ProgramData` and your `AppData`, wherever they are. On Linux, `/usr`, `/etc`, `/var` and the others.
+  `ProgramData` and your `AppData`, wherever they are. On Linux, `/usr`, `/etc`, `/var` and the others. The
+  window lists them all.
 - `System Volume Information` on Windows, and `lost+found` on Linux, are ignored on every drive. Only the
   system can read them, so without this a USB stick could never be safe to delete.
 - They are not even listed, which makes the scan of a whole drive much faster. This is why the app says how
@@ -385,7 +386,9 @@ The [mockup](mockup) is the model.
 ### Pictures
 
 - The details of a file start with its picture, entire and the right way up. Its place always has the
-  same size, so that nothing moves from one file to the next.
+  same size, so that nothing moves from one picture to the next.
+- A file without a picture has no empty place. It has a larger icon next to its name instead. The details
+  change only once the answer is known, so they do not blink when going through the files.
 - In large, the arrows go through the files on screen, and `I` ignores one for now. This is a quick way to
   decide what to do with the missing photos.
 - The app reads the usual formats itself: JPEG, PNG, WebP, GIF, TIFF and BMP. For the others, such as

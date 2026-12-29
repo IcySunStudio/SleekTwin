@@ -7,8 +7,8 @@ use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use sleektwin_core::Status;
 use sleektwin_core::text::{files, number, several, size};
+use sleektwin_core::{Doubt, ONLY_ONLINE, Status, Suspect};
 
 use super::button;
 use super::folders::{icon, small};
@@ -73,7 +73,8 @@ impl MainWindow {
         let twin = results.twin(item, &self.session);
         let mut note = String::new();
         let mut note_color = colors.muted;
-        let (picture, kind) = match item {
+        let mut suspect = None;
+        let title = match item {
             Item::Folder(folder) => {
                 let totals = results.folder(folder).totals;
                 let kept: Vec<String> = results.reference_inside(folder).map(name).collect();
@@ -91,7 +92,7 @@ impl MainWindow {
                     0 => "Folder".into(),
                     _ => format!("Folder, {}", size(totals.bytes)),
                 };
-                (picture, kind)
+                title(picture, name(path), kind, colors)
             }
             Item::File(id) => {
                 let file = results.file(id);
@@ -103,7 +104,11 @@ impl MainWindow {
                     Status::SameFile(_) => {
                         "Reference shows this very file: deleting it deletes both."
                     }
-                    Status::CantTell(why) => why,
+                    Status::CantTell(Doubt::NotRead(reason)) => without_code(reason),
+                    Status::CantTell(Doubt::CouldBe(file)) => {
+                        suspect = Some(file.clone());
+                        "Could not be compared."
+                    }
                     Status::Unread => {
                         "Looks identical to a file in Reference. Not read in full yet."
                     }
@@ -134,12 +139,10 @@ impl MainWindow {
                 {
                     kind += &format!(", {width} × {height}");
                 }
-                let picture = file_icon(path, colors).size(px(24.)).into_any_element();
-                (picture, kind)
+                self.file_title(path, kind, colors)
             }
             _ => return None,
         };
-        let title = title(picture, name(path), kind, colors);
         let mut parts = vec![title];
         parts.extend(self.share_found(item, colors));
         let shown = self.session.shown(path);
@@ -153,6 +156,18 @@ impl MainWindow {
             path: Some(path.to_path_buf()),
         };
         parts.push(here.draw(colors, cx));
+        if let Some(suspect) = suspect {
+            let there = Location {
+                index: 0,
+                side: Side::Reference,
+                title: "Reference, same size",
+                text: self.session.shown(&suspect.path).display().to_string(),
+                note: why_not_read(&suspect),
+                note_color: colors.orange_ink,
+                path: Some(suspect.path.clone()),
+            };
+            parts.push(there.draw(colors, cx));
+        }
         if !twin.name.is_empty() {
             let text = match &twin.path {
                 Some(path) => self.session.shown(path).display().to_string(),
@@ -225,6 +240,42 @@ impl MainWindow {
             parts.extend(self.ignore_button(item, cx));
         }
         Some(parts)
+    }
+
+    /// The icon of a file is larger when it has no picture above.
+    pub fn file_title(&self, path: &Path, kind: String, colors: &Colors) -> AnyElement {
+        let icon = file_icon(path, colors);
+        if self.has_picture {
+            return title(
+                icon.size(px(24.)).into_any_element(),
+                name(path),
+                kind,
+                colors,
+            );
+        }
+        let icon = div()
+            .id("large-icon")
+            .test_support()
+            .size(px(52.))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(8.))
+            .bg(colors.soft)
+            .child(icon.size(px(30.)));
+        div()
+            .flex()
+            .gap(px(12.))
+            .child(icon)
+            .child(
+                title_words(name(path), kind, colors)
+                    .min_h(px(52.))
+                    .flex()
+                    .flex_col()
+                    .justify_center(),
+            )
+            .into_any_element()
     }
 
     /// A folder of the system: nothing is known of what is inside.
@@ -438,22 +489,47 @@ pub fn title(picture: AnyElement, name: String, kind: String, colors: &Colors) -
         .flex()
         .gap(px(10.))
         .child(picture)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .id("selected")
-                        .test_support()
-                        .text_size(px(15.))
-                        .line_height(px(20.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(name),
-                )
-                .child(div().text_color(colors.muted).child(kind)),
-        )
+        .child(title_words(name, kind, colors))
         .into_any_element()
+}
+
+fn title_words(name: String, kind: String, colors: &Colors) -> Div {
+    let name = div()
+        .id("selected")
+        .test_support()
+        .text_size(px(15.))
+        .line_height(px(20.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(name);
+    div()
+        .flex_1()
+        .min_w_0()
+        .child(name)
+        .child(div().text_color(colors.muted).child(kind))
+}
+
+/// `Permission denied (os error 13)`: the number helps nobody here. The exported table keeps it.
+fn without_code(reason: &str) -> &str {
+    let end = reason.find(" (os error").unwrap_or(reason.len());
+    reason[..end].trim_end_matches('.')
+}
+
+/// Why a file that could be a copy was not compared, and what to do about it.
+fn why_not_read(suspect: &Suspect) -> String {
+    let others = suspect.others;
+    match (without_code(&suspect.reason), others) {
+        (ONLY_ONLINE, 0) => "Only online. Download it, then scan again to compare them.".into(),
+        (ONLY_ONLINE, _) => format!(
+            "Only online. {} of the same size cannot be read either. Download them, then scan again to \
+             compare them.",
+            several(others, "other file")
+        ),
+        (reason, 0) => format!("Cannot be read: {reason}."),
+        (reason, _) => format!(
+            "Cannot be read: {reason}. {} of the same size cannot be read either.",
+            several(others, "other file")
+        ),
+    }
 }
 
 /// Where a folder or a file is, on one side.
@@ -508,5 +584,35 @@ impl Location {
             )
             .when(self.path.is_some(), |this| this.child(buttons))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ONLY_ONLINE, PathBuf, Suspect, why_not_read};
+
+    #[test]
+    fn a_file_that_is_only_online_can_be_downloaded() {
+        let words = |reason: &str, others| {
+            why_not_read(&Suspect {
+                path: PathBuf::new(),
+                reason: reason.into(),
+                others,
+            })
+        };
+        assert_eq!(
+            words(ONLY_ONLINE, 0),
+            "Only online. Download it, then scan again to compare them."
+        );
+        assert_eq!(
+            words(ONLY_ONLINE, 2),
+            "Only online. 2 other files of the same size cannot be read either. Download them, then scan \
+             again to compare them."
+        );
+        assert_eq!(words("denied", 0), "Cannot be read: denied.");
+        assert_eq!(
+            words("Access is denied. (os error 5)", 1),
+            "Cannot be read: Access is denied. 1 other file of the same size cannot be read either."
+        );
     }
 }

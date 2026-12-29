@@ -14,7 +14,7 @@ use std::time::{Duration, SystemTime};
 
 use crate::Rule;
 use crate::identity::identify;
-use crate::list::{is_online_only, is_recycle_bin};
+use crate::list::{ONLY_ONLINE, is_online_only, is_recycle_bin};
 use crate::read::Hash;
 
 const BUFFER: usize = 1024 * 1024;
@@ -164,7 +164,7 @@ fn copy_one(
         return Err(io::Error::other("not a regular file any more"));
     }
     if is_online_only(&metadata) {
-        return Err(io::Error::other("only online, not downloaded"));
+        return Err(io::Error::other(ONLY_ONLINE));
     }
     if metadata.len() != file.size || metadata.modified().ok() != file.modified {
         return Err(io::Error::other("it has changed since the scan"));
