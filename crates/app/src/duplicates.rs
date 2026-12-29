@@ -51,7 +51,8 @@ pub struct Ground<'a> {
 /// One content, and all the files that have it.
 pub struct Set {
     pub size: u64,
-    /// By their place in the report, also those ignored since the check.
+    /// By their place in the report, also those ignored since the check. Folder by folder, and in each one
+    /// the shortest name first.
     cleanup: Vec<usize>,
     reference: Vec<Twin>,
     pub is_sure: bool,
@@ -190,7 +191,15 @@ impl Duplicates {
     }
 
     /// These sets take the place of those of the group. Returns whether something moves on screen.
-    pub fn learn(&mut self, ground: Ground, group: usize, sets: Vec<Twins>) -> bool {
+    pub fn learn(&mut self, ground: Ground, group: usize, mut sets: Vec<Twins>) -> bool {
+        for set in sets.iter_mut().filter(|set| set.cleanup.len() > 1) {
+            // `a.jpg` before `a (1).jpg`: the first one stays.
+            set.cleanup.sort_by_cached_key(|&file| {
+                let path = &ground.report.files[file].path;
+                let name = path.file_name().unwrap_or_default();
+                (path.parent(), name.len(), name)
+            });
+        }
         if group >= self.groups.len() {
             self.groups.resize(group + 1, Vec::new());
         }
@@ -559,6 +568,73 @@ impl Duplicates {
         theirs.chain(ours)
     }
 
+    /// The files of Cleanup that a line stands for, with the set of each one.
+    pub fn files_behind(&self, item: Item, ground: Ground) -> Vec<(usize, Vec<usize>)> {
+        let ours = |set: usize| -> Vec<usize> {
+            let files = self.sets[set].cleanup.iter().copied();
+            files.filter(|file| !ground.ignored[*file]).collect()
+        };
+        match item {
+            Item::Set(set) => vec![(set, ours(set))],
+            Item::Copy(set, copy) => {
+                let copy = self.copies(set, ground).nth(copy);
+                let file = copy.and_then(|(_, _, file)| file);
+                file.map(|file| (set, vec![file])).into_iter().collect()
+            }
+            Item::Block(block) => {
+                let sets = self.blocks[block].sets.iter();
+                sets.map(|&set| (set, ours(set))).collect()
+            }
+            Item::Inside(block, folder) => {
+                let sets = self.sets_inside(block, folder, ground).into_iter();
+                sets.map(|set| (set, ours(set))).collect()
+            }
+            Item::Place(block, place) => {
+                let content = self.content(block, ground);
+                let place = content.places.get(place);
+                let Some(place) = place.filter(|place| place.side == Side::Cleanup) else {
+                    return Vec::new();
+                };
+                let top = &self.inner[content.top].path;
+                let here = |set: usize| {
+                    let folder = &self.inner[self.sets[set].folder].path;
+                    let folder = place.path.join(folder.strip_prefix(top).unwrap_or(folder));
+                    let mut files = ours(set);
+                    let path = |file: &usize| ground.report.files[*file].path.parent();
+                    files.retain(|file| path(file) == Some(&folder));
+                    (set, files)
+                };
+                self.blocks[block]
+                    .sets
+                    .iter()
+                    .map(|&set| here(set))
+                    .collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn sets_inside(&self, block: usize, folder: usize, ground: Ground) -> Vec<usize> {
+        let content = self.content(block, ground);
+        let mut sets = Vec::new();
+        let mut left = vec![folder];
+        while let Some(folder) = left.pop() {
+            if let Some(inside) = content.folders.get(&folder) {
+                sets.extend(&inside.sets);
+                left.extend(&inside.folders);
+            }
+        }
+        sets
+    }
+
+    pub fn set_of(&self, file: usize) -> Option<usize> {
+        self.of_file.get(&file).copied()
+    }
+
+    pub fn has_reference(&self, set: usize) -> bool {
+        !self.sets[set].reference.is_empty()
+    }
+
     pub fn modified<'a>(
         &'a self,
         set: usize,
@@ -587,6 +663,16 @@ impl Duplicates {
             )
         });
         shown
+    }
+
+    /// The sets that the filters let through, even in a block that is closed.
+    pub fn shown_sets(&self, view: &View, text: &str) -> HashSet<usize> {
+        let text = text.trim().to_lowercase();
+        let blocks = self.blocks.iter();
+        let blocks = blocks.filter(|b| view.kind.is_none_or(|kind| kind == b.key.kind));
+        let sets = blocks.flat_map(|block| &block.sets).copied();
+        sets.filter(|set| self.sets[*set].text.contains(&text))
+            .collect()
     }
 
     pub fn rows(&self, view: &View, text: &str, ground: Ground) -> Vec<Row> {
@@ -859,15 +945,7 @@ impl Duplicates {
         folder: usize,
         ground: Ground,
     ) -> (Vec<Place>, Vec<(PathBuf, usize)>) {
-        let content = self.content(block, ground);
-        let mut sets = Vec::new();
-        let mut left = vec![folder];
-        while let Some(folder) = left.pop() {
-            if let Some(inside) = content.folders.get(&folder) {
-                sets.extend(&inside.sets);
-                left.extend(&inside.folders);
-            }
-        }
+        let sets = self.sets_inside(block, folder, ground);
         self.find_places(block, folder, &sets, ground)
     }
 

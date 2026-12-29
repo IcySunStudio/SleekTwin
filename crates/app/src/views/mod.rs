@@ -2,6 +2,7 @@
 
 mod bar;
 pub mod copy;
+pub mod delete;
 mod details;
 pub mod duplicates;
 mod folders;
@@ -11,13 +12,14 @@ mod rules;
 pub mod scan;
 
 use gpui_kit::component::button::{Button, ButtonVariants};
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, Sizable, TitleBar};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::colors::{Colors, START_OVER};
 use crate::panels::Panel;
-use crate::results::Results;
+use crate::results::{Results, Tick, Ticked};
 use crate::session::Side;
 use crate::window::{MainWindow, Mode, Offer, Toast};
 
@@ -79,12 +81,49 @@ impl Render for MainWindow {
                     )
                     .children(self.large(&colors, cx))
                     .children(self.rules_window(&colors, cx))
-                    .children(self.copy_window(&colors, cx)),
+                    .children(self.copy_window(&colors, cx))
+                    .children(self.delete_window(&colors, cx)),
             )
     }
 }
 
 impl MainWindow {
+    /// A checkbox of the list. The room around it counts too: it is small.
+    fn tick_box(
+        &self,
+        id: impl Into<ElementId>,
+        ticked: Ticked,
+        label: String,
+        run: impl Fn(&mut Self, &mut Context<Self>) + Clone + 'static,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let can_change = ticked.can_change();
+        let around = run.clone();
+        div()
+            .id("around-tick")
+            .flex_shrink_0()
+            .p(px(8.))
+            .m(px(-8.))
+            .when(can_change, |this| {
+                this.on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    around(this, cx);
+                }))
+            })
+            .child(
+                Checkbox::new(id)
+                    .checked(ticked.tick() == Tick::All)
+                    .indeterminate(ticked.tick() == Tick::Some)
+                    .disabled(!can_change)
+                    .accessibility_label(label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        run(this, cx);
+                    })),
+            )
+            .into_any_element()
+    }
+
     /// Where the mouse can take a side to change its width.
     fn edge(&self, panel: Panel, colors: &Colors, cx: &mut Context<Self>) -> Stateful<Div> {
         let id = match panel {
@@ -141,7 +180,7 @@ impl MainWindow {
                             .ghost()
                             .icon(Icon::empty().path(START_OVER))
                             .tooltip("Empty both lists. Your files are not touched.")
-                            .disabled(self.is_copying())
+                            .disabled(self.is_busy())
                             .on_click(cx.listener(|this, _, _, cx| this.start_over(cx)));
                         this.child(clickable().child(start_over))
                     }),
