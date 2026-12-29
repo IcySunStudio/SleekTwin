@@ -1,6 +1,6 @@
 use std::fs;
 
-use sleektwin_core::{News, Options, Progress, Rule, watch};
+use sleektwin_core::{NewCopy, News, Options, Progress, Rule, watch};
 use tempfile::TempDir;
 
 use super::*;
@@ -267,8 +267,8 @@ fn without_a_copy_in_reference_one_has_to_stay() {
             "- Phone/Camera, all its files: Keep one",
             "2 files, 1 subfolder",
             "  07/: Keep one",
-            "    b (1).jpg",
-            "  a (1).jpg",
+            "    b.jpg",
+            "  a.jpg",
             // Nothing is deleted there: these are only to know.
             "# Best identical folders, 2 files, 0",
             "= Best, all its files: Always kept",
@@ -297,13 +297,13 @@ fn without_a_copy_in_reference_one_has_to_stay() {
     assert_eq!(
         show(&results, &session, &view, ""),
         [
-            "# a (1).jpg, 4",
+            "# a.jpg, 4",
+            "- Phone/Camera/a.jpg: Keep one",
             "- Phone/Camera/a (1).jpg: Keep one",
             "- Phone/Camera/a (2).jpg: Keep one",
-            "- Phone/Camera/a.jpg: Keep one",
-            "# b (1).jpg, 3",
-            "- Phone/Camera/07/b (1).jpg: Keep one",
+            "# b.jpg, 3",
             "- Phone/Camera/07/b.jpg: Keep one",
+            "- Phone/Camera/07/b (1).jpg: Keep one",
         ]
     );
 }
@@ -618,7 +618,7 @@ fn copies_change_the_answers_like_a_new_check() {
         while !results.missing(None).is_empty() {
             let mut missing = results.missing(None);
             missing.retain(|_| random.below(3) == 0);
-            let copies: Vec<(usize, PathBuf)> = missing
+            let copies: Vec<NewCopy> = missing
                 .into_iter()
                 .map(|file| {
                     let path = &results.file(file).path;
@@ -626,7 +626,8 @@ fn copies_change_the_answers_like_a_new_check() {
                     let copy = disk.path("Photos/To sort").join(inside);
                     fs::create_dir_all(copy.parent().unwrap()).unwrap();
                     fs::copy(path, &copy).unwrap();
-                    (file, copy)
+                    let modified = copy.metadata().unwrap().modified().ok();
+                    (file, copy, modified)
                 })
                 .collect();
             results.add_copies(&copies);

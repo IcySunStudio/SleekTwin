@@ -3,11 +3,13 @@
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::ContextMenuExt;
 use gpui_kit::component::scroll::ScrollableElement;
-use gpui_kit::component::{Icon, IconName, v_virtual_list};
+use gpui_kit::component::{Icon, v_virtual_list};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+use sleektwin_core::BIN;
 use sleektwin_core::text::{files, number, several, size};
 
 use super::details::{Location, title};
@@ -18,7 +20,7 @@ use crate::duplicates::{Kind, Place};
 use crate::preview::{Picture, Preview};
 use crate::results::{Item, Row, before, place};
 use crate::session::{Side, name};
-use crate::window::MainWindow;
+use crate::window::{MainWindow, Mode};
 
 /// Between two blocks, and after the last one.
 pub const GAP: Pixels = px(10.);
@@ -133,24 +135,24 @@ impl MainWindow {
             _ => None,
         };
         let cells = match item {
-            _ if is_header(&row) => self.header(row, colors),
+            _ if is_header(&row) => self.header(row, colors, cx),
             Item::Place(block, place) => {
                 let content = duplicates.content(block, ground);
                 let place = content.places.get(place);
-                place.map(|place| self.place_cells(item, place, colors))
+                place.map(|place| self.place_cells(item, place, colors, cx))
             }
             Item::Copy(set, copy) => {
                 let modified = duplicates.modified(set, ground).nth(copy).flatten();
                 let copy = duplicates.copies(set, ground).nth(copy);
                 copy.map(|(side, path, _)| {
                     let modified = modified.map(date).unwrap_or_default();
-                    self.copy_cells(item, side, path, modified, colors)
+                    self.copy_cells(item, side, path, modified, colors, cx)
                 })
             }
             Item::Count(block) => {
                 let text = duplicates.subfolders(block, ground);
                 Some(vec![
-                    small(colors).pl(px(4.)).child(text).into_any_element(),
+                    small(colors).pl(px(26.)).child(text).into_any_element(),
                 ])
             }
             _ => Some(self.inside_cells(row, with_date, colors, cx)),
@@ -258,11 +260,23 @@ impl MainWindow {
     }
 
     /// The first line of a block, or of a file that is a block by itself.
-    fn header(&self, row: Row, colors: &Colors) -> Option<Vec<AnyElement>> {
+    fn header(&self, row: Row, colors: &Colors, cx: &mut Context<Self>) -> Option<Vec<AnyElement>> {
         let results = self.results.as_ref()?;
         let duplicates = results.duplicates();
         let gain = duplicates.gain_text(row.item);
         let mut parts = Vec::new();
+        let kind = match row.item {
+            Item::Block(block) => Some(duplicates.kind(block)),
+            Item::Set(set) => duplicates.kind_of_set(set),
+            _ => None,
+        };
+        parts.push(match kind {
+            Some(Kind::Reference) | None => no_tick(),
+            _ => {
+                let label = "Select everything that can go in this block";
+                self.tick_line(row.item, false, label.into(), cx)
+            }
+        });
         let (title, note) = match row.item {
             Item::Block(block) => {
                 parts.push(arrow(row.is_open, 18., colors.ink).into_any_element());
@@ -302,6 +316,33 @@ impl MainWindow {
         Some(parts)
     }
 
+    fn tick_line(
+        &self,
+        item: Item,
+        is_inside: bool,
+        label: String,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ticked = self
+            .results
+            .as_ref()
+            .map(|results| results.ticked(item, is_inside));
+        self.tick_box(
+            SharedString::from(format!("tick-{item:?}")),
+            ticked.unwrap_or_default(),
+            label,
+            move |this, cx| {
+                this.selected = Some(match item.owner() {
+                    // The details are about the whole block.
+                    Item::Set(set) if !is_inside => Item::Set(set),
+                    owner => owner,
+                });
+                this.tick(item, is_inside, cx);
+            },
+            cx,
+        )
+    }
+
     /// How many copies there are, and whether they have the same name.
     fn names(&self, set: usize) -> String {
         let Some(results) = &self.results else {
@@ -317,13 +358,19 @@ impl MainWindow {
         }
     }
 
-    fn place_cells(&self, item: Item, place: &Place, colors: &Colors) -> Vec<AnyElement> {
+    fn place_cells(
+        &self,
+        item: Item,
+        place: &Place,
+        colors: &Colors,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let path = self.session.shown(&place.path);
         let spread = match place.spread {
             0 => String::new(),
             n => format!("spread over {}", several(n, "subfolder")),
         };
-        self.line(item, place.side, &path, spread, place.count(), colors)
+        self.line(item, place.side, &path, spread, place.count(), colors, cx)
     }
 
     fn copy_cells(
@@ -333,12 +380,14 @@ impl MainWindow {
         path: &Path,
         modified: String,
         colors: &Colors,
+        cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let path = self.session.shown(path);
-        self.line(item, side, &path, String::new(), modified, colors)
+        self.line(item, side, &path, String::new(), modified, colors, cx)
     }
 
     /// One of the places of a block or of a file.
+    #[allow(clippy::too_many_arguments)] // One for each column.
     fn line(
         &self,
         item: Item,
@@ -347,9 +396,32 @@ impl MainWindow {
         more: String,
         count: String,
         colors: &Colors,
+        cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let (_, ink, _) = colors.side(side);
-        let answer = self.results.as_ref().map(|results| results.answer(item));
+        let results = self.results.as_ref();
+        // In a block with copies in the same folder, a line is several copies: only one of them goes.
+        let is_twice = match item {
+            Item::Place(block, _) => results.is_some_and(|r| r.duplicates().is_twice(block)),
+            _ => false,
+        };
+        let can_tick = side == Side::Cleanup && !is_twice;
+        let choice = results
+            .filter(|_| side == Side::Cleanup)
+            .and_then(|r| r.choice(item, false));
+        let answer = choice.or_else(|| Some(results?.answer(item)));
+        let tick = match side {
+            Side::Cleanup if can_tick => {
+                self.tick_line(item, false, format!("Select {}", name(path)), cx)
+            }
+            Side::Cleanup => no_tick(),
+            Side::Reference => Icon::empty()
+                .path(IconName::Lock.path())
+                .size(px(16.))
+                .flex_shrink_0()
+                .text_color(ink)
+                .into_any_element(),
+        };
         let start = match (path.parent(), item) {
             // There is room for the whole path, and the name says the least here.
             (Some(parent), Item::Copy(..) | Item::Place(..)) => {
@@ -362,6 +434,7 @@ impl MainWindow {
             _ => before(path),
         };
         vec![
+            tick,
             div()
                 .w(px(68.))
                 .flex_shrink_0()
@@ -427,6 +500,7 @@ impl MainWindow {
             depth,
             is_open,
         } = row;
+        let mut is_leaving = false;
         let (picture, title, note, bytes, modified) = match item {
             Item::Inside(block, folder) => {
                 let inside = duplicates.inside(block, folder, ground);
@@ -440,6 +514,12 @@ impl MainWindow {
             }
             Item::Set(set) => {
                 let path = results.path(item);
+                let block = duplicates.block_of(set);
+                let is_twice = block.is_some_and(|block| duplicates.is_twice(block));
+                let goes = results.goes(Mode::Duplicates);
+                let copies = duplicates.copies(set, ground);
+                let leaving = copies.filter(|(.., file)| file.is_some_and(|f| goes.contains(&f)));
+                let leaving: Vec<String> = leaving.map(|(_, copy, _)| name(copy)).collect();
                 let copies = duplicates.copies(set, ground);
                 let mut names: Vec<String> = Vec::new();
                 for (_, copy, _) in copies.take(COPIES) {
@@ -452,6 +532,17 @@ impl MainWindow {
                     file_icon(path, colors).into_any_element(),
                     name(path),
                     match &names[..] {
+                        // Which of them goes, when nothing else says it.
+                        _ if is_twice && !leaving.is_empty() => {
+                            is_leaving = true;
+                            match &leaving[..] {
+                                [one] => format!("{one} goes to the {BIN}"),
+                                [one, more @ ..] => {
+                                    format!("{one} and {} more go to the {BIN}", more.len())
+                                }
+                                [] => String::new(),
+                            }
+                        }
                         [] => String::new(),
                         [other] => format!("also named {other}"),
                         [other, more @ ..] => {
@@ -479,8 +570,20 @@ impl MainWindow {
                 .into_any_element(),
             _ => div().w(px(16.)).flex_shrink_0().into_any_element(),
         };
-        let (tone, answer) = results.answer(item);
+        let (tone, answer) = results
+            .choice(item, true)
+            .unwrap_or_else(|| results.answer(item));
+        let kind = match item {
+            Item::Inside(block, _) => Some(duplicates.kind(block)),
+            Item::Set(set) => duplicates.kind_of_set(set),
+            _ => None,
+        };
+        let tick = match kind {
+            Some(Kind::Reference) | None => no_tick(),
+            _ => self.tick_line(item, true, format!("Select {title}"), cx),
+        };
         vec![
+            tick,
             div()
                 .flex_1()
                 .min_w_0()
@@ -495,7 +598,10 @@ impl MainWindow {
                     div()
                         .min_w_0()
                         .truncate()
-                        .text_color(colors.muted)
+                        .text_color(match is_leaving {
+                            true => colors.red_ink,
+                            false => colors.muted,
+                        })
                         .child(note),
                 )
                 .into_any_element(),
@@ -530,7 +636,20 @@ impl MainWindow {
     ) -> Option<Vec<AnyElement>> {
         let results = self.results.as_ref()?;
         let (duplicates, ground) = (results.duplicates(), results.ground());
-        let location = |index: usize, side: Side, path: &Path, note: String| {
+        // What happens to the files of a line, once the user has chosen.
+        let fate = |line: Item, side: Side, count: usize| -> Option<(String, Hsla)> {
+            let choice = results
+                .choice(line, false)
+                .filter(|_| side == Side::Cleanup);
+            let (_, words) = choice?;
+            Some(match results.ticked(line, false).files {
+                0 => (words, colors.muted),
+                n if n == count => (format!("Goes to the {BIN}"), colors.red_ink),
+                n => (format!("{} to the {BIN}", files(n)), colors.red_ink),
+            })
+        };
+        let location = |index, side, path: &Path, note: String, fate: Option<(String, Hsla)>| {
+            let (fate, note_color) = fate.unwrap_or((String::new(), colors.muted));
             let title = match side {
                 Side::Cleanup => "Cleanup",
                 Side::Reference => "Reference, always kept",
@@ -540,8 +659,11 @@ impl MainWindow {
                 side,
                 title,
                 text: self.session.shown(path).display().to_string(),
-                note,
-                note_color: colors.muted,
+                note: match (note.is_empty(), fate.is_empty()) {
+                    (false, false) => format!("{note}. {fate}"),
+                    _ => format!("{note}{fate}"),
+                },
+                note_color,
                 path: Some(path.to_path_buf()),
             }
         };
@@ -569,7 +691,8 @@ impl MainWindow {
                 }
                 let note = modified.map(|time| format!("Modified {}", date(time)));
                 let note = note.unwrap_or_default();
-                parts.push(location(i, side, path, note).draw(colors, cx));
+                let fate = fate(Item::Copy(set, i), side, 1);
+                parts.push(location(i, side, path, note, fate).draw(colors, cx));
             }
             parts.extend(self.ignore_button(item, cx));
             return Some(parts);
@@ -598,7 +721,11 @@ impl MainWindow {
             if duplicates_is_twice(item, duplicates) {
                 note += ", with copies in the same folder";
             }
-            parts.push(location(i, place.side, &place.path, note).draw(colors, cx));
+            let fate = match item {
+                Item::Block(block) => fate(Item::Place(block, i), place.side, place.files),
+                _ => None,
+            };
+            parts.push(location(i, place.side, &place.path, note, fate).draw(colors, cx));
         }
         parts.extend(self.spread(item, &places, &spread, colors, cx));
         Some(parts)
@@ -673,6 +800,11 @@ fn frame(is_first: bool, is_last: bool, color: Hsla) -> impl IntoElement {
         .border_r_2()
         .when(is_first, |this| this.border_t_2().rounded_t(px(9.)))
         .when(is_last, |this| this.border_b_2().rounded_b(px(9.)))
+}
+
+/// The lines without a checkbox stay under the others.
+fn no_tick() -> AnyElement {
+    div().w(px(16.)).flex_shrink_0().into_any_element()
 }
 
 /// The last column.
