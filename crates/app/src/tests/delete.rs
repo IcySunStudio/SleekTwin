@@ -200,9 +200,12 @@ fn the_confirmation_says_where_the_files_are(cx: &mut TestAppContext) {
     app.add_file("Card/5.jpg", "sorted");
     app.drop_on("cleanup", &["Card"]);
     app.drop_on("reference", &["Photos"]);
+    app.add_file("Card/Notes/6.txt", "nowhere else either");
     app.click("scan");
     app.click("choose-safe");
     app.click("delete-ticked");
+    // Also in the folders that are not listed, because nothing goes there.
+    assert_eq!(app.deleting(|d| d.stays.missing), 2);
     let place = |name: &str, files| (name.to_string(), files);
     assert_eq!(
         app.places(),
@@ -222,6 +225,7 @@ fn the_confirmation_says_where_the_files_are(cx: &mut TestAppContext) {
 
     // A folder that goes whole is one line, whatever is inside.
     fs::remove_file(app.path("Card/WhatsApp/4.jpg")).unwrap();
+    fs::remove_dir_all(app.path("Card/Notes")).unwrap();
     app.click("scan");
     app.click("choose-safe");
     app.click("delete-ticked");
@@ -242,12 +246,25 @@ fn what_has_changed_stays(cx: &mut TestAppContext) {
     assert!(app.shows("failures") && app.exists("Phone/Old/d.jpg"));
     app.press("escape");
     assert_eq!(app.count(), 0);
-    assert!(!app.shows("delete"));
-
-    // Without the only copy, nothing goes.
+    assert!(!app.shows("delete") && !app.shows("choose-safe"));
+    // Its answer is not certain any more.
+    assert_eq!(app.answer("Old"), "? Can’t tell");
     app.click("scan");
-    fs::remove_file(app.path("Photos/2026/c.jpg")).unwrap();
-    assert!(!app.shows("choose-safe"));
+    assert_eq!(app.answer("Old"), "! Keep: 1 missing");
+}
+
+#[gpui_kit::test]
+fn what_is_not_there_any_more_leaves_the_results(cx: &mut TestAppContext) {
+    let mut app = App::with_results(cx);
+    app.click("choose-safe");
+    fs::remove_file(app.path("Phone/Camera/c.jpg")).unwrap();
+    app.click("delete-ticked");
+    app.click("start-delete");
+    let failed = app.delete_done(|d| d.failed.clone());
+    assert_eq!(failed[0].1, "it is not there any more");
+    app.click("close-delete");
+    app.click("as-list");
+    assert_eq!(app.rows(), ["a.jpg", "b.jpg"]);
 }
 
 #[gpui_kit::test]
@@ -260,6 +277,9 @@ fn nothing_goes_without_its_copy(cx: &mut TestAppContext) {
     assert_eq!(app.delete_done(|d| (d.moved, d.failed.len())), (0, 2));
     assert!(app.exists("Phone/Camera/c.jpg") && app.exists("Phone/Old/d.jpg"));
     assert!(!app.shows("open-bin"));
+    app.click("close-delete");
+    assert_eq!(app.answer("Old"), "? Can’t tell");
+    assert!(!app.shows("choose-safe"));
 }
 
 #[gpui_kit::test]
@@ -525,4 +545,22 @@ fn the_files_of_the_system_go_with_their_folder(cx: &mut TestAppContext) {
     assert_eq!(ignored(&mut app), 1);
     app.click("scan");
     assert_eq!(ignored(&mut app), 1);
+}
+
+#[gpui_kit::test]
+fn everything_fits_in_a_small_window(cx: &mut TestAppContext) {
+    let mut app = App::with_results(cx);
+    app.click("choose-safe");
+    for (width, has_export) in [(1440., true), (960., false)] {
+        app.cx.simulate_resize(gpui_kit::size(px(width), px(600.)));
+        assert_eq!(app.shows("export"), has_export);
+        let ends = app.cx.update(|window, cx| {
+            window.render_frame(cx);
+            let clear = window.find("untick-all").bounds();
+            (clear.right(), window.find("copy-missing").bounds().left())
+        });
+        assert!(ends.0 < ends.1, "{ends:?} in {width}");
+    }
+    app.click("untick-all");
+    assert!(app.shows("export"));
 }

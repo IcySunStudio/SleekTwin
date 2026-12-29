@@ -13,7 +13,12 @@ use crate::colors::Colors;
 use crate::window::{MainWindow, Mode};
 
 impl MainWindow {
-    pub fn bar(&self, colors: &Colors, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub fn bar(
+        &self,
+        is_wide: bool,
+        colors: &Colors,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let report = self.results.as_ref().map(|results| results.report());
         let unread = report.map_or(0, |report| report.reference_problems.len());
         let cache = report.and_then(|report| report.cache_problem.clone());
@@ -52,7 +57,8 @@ impl MainWindow {
             let text = format!("{} selected, {}", files(ticks.files), size(ticks.bytes));
             div()
                 .flex()
-                .gap(px(10.))
+                .flex_wrap()
+                .gap_x(px(10.))
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(text))
                 .child(
                     div()
@@ -100,17 +106,28 @@ impl MainWindow {
                 .when(!self.can_delete(), |this| this.tooltip("After the scan"))
                 .on_click(cx.listener(|this, _, _, cx| this.tick_shown(cx)))
         });
+        let export = (is_wide || ticks.files == 0).then(|| {
+            button("export", "Export CSV")
+                .outline()
+                .h(px(32.))
+                .px(px(14.))
+                .disabled(self.rows.is_empty())
+                .tooltip("The rows of the list, with its filters")
+                .on_click(cx.listener(|this, _, _, cx| this.export(cx)))
+        });
         let delete = (ticks.files > 0).then(|| {
-            button(
-                "delete-ticked",
-                format!("Move {} to {BIN}…", count(ticks.files)),
-            )
-            .primary()
-            .h(px(32.))
-            .px(px(14.))
-            .disabled(!self.can_delete())
-            .when(!self.can_delete(), |this| this.tooltip("After the scan"))
-            .on_click(cx.listener(|this, _, window, cx| this.open_delete(window, cx)))
+            // The number is on the left too.
+            let label = match is_wide {
+                true => format!("Move {} to {BIN}…", count(ticks.files)),
+                false => format!("Move to {BIN}…"),
+            };
+            button("delete-ticked", label)
+                .primary()
+                .h(px(32.))
+                .px(px(14.))
+                .disabled(!self.can_delete())
+                .when(!self.can_delete(), |this| this.tooltip("After the scan"))
+                .on_click(cx.listener(|this, _, window, cx| this.open_delete(window, cx)))
         });
         div()
             .flex_shrink_0()
@@ -135,15 +152,7 @@ impl MainWindow {
                             .map(|text| small(colors).text_color(colors.orange_ink).child(text)),
                     ),
             )
-            .child(
-                button("export", "Export CSV")
-                    .outline()
-                    .h(px(32.))
-                    .px(px(14.))
-                    .disabled(self.rows.is_empty())
-                    .tooltip("The rows of the list, with its filters")
-                    .on_click(cx.listener(|this, _, _, cx| this.export(cx))),
-            )
+            .children(export)
             .children(copy)
             .children(choose)
             .children(delete)

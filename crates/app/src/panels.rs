@@ -25,6 +25,8 @@ pub struct Layout {
     /// Not shown when the rows need its place.
     pub right: Option<f32>,
     pub with_dates: bool,
+    /// Whether all the buttons fit below the rows, next to what is ticked.
+    pub is_wide: bool,
 }
 
 impl Panel {
@@ -40,6 +42,8 @@ impl Panel {
 /// What the rows and their filters need between the two sides, without the dates and with them.
 const ROWS: f32 = 680.;
 const ROWS_WITH_DATES: f32 = 740.;
+/// What the bottom of the window needs for all its buttons.
+const WIDE: f32 = 920.;
 
 impl Widths {
     pub fn layout(&self, window: f32) -> Layout {
@@ -54,6 +58,7 @@ impl Widths {
             left,
             right,
             with_dates: window - left - right.unwrap_or(0.) >= ROWS_WITH_DATES,
+            is_wide: window - left >= WIDE,
         }
     }
 
@@ -92,6 +97,7 @@ mod tests {
             left: 280.,
             right: Some(320.),
             with_dates: true,
+            is_wide: true,
         };
         assert_eq!(usual.layout(1440.), expected);
         for window in 600..2000 {

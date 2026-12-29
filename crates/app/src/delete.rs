@@ -7,7 +7,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::*;
-use sleektwin_core::{DeleteProgress, Deletion, Rule, Status, ToDelete, delete, has_recycle_bin};
+use sleektwin_core::{
+    DeleteProgress, Deletion, NotMoved, Rule, Status, ToDelete, delete, has_recycle_bin,
+};
 
 use crate::results::{Item, Results, Tick, place};
 use crate::session::{Session, Side, name};
@@ -83,7 +85,7 @@ pub struct Done {
 
 /// What the other thread gives back.
 struct Outcome {
-    said: Vec<(usize, Result<(), String>)>,
+    said: Vec<(usize, Result<(), NotMoved>)>,
     folders: Vec<PathBuf>,
     /// Without what is gone.
     results: Results,
@@ -236,13 +238,23 @@ fn plan(results: &Results, session: &Session, mode: Mode) -> Deleting {
         .sort_by_key(|place| std::cmp::Reverse(place.bytes));
 
     if mode == Mode::Missing {
-        // Only for a folder ticked whole: around a file ticked by itself, it is obvious that the rest stays.
-        for &folder in places.iter().filter(|folder| !cut.contains(folder)) {
-            let totals = results.folder(folder).totals;
-            if results.ticked(Item::Folder(folder), false).tick() == Tick::All {
-                deleting.stays.missing += totals.missing;
-                deleting.stays.ignored += totals.ignored;
-                deleting.stays.unknown += totals.cant_tell;
+        // Only for the folders ticked whole: around a file ticked by itself, it is obvious that the rest stays.
+        // Each folder comes after the one around it.
+        let mut is_partly_ticked = vec![false; inside.len()];
+        for folder in 0..inside.len() {
+            let around = results.folder(folder).parent;
+            if around.is_some_and(|around| !is_partly_ticked[around]) {
+                continue;
+            }
+            match results.ticked(Item::Folder(folder), false).tick() {
+                Tick::Nothing => {}
+                Tick::Some => is_partly_ticked[folder] = true,
+                Tick::All => {
+                    let totals = results.folder(folder).totals;
+                    deleting.stays.missing += totals.missing;
+                    deleting.stays.ignored += totals.ignored;
+                    deleting.stays.unknown += totals.cant_tell;
+                }
             }
         }
     }
@@ -384,7 +396,7 @@ impl MainWindow {
             ..deletion(results, &self.session, deleting)
         };
         let places = deleting.files.clone();
-        let before = results.copy();
+        let mut before = results.copy();
         let progress = Arc::new(DeleteProgress::default());
         let work = cx.background_spawn({
             let progress = progress.clone();
@@ -394,8 +406,15 @@ impl MainWindow {
                     let mut said = Vec::new();
                     let tell = |i: usize, result| said.push((places[i], result));
                     let folders = delete(&deletion, &progress, tell);
-                    let gone = said.iter().filter(|(_, result)| result.is_ok());
-                    let gone: HashSet<usize> = gone.map(|(file, _)| *file).collect();
+                    let (mut gone, mut doubtful) = (HashSet::new(), Vec::new());
+                    for (file, result) in &said {
+                        match result {
+                            Ok(()) | Err(NotMoved::Gone) => drop(gone.insert(*file)),
+                            Err(NotMoved::Changed(why)) => doubtful.push((*file, why.clone())),
+                            Err(NotMoved::Refused(_)) => {}
+                        }
+                    }
+                    before.doubt(doubtful);
                     let results = before.without(&gone, &folders);
                     Outcome {
                         said,
@@ -461,9 +480,10 @@ impl MainWindow {
                     done.moved += 1;
                     done.bytes += file.size;
                 }
-                Err(why) => done
-                    .failed
-                    .push((place(&self.session, Side::Cleanup, &file.path), why)),
+                Err(why) => {
+                    let file = place(&self.session, Side::Cleanup, &file.path);
+                    done.failed.push((file, why.to_string()));
+                }
             }
         }
         let folders = outcome.folders.iter();
