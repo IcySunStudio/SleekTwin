@@ -26,8 +26,8 @@ pub use compare::{End, News, check, watch};
 pub use copy::{CopyProgress, Listed, NotCounted, ToCopy, copy, free_space};
 pub use folders::{cache_folder, create_private, settings_folder};
 pub use ignore::Rule;
-pub use list::{Problem, is_online_only};
-pub use report::{Answer, Copies, FileResult, Report, Status, Totals, Twin, Twins};
+pub use list::{ONLY_ONLINE, Problem, is_online_only};
+pub use report::{Answer, Copies, Doubt, FileResult, Report, Status, Suspect, Totals, Twin, Twins};
 
 pub struct Options {
     /// The folders you would like to empty.

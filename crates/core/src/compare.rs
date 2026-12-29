@@ -9,7 +9,7 @@ use crate::cache::Cache;
 use crate::identity::{Identity, is_same_place};
 use crate::list::{Found, Problem, Side, list};
 use crate::read::{Content, Hash, Part, Reading};
-use crate::report::{Copies, FileResult, Report, Status, Twin, Twins};
+use crate::report::{Copies, Doubt, FileResult, Report, Status, Suspect, Twin, Twins};
 use crate::{Error, Options, Progress, Rule, display_path};
 
 /// What a check says on the way.
@@ -138,7 +138,7 @@ pub fn watch(
             path: problem.path,
             size: 0,
             modified: None,
-            status: Status::CantTell(problem.reason),
+            status: Status::CantTell(Doubt::NotRead(problem.reason)),
             in_hidden: false,
         };
         (result, None)
@@ -264,7 +264,7 @@ struct Search<'a> {
     progress: &'a Progress,
     end: &'a mut End,
     /// Reference files of which nothing could be read, by size.
-    unread: HashMap<u64, PathBuf>,
+    unread: HashMap<u64, Arc<Suspect>>,
 }
 
 /// Everything that was listed.
@@ -409,7 +409,10 @@ impl Search<'_> {
         let (looks, ours_failed, theirs_failed) = self.look(&left, &right)?;
         for (i, reason) in theirs_failed {
             let file = &self.files.theirs[i];
-            self.unread.insert(file.size, file.path.clone());
+            let mut suspect = self.unread.remove(&file.size);
+            Suspect::add(&mut suspect, &file.path, &reason);
+            self.unread
+                .extend(suspect.map(|suspect| (file.size, suspect)));
             self.end.problem(file, reason);
         }
         let empty_or_missing = |file: &Found| match file.size {
@@ -418,7 +421,7 @@ impl Search<'_> {
         };
         let mut statuses: Vec<Status> = self.files.ours.iter().map(empty_or_missing).collect();
         for (i, reason) in ours_failed {
-            statuses[i] = Status::CantTell(reason);
+            statuses[i] = Status::CantTell(Doubt::NotRead(reason));
         }
         for ((size, _), look) in &looks {
             let copies = match look.theirs.is_empty() || !Part::Ends.is_whole(*size) {
@@ -589,10 +592,12 @@ impl Search<'_> {
                         let look = looks.entry(content.hash).or_default();
                         look.ours.push((i, content.identity));
                     }
-                    Err(reason) => answers.push((i, Status::CantTell(reason))),
+                    Err(reason) => {
+                        answers.push((i, Status::CantTell(Doubt::NotRead(reason))));
+                    }
                 }
             }
-            let mut unread = unread.get(&size);
+            let mut unread = unread.get(&size).cloned();
             for (&i, content) in theirs.iter().zip(contents) {
                 match content {
                     Ok(content) => {
@@ -600,7 +605,7 @@ impl Search<'_> {
                         look.theirs.push((i, content.identity));
                     }
                     Err(reason) if both => {
-                        unread = Some(&files.theirs[i].path);
+                        Suspect::add(&mut unread, &files.theirs[i].path, &reason);
                         end.problem(&files.theirs[i], reason);
                     }
                     // This says nothing about the files of Cleanup.
@@ -618,8 +623,11 @@ impl Search<'_> {
                 let copies = files.copies(look);
                 answers.extend(look.ours.iter().map(|(i, identity)| {
                     let status = match look.theirs.is_empty() {
-                        true => no_copy(unread),
-                        false => copies.status(&files.ours[*i].path, identity, unread),
+                        true => no_copy(unread.as_ref()),
+                        false => {
+                            let path = &files.ours[*i].path;
+                            copies.status(path, identity, unread.as_ref())
+                        }
                     };
                     (*i, status)
                 }));
@@ -633,14 +641,9 @@ impl Search<'_> {
 }
 
 /// For a file whose content was not found. `unread` is a Reference file that could have it.
-fn no_copy(unread: Option<&PathBuf>) -> Status {
+fn no_copy(unread: Option<&Arc<Suspect>>) -> Status {
     match unread {
-        Some(path) => {
-            let path = display_path(path);
-            Status::CantTell(format!(
-                "it could be this one, which cannot be read: {path}"
-            ))
-        }
+        Some(suspect) => Status::CantTell(Doubt::CouldBe(suspect.clone())),
         None => Status::Missing,
     }
 }
@@ -709,7 +712,7 @@ impl SameContent {
     }
 
     /// The answer for a file of Cleanup. `unread` is a Reference file that could have the same content.
-    fn status(&self, path: &Path, identity: &Identity, unread: Option<&PathBuf>) -> Status {
+    fn status(&self, path: &Path, identity: &Identity, unread: Option<&Arc<Suspect>>) -> Status {
         let names_in_common = |i: &usize| {
             let pairs = self.paths[*i].iter().rev().zip(path.iter().rev());
             pairs.take_while(|(a, b)| a == b).count()
