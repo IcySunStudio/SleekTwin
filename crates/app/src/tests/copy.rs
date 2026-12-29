@@ -45,10 +45,6 @@ impl App<'_> {
         }
         assert_eq!(self.selected(), name);
     }
-
-    fn exists(&self, name: &str) -> bool {
-        self.path(name).exists()
-    }
 }
 
 #[gpui_kit::test]
@@ -286,7 +282,7 @@ fn a_file_that_cannot_be_copied_stays_missing(cx: &mut TestAppContext) {
     assert_eq!(failed.len(), 1);
     assert_eq!(failed[0].0.replace('\\', "/"), "Phone/Camera/b.jpg");
     assert!(failed[0].1.contains("changed"));
-    assert!(app.shows("copy-failures") && app.shows("show-copies"));
+    assert!(app.shows("failures") && app.shows("show-copies"));
     app.click("close-copy");
     assert_eq!(app.headline().unwrap(), "1 file is not in Reference");
 }
