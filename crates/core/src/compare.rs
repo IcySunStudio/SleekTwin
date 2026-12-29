@@ -4,6 +4,7 @@ use std::hash::Hash as Key;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
+use std::time::SystemTime;
 
 use crate::cache::Cache;
 use crate::identity::{Identity, is_same_place};
@@ -341,7 +342,7 @@ impl Files<'_> {
         let ours = look.ours.iter().map(|(i, id)| (&self.ours[*i], id));
         // Cleanup first: a file that is there can be deleted, even if Reference shows it too.
         let all: Vec<(&Found, &Identity)> = ours.chain(theirs).collect();
-        let copies = all.iter().map(|(file, id)| (file.path.clone(), **id));
+        let copies = all.iter().map(|(file, id)| (*file, **id));
         let copies = SameContent::new(copies.collect());
         let is_first = |place: usize| {
             let (file, identity) = all[place];
@@ -383,11 +384,7 @@ impl Files<'_> {
     /// What Reference has of this content.
     fn copies(&self, look: &Look) -> SameContent {
         let copies = look.theirs.iter();
-        let mut copies = SameContent::new(
-            copies
-                .map(|(i, id)| (self.theirs[*i].path.clone(), *id))
-                .collect(),
-        );
+        let mut copies = SameContent::new(copies.map(|(i, id)| (&self.theirs[*i], *id)).collect());
         let ours = look.ours.iter();
         let in_cleanup = ours.flat_map(|(i, id)| copies.itself(&self.ours[*i].path, id));
         let in_cleanup: BTreeSet<usize> = in_cleanup.collect();
@@ -668,6 +665,7 @@ impl End {
 /// The Reference files that are all identical.
 struct SameContent {
     paths: Arc<[PathBuf]>,
+    modified: Arc<[Option<SystemTime>]>,
     identities: Vec<Identity>,
     /// To find a file among thousands of copies without looking at each of them.
     by_number: HashMap<Option<u64>, Vec<usize>>,
@@ -677,15 +675,16 @@ struct SameContent {
 }
 
 impl SameContent {
-    fn new(copies: Vec<(PathBuf, Identity)>) -> SameContent {
+    fn new(copies: Vec<(&Found, Identity)>) -> SameContent {
         let mut by_number: HashMap<_, Vec<usize>> = HashMap::new();
         for (i, (_, identity)) in copies.iter().enumerate() {
             by_number.entry(identity.number()).or_default().push(i);
         }
-        let (paths, identities): (Vec<PathBuf>, _) = copies.into_iter().unzip();
+        let files = copies.iter().map(|(file, _)| file);
         SameContent {
-            paths: paths.into(),
-            identities,
+            paths: files.clone().map(|file| file.path.clone()).collect(),
+            modified: files.map(|file| file.modified).collect(),
+            identities: copies.iter().map(|(_, identity)| *identity).collect(),
             by_number,
             in_cleanup: Arc::default(),
         }
@@ -724,6 +723,7 @@ impl SameContent {
         match closest {
             Some(closest) => Status::Safe(Copies {
                 all: self.paths.clone(),
+                modified: self.modified.clone(),
                 closest,
                 in_cleanup: self.in_cleanup.clone(),
             }),
