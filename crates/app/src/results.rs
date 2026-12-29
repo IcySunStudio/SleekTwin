@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use sleektwin_core::text::{files as count_files, number, several, size};
-use sleektwin_core::{Answer, End, FileResult, News, Report, Rule, Status, Totals, Twins};
+use sleektwin_core::{Answer, Doubt, End, FileResult, News, Report, Rule, Status, Totals, Twins};
 
 use crate::duplicates::{self, Duplicates, Ground, Kind};
 use crate::session::{How, Place, Session, Side, name};
@@ -1186,7 +1186,8 @@ impl Results {
             Status::SameFile(_) => "This very file, through another path".into(),
             Status::Empty => "Empty, nothing to lose".into(),
             Status::Missing => "No copy found".into(),
-            Status::CantTell(why) => why.clone(),
+            Status::CantTell(Doubt::NotRead(reason)) => reason.clone(),
+            Status::CantTell(Doubt::CouldBe(_)) => "Not compared".into(),
             Status::Unread => "Looks identical".into(),
             Status::Ignored(_) => "Not checked".into(),
             Status::Leftover(_) => "Goes with its folder".into(),

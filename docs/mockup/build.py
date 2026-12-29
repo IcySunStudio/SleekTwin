@@ -15,6 +15,7 @@ PROPS = (
     '"startTriage":{"editor":"boolean"},'
     '"startEmpty":{"editor":"boolean"},'
     '"startCopy":{"editor":"enum","options":["","ask","out","run","done"],"default":""},'
+    '"startFocus":{"editor":"text"},'
     '"$preview":{"width":1440,"height":860}}'
 )
 
