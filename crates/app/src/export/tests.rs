@@ -1,6 +1,6 @@
 use std::fs;
 
-use sleektwin_core::{Options, Progress, check, display_path};
+use sleektwin_core::{Doubt, FileResult, Options, Progress, Report, Suspect, check, display_path};
 use tempfile::TempDir;
 
 use super::*;
@@ -313,4 +313,34 @@ fn a_comma_is_for_decimals_in_some_languages() {
     for locale in ["en_US.UTF-8", "C.UTF-8", "POSIX", "ja_JP", ""] {
         assert_eq!(separator_of(locale), ',', "{locale}");
     }
+}
+
+/// The window shows it in the details, and the table has no other place for it.
+#[test]
+fn the_file_that_could_be_a_copy_is_in_the_note() {
+    let (disk, session, _) = results(&[("Phone/a.jpg", "photo"), ("Photos/b.jpg", "other")], &[]);
+    let suspect = Suspect {
+        path: "b.jpg".into(),
+        reason: "denied".into(),
+        others: 0,
+    };
+    let folder = session.folders(Side::Cleanup)[0].real.clone();
+    let file = FileResult {
+        path: folder.join("a.jpg"),
+        size: 5,
+        modified: None,
+        status: Status::CantTell(Doubt::CouldBe(suspect.into())),
+        in_hidden: false,
+    };
+    let report = Report {
+        cleanup: vec![folder],
+        files: vec![file],
+        ..Report::default()
+    };
+    let results = (disk, session.clone(), Results::new(session, report));
+    let lines = lines(&results, &shown(Mode::Missing, View::default()));
+    assert_eq!(
+        columns(&lines, &[4, 6]),
+        [" | it could be this one, which cannot be read: b.jpg, denied"]
+    );
 }
