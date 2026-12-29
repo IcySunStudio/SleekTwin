@@ -14,7 +14,7 @@ const DEC0 = { name: 'Phone 2026-12', path: CL + 'Phone 2026-12', n: 2360, found
 const FILES0 = [
  ['f1', 'cam', 'IMG_0412.jpg', 3.1, '12-03', 'miss'],
  ['f2', 'cam', '.trashed-1799020800-IMG_0390.jpg', 2.9, '12-05', 'miss'],
- ['f3', 'cam', 'VID_0107.mp4', 96, '12-06', 'unk'],
+ ['f3', 'cam', 'Trip.gpx', 0.2, '12-06', 'unk'],
  ['f4', 'cam', 'IMG_0413.jpg', 2.8, '12-03', 'ok', 'Beach', 'sunset.jpg'],
  ['f5', 'cam', 'IMG_0420.jpg', 3.6, '12-04', 'ok', 'Beach', 'IMG_0420.jpg'],
  ['f6', 'ski', 'IMG_0398.jpg', 3.4, '11-28', 'ok', 'Ski', 'IMG_0398.jpg'],
@@ -69,7 +69,7 @@ const LEFT = { 'WhatsApp Images\\.thumbnails': 409 };
 const kindOfRule = (v) => /^([a-z]:|[\\/])/i.test(v) ? 'abs' : /[\\/]/.test(v) ? 'rel' : /[*?]/.test(v) ? 'pat' : 'name';
 const meaning = (v) => { const k = kindOfRule(v); return k === 'abs' ? 'Only this folder or file' : k === 'rel' ? 'Every path that ends with ' + v : k === 'name' ? 'Every file or folder named “' + v + '”' : /^\*[^*?]+$/.test(v) ? 'Every name that ends with ' + v.slice(1) : 'Every name like this one, where * stands for any text'; };
 const matcher = (v) => { const c = (x) => x.replace(/\//g, '\\').toLowerCase(), k = kindOfRule(v), body = c(v).replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^\\\\]*').replace(/\?/g, '[^\\\\]'), re = new RegExp((k === 'abs' ? '^' : '(^|\\\\)') + body + '(\\\\|$)'); return (path) => re.test(c(path)); };
-const kindOf = (name) => /mp4$/.test(name) ? 'Video' : 'Image';
+const kindOf = (name) => /mp4$/.test(name) ? 'Video' : /jpg$/.test(name) ? 'Image' : name.split('.').pop().toUpperCase() + ' file';
 const iconOf = (n) => /mp4$/.test(n) ? 'M3 3h12v12H3zM6 3v12M12 3v12M3 9h12M3 6h3M3 12h3M12 6h3M12 12h3' : /jpg$/.test(n) ? 'M3 3h12v12H3zM3 13l3-3 2 2 4-4 3 3M7 6v1' : 'M4 2h6.2L14 5.8V16H4zM10 2v4h4';
 
 class Component extends DCLogic {
@@ -104,7 +104,7 @@ class Component extends DCLogic {
  const togLeaf = (ids, on) => { const n = { ...sel }, e = { ...ex }; ids.forEach((id) => { if (on) n[id] = 1; else delete n[id]; FILES.forEach((f) => { if (f.p === id && f.st === 'ok') { delete n[f.id]; delete e[f.id]; } }); }); set({ sel: n, ex: e }); };
  const togFile = (f) => { const n = { ...sel }, e = { ...ex }; if (f.st === 'ok' && sel[f.p]) { if (e[f.id]) delete e[f.id]; else e[f.id] = 1; } else if (n[f.id]) delete n[f.id]; else n[f.id] = 1; set({ sel: n, ex: e }); };
  const fold = (id) => () => set({ open: { ...open, [id]: !open[id] } });
- const defFocus = isCmp ? (P.startTriage ? 'f1' : isFiles ? 'f5' : P.startMenu ? 'wa' : 'ski') : isFiles ? 'g0.0' : 'g0';
+ const defFocus = isCmp ? (P.startFocus ? P.startFocus : P.startTriage ? 'f1' : isFiles ? 'f5' : P.startMenu ? 'wa' : 'ski') : isFiles ? 'g0.0' : 'g0';
  const focus = s.focus && (isCmp ? s.focus[0] !== 'g' : s.focus[0] === 'g') ? s.focus : defFocus;
  const bg = (id) => id === focus ? 'var(--focus)' : 'var(--card)';
  const menuAt = (id, side, name, path) => (e) => {
@@ -128,7 +128,7 @@ class Component extends DCLogic {
  const missingAt = (id) => { const f = FILES.find((x) => x.id === id); return f ? (f.st === 'miss' ? 1 : 0) : id === 'dec' ? total(['cam', 'wa', 'ski']).miss : LEAF[id] ? stat(id).miss : 0; };
  const ask = (id) => { const left = total(Object.keys(LEAF)).miss; const f = FILES.find((x) => x.id === id); set({ menu: null, copy: { step: 'ask', id, n: f ? 1 : left, mb: f ? f.mb : MISSING.mb * left / MISSING.n } }); };
  const verdict = (st, ok, busy) => st.miss ? ['! Keep: ' + st.miss + ' missing', ...TONE.miss] : st.n > st.found ? ['? Can’t tell', ...TONE.unk] : !ok ? [busy, ...TONE.chk] : st.ign ? ['✓ Safe, ' + num(st.ign) + ' ignored', 'var(--dropBg)', WARN] : ['✓ Safe to delete', ...TONE.ok];
- const isFile = (x) => /\.(jpg|mp4)$/.test(x), sizeOf = (x) => { const l = Object.values(LEAF).find((y) => y.path.endsWith('\\' + x)); return isFile(x) ? 1 : l ? l.n + Object.keys(LEFT).filter((y) => y.startsWith(x + '\\')).reduce((a, y) => a + LEFT[y], 0) : LEFT[x] ?? null; };
+ const isFile = (x) => /\.(jpg|mp4|gpx)$/.test(x), sizeOf = (x) => { const l = Object.values(LEAF).find((y) => y.path.endsWith('\\' + x)); return isFile(x) ? 1 : l ? l.n + Object.keys(LEFT).filter((y) => y.startsWith(x + '\\')).reduce((a, y) => a + LEFT[y], 0) : LEFT[x] ?? null; };
  const sides = ['Cleanup', 'Reference'].map((title, k) => ({ title, ink: k ? BLUE : WARN, color: k ? 'var(--bl)' : 'var(--or)', addAria: 'Add a folder to ' + title, hint: k ? 'Optional. Nothing is ever deleted here.' : 'Folders to empty, e.g. phone backups',
   zone: dropping ? '2px dashed ' + (k ? 'var(--bl)' : 'var(--or)') : 'none', none: !dropping && !chosen.some((c) => c.side === k), add: () => { const c = CHOSEN.find((x) => x.side === k && !chosen.some((y) => y.name === x.name)); if (c) change([...chosen, { ...c, except: [] }], true); }, target: dropping && !!k, drop: () => change([...adding('Phone 2026-12', DRAG), { side: 1, name: DRAG, at: CL + 'Phone 2026-12', n: '846 files, 620 MB', sample: 'Sent', except: [] }], true),
   cards: chosen.filter((c) => c.side === k).map((c) => { const some = c.except.filter(isFile); return { ...c, remove: () => change(chosen.filter((x) => x !== c), true), removeAria: 'Remove ' + c.name + ' from ' + title, target: dropping && c.name === 'Phone 2026-12', drop: () => change(adding(c.name, DRAG)), pickSub: () => change(adding(c.name, c.sample), !!k), pickAria: 'Ignore a subfolder of ' + c.name,
@@ -148,7 +148,7 @@ class Component extends DCLogic {
   const on = fOn(f), ok = f.st === 'ok', same = f.ref === f.name, tone = TONE[ok && !ready(f.p) ? 'chk' : f.st];
   return { ...base, id: f.id, kind: f.st, fade: f.hid ? 0.45 : 1, tip: f.hid ? 'Hidden file: ' + f.name : f.name, pad, on, dis: !ok, toggle: () => togFile(f), aria: 'Select ' + f.name, focus: () => set({ focus: f.id }), menuA: menuAt(f.id, 'Cleanup', f.name, pathOf(f)), menuB: ok ? menuAt(f.id, 'Reference', f.ref) : (e) => e.preventDefault(),
    name: f.name, deco: on && ok ? 'line-through' : 'none', note: on ? 'Goes to the Recycle Bin' : flat ? LEAF[f.p].path.slice(CL.length) : '', noteColor: on ? RED : MUT,
-   size: size(f.mb), date: f.date, sym: ok ? (same ? '=' : '≈') : f.st === 'miss' ? '' : '?', symColor: 'var(--mut2)', hasRef: ok, noRef: !ok, refPre: '', refName: f.ref ?? '', more: ALSO[f.id] ? '+' + ALSO[f.id].length + ' copies' : '', refNote: ok ? f.dir.slice(0, -1) + (same ? '' : ', name differs') : f.st === 'miss' ? 'No copy found' : 'File could not be read',
+   size: size(f.mb), date: f.date, sym: ok ? (same ? '=' : '≈') : f.st === 'miss' ? '' : '?', symColor: 'var(--mut2)', hasRef: ok, noRef: !ok, refPre: '', refName: f.ref ?? '', more: ALSO[f.id] ? '+' + ALSO[f.id].length + ' copies' : '', refNote: ok ? f.dir.slice(0, -1) + (same ? '' : ', name differs') : f.st === 'miss' ? 'No copy found' : 'Not compared',
    refNoteColor: ok && !same ? WARN : MUT, st: ok ? (ready(f.p) ? '✓ Safe to delete' : busy) : f.st === 'miss' ? '! Missing' : '? Can’t tell', stBg: tone[0], stInk: tone[1], bg: bg(f.id) };
  };
  if (isFiles) {
@@ -211,7 +211,7 @@ class Component extends DCLogic {
  } else if (focus[0] === 'f' || focus[0] === 'm') {
   const f = FILES.find((x) => x.id === focus), same = f.ref === f.name, kind = kindOf(f.name);
   p = { folder: false, photo: kind === 'Image', video: kind === 'Video', name: f.name, meta: (f.hid ? 'Hidden ' + kind.toLowerCase() : kind) + ', ' + size(f.mb), list: [],
-   copies: [{ ...side(0), path: LEAF[f.p].path + '\\' + f.name, note: 'Modified ' + f.date + (f.st === 'miss' ? '. Not in Reference.' : f.st === 'unk' ? '. Could not be read.' : ''), noteColor: f.st === 'ok' ? MUT : RED }].concat(f.ref ? [{ ...side(1), path: RF + f.dir + f.ref, note: same ? 'Same name' : 'Same content, name differs', noteColor: same ? MUT : WARN }] : []) };
+   copies: [{ ...side(0), path: LEAF[f.p].path + '\\' + f.name, note: 'Modified ' + f.date + (f.st === 'miss' ? '. Not in Reference.' : f.st === 'unk' ? '. Could not be compared.' : ''), noteColor: f.st === 'ok' ? MUT : RED }].concat(f.ref ? [{ ...side(1), path: RF + f.dir + f.ref, note: same ? 'Same name' : 'Same content, name differs', noteColor: same ? MUT : WARN }] : f.st === 'unk' ? [{ ...side(1), label: 'Reference, same size', path: RF + '2026\\Lake\\Sunday.gpx', note: 'Only online. Download it, then scan again to compare them.', noteColor: WARN }] : []) };
  } else {
   const l = focus === 'dec' ? DEC : LEAF[focus], pct = l.found === l.n ? '100%' : (Math.floor(l.found / l.n * 1000) / 10) + '%';
   p = { folder: true, photo: false, video: false, pct: pct + ' found', barW: pct, found: num(l.found) + ' of ' + files(l.n), name: l.name, meta: 'Folder, ' + l.size, list: [],
@@ -223,7 +223,7 @@ class Component extends DCLogic {
  const here = !isCmp ? '' : focus[0] === 'f' || focus[0] === 'm' ? pathOf(FILES.find((x) => x.id === focus)) : (LEAF[focus] ?? DEC).path;
  if (isCmp && LEAF[focus] && stat(focus).ign) p.copies[0] = { ...p.copies[0], note: files(stat(focus).ign) + ' ignored, they stay here', noteColor: WARN };
  const lack = isCmp ? missingAt(focus) : 0;
- p = { canCopy: lack > 0, copyLabel: LEAF[focus] || focus === 'dec' ? 'Copy ' + num(lack) + ' missing files…' : 'Copy to Reference…', copy: () => ask(LEAF[focus] || focus === 'dec' ? 'all' : focus), shown: p.photo || p.video, icon: iconOf(p.name), pct: '', barW: '0%', found: '', canIgnore: !!split(here)[1], ignore: () => ignoreNow(here, focus), ...p, file: !p.folder, hasList: p.list.length > 0 };
+ p = { canCopy: lack > 0, copyLabel: LEAF[focus] || focus === 'dec' ? 'Copy ' + num(lack) + ' missing files…' : 'Copy to Reference…', copy: () => ask(LEAF[focus] || focus === 'dec' ? 'all' : focus), shown: p.photo || p.video, tile: !p.folder && !p.photo && !p.video, mid: p.photo || p.video || p.folder ? 'auto' : 'center', icon: iconOf(p.name), pct: '', barW: '0%', found: '', canIgnore: !!split(here)[1], ignore: () => ignoreNow(here, focus), ...p, file: p.photo || p.video, hasList: p.list.length > 0 };
 
  const parts = [];
  if (nDel) parts.push('Move ' + files(nDel) + ' to the Recycle Bin, ' + size(mbDel) + ' freed');
@@ -240,7 +240,7 @@ class Component extends DCLogic {
  const addRule = (name) => (mine.some((x) => x.name === name) ? mine : [{ name, n: hits }, ...mine]);
  const ignored = [
   { title: 'Added by you.', hint: 'Not checked, and never deleted.', none: !mine.length, rows: mine.map((m) => ({ name: m.name, why: meaning(m.name), ...some(m.n), canTick: false, mine: true, on: true, aria: 'Stop ignoring ' + m.name, toggle: null, remove: () => set({ mine: mine.filter((x) => x !== m), late: true }) })) },
-  { title: 'By default.', hint: 'Untick a line to check these files too. A folder you add yourself is always checked.', none: false, rows: [rule(SYSTEM, 'C:\\Windows, Program Files, AppData. Never deleted. A copy there does not count', 0), rule(HIDDEN, 'Only in Duplicates. Mostly files of programs and projects', 1204), rule(LEFTOVERS, 'Made by Windows and macOS. They go with their folder', 3)] }
+  { title: 'By default.', hint: 'Untick a line to check these files too. A folder you add yourself is always checked.', none: false, rows: [{ ...rule(SYSTEM, 'Never deleted. A copy there does not count', 0), list: 'C:\\Windows, C:\\Program Files, C:\\Program Files (x86), C:\\ProgramData, C:\\Users\\You\\AppData, System Volume Information' }, rule(HIDDEN, 'Only in Duplicates. Mostly files of programs and projects', 1204), rule(LEFTOVERS, 'Made by Windows and macOS. They go with their folder', 3)] }
  ];
  const copyNow = () => { clearInterval(this.timer2); set({ copy: { ...cp, step: 'run', at: 0 } }); this.timer2 = setInterval(() => { const c = this.state.copy, at = (c.at ?? 0) + 0.04; if (at < 1) return this.setState({ copy: { ...c, at } }); clearInterval(this.timer2); this.setState({ copy: { ...c, step: 'done' }, ...(c.out && c.add === false ? {} : { got: [...(this.state.got ?? []), c.id] }), ...(c.out && c.add !== false ? { chosen: [...chosen, { side: 1, name: SORT, at: 'D:\\', n: files(c.n) + ', ' + size(c.mb), sample: 'Phone 2026-12', except: [] }] } : {}) }); }, 120); };
  const share = cp?.at ?? 0.42, sure = cp && Math.floor(cp.n * share), one = cp && cp.n === 1, first = cp && (FILES0.find((f) => f.id === cp.id) ?? FILES0[0]).name, them = one ? 'It' : 'They';
