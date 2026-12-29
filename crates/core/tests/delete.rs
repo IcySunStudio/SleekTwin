@@ -4,7 +4,7 @@
 use std::fs::{self, File, FileTimes};
 use std::path::PathBuf;
 
-use sleektwin_core::{DeleteProgress, Deletion, ToDelete, delete};
+use sleektwin_core::{DeleteProgress, Deletion, NotMoved, ToDelete, delete};
 
 #[allow(dead_code)] // The other tests use the rest.
 mod drives;
@@ -55,7 +55,11 @@ fn a_copy_on_a_memory_card_is_read_again() {
             said.push((i, result))
         });
         let why = "its copy has changed, or is not there any more";
-        assert_eq!(said, [(1, Err(why.to_string())), (0, Ok(()))], "{format}");
+        assert_eq!(
+            said,
+            [(1, Err(NotMoved::Changed(why.into()))), (0, Ok(()))],
+            "{format}"
+        );
         assert!(files[1].path.exists() && !files[0].path.exists());
         drop(card);
     }

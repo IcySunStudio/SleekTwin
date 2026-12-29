@@ -3,6 +3,7 @@
 //! A folder goes in one piece when nothing would be left in it, so that it can be put back in one piece.
 
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read};
 use std::path::{Path, PathBuf};
@@ -45,6 +46,26 @@ pub struct Deletion {
     pub bin: Option<PathBuf>,
 }
 
+/// Why a file is still there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotMoved {
+    /// It was removed or renamed since the check.
+    Gone,
+    /// The file or its copies are not as they were during the check: its answer is not certain any more.
+    Changed(String),
+    /// It cannot go. Its answer is still right.
+    Refused(String),
+}
+
+impl fmt::Display for NotMoved {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            NotMoved::Gone => write!(f, "it is not there any more"),
+            NotMoved::Changed(why) | NotMoved::Refused(why) => write!(f, "{why}"),
+        }
+    }
+}
+
 /// Shared with the caller, which can read it to show the progress, and cancel from another thread.
 #[derive(Default)]
 pub struct DeleteProgress {
@@ -77,7 +98,7 @@ impl DeleteProgress {
 pub fn delete(
     deletion: &Deletion,
     progress: &DeleteProgress,
-    tell: impl FnMut(usize, Result<(), String>),
+    tell: impl FnMut(usize, Result<(), NotMoved>),
 ) -> Vec<PathBuf> {
     #[cfg(unix)]
     let bin = match &deletion.bin {
@@ -90,7 +111,8 @@ pub fn delete(
         Ok(bin) => Work::new(deletion, &bin, progress, tell).run(),
         Err(error) => {
             let mut tell = tell;
-            (0..deletion.files.len()).for_each(|i| tell(i, Err(error.to_string())));
+            let why = NotMoved::Refused(error.to_string());
+            (0..deletion.files.len()).for_each(|i| tell(i, Err(why.clone())));
             Vec::new()
         }
     }
@@ -114,7 +136,7 @@ enum Piece {
     File(usize),
 }
 
-impl<'a, T: FnMut(usize, Result<(), String>)> Work<'a, T> {
+impl<'a, T: FnMut(usize, Result<(), NotMoved>)> Work<'a, T> {
     fn new(
         deletion: &'a Deletion,
         bin: &'a Bin,
@@ -264,13 +286,13 @@ impl<'a, T: FnMut(usize, Result<(), String>)> Work<'a, T> {
             Ok(()) => true,
             Err(error) => {
                 self.planned.remove(&*file.path);
-                self.done(i, Err(error.to_string()));
+                self.done(i, Err(error));
                 false
             }
         }
     }
 
-    fn done(&mut self, i: usize, result: Result<(), String>) {
+    fn done(&mut self, i: usize, result: Result<(), NotMoved>) {
         self.progress.files_done.fetch_add(1, Relaxed);
         self.progress
             .bytes_done
@@ -279,38 +301,38 @@ impl<'a, T: FnMut(usize, Result<(), String>)> Work<'a, T> {
     }
 
     /// The file and one copy at least are as they were during the check.
-    fn still_has_a_copy(&mut self, file: &ToDelete) -> io::Result<()> {
+    fn still_has_a_copy(&mut self, file: &ToDelete) -> Result<(), NotMoved> {
         let metadata = fs::symlink_metadata(&file.path).map_err(|error| match error.kind() {
-            ErrorKind::NotFound => io::Error::other("it is not there any more"),
-            _ => error,
+            ErrorKind::NotFound => NotMoved::Gone,
+            _ => NotMoved::Changed(error.to_string()),
         })?;
         if !is_as_before(&metadata, file.size, file.modified) {
-            return Err(io::Error::other("it has changed since the scan"));
+            return Err(NotMoved::Changed("it has changed since the scan".into()));
         }
         let is_system = |folder: &Path| {
             let mut rules = self.deletion.system.iter();
             rules.any(|rule| rule.matches(folder, false))
         };
         if file.path.ancestors().skip(1).any(is_system) {
-            return Err(io::Error::other("it is in a system folder"));
+            return Err(NotMoved::Refused("it is in a system folder".into()));
         }
         if file.path.ancestors().skip(1).any(is_recycle_bin) {
-            return Err(io::Error::other("it is already in a recycle bin"));
+            return Err(NotMoved::Refused("it is already in a recycle bin".into()));
         }
         if file.size == 0 {
             return Ok(());
         }
-        let mut why = io::Error::other("it has no copy any more");
+        let mut why = "it has no copy any more".to_string();
         for (copy, modified) in &file.copies {
             match self.is_a_copy(file, copy, *modified) {
                 Ok(()) => return Ok(()),
-                Err(error) => why = error,
+                Err(error) => why = error.to_string(),
             }
             if self.progress.is_cancelled() {
                 break;
             }
         }
-        Err(why)
+        Err(NotMoved::Changed(why))
     }
 
     fn is_a_copy(
@@ -371,7 +393,10 @@ impl<'a, T: FnMut(usize, Result<(), String>)> Work<'a, T> {
         let results = self.bin.take(&paths);
         for ((&i, path), result) in files.iter().zip(&paths).zip(results) {
             self.planned.remove(path.as_path());
-            self.done(i, result.map_err(|error| error.to_string()));
+            self.done(
+                i,
+                result.map_err(|error| NotMoved::Refused(error.to_string())),
+            );
         }
     }
 

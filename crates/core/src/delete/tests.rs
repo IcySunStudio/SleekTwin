@@ -78,9 +78,9 @@ impl Disk {
         mut each: impl FnMut(usize),
     ) -> (Vec<Option<Result<(), String>>>, Vec<PathBuf>) {
         let mut said = vec![None; deletion.files.len()];
-        let tell = |i: usize, result| {
+        let tell = |i: usize, result: Result<(), NotMoved>| {
             assert!(said[i].is_none(), "said twice: {i}");
-            said[i] = Some(result);
+            said[i] = Some(result.map_err(|why| why.to_string()));
             each(i);
         };
         let gone = Work::new(deletion, &self.bin, progress, tell).run();

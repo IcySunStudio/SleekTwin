@@ -445,6 +445,24 @@ impl Report {
         }
     }
 
+    /// These files of Cleanup, or their copies, are not as they were during the check, for these reasons. They
+    /// are not a copy of anything any more, and those that were safe may not be.
+    pub fn doubt(&mut self, files: Vec<(usize, String)>) {
+        let doubtful: HashSet<usize> = files.iter().map(|(file, _)| *file).collect();
+        for (file, why) in files {
+            let status = &mut self.files[file].status;
+            if matches!(status, Status::Safe(_) | Status::Empty) {
+                *status = Status::CantTell(Doubt::NotRead(why));
+            }
+        }
+        for sets in &mut self.twins {
+            for set in sets.iter_mut() {
+                set.cleanup.retain(|file| !doubtful.contains(file));
+            }
+            sets.retain(|set| set.cleanup.len() + set.reference.len() > 1);
+        }
+    }
+
     /// Forgets these files of Cleanup, which are not there any more, and all that was in these folders.
     pub fn remove(&mut self, gone: &HashSet<usize>, folders: &[PathBuf]) {
         let is_gone = |path: &Path| {

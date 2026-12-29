@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering::Relaxed};
 
 pub use compare::{End, News, check, watch};
 pub use copy::{CopyProgress, Listed, NotCounted, ToCopy, copy, free_space};
-pub use delete::{DeleteProgress, Deletion, ToDelete, delete};
+pub use delete::{DeleteProgress, Deletion, NotMoved, ToDelete, delete};
 pub use folders::{cache_folder, create_private, settings_folder};
 pub use ignore::Rule;
 pub use list::{ONLY_ONLINE, Problem, is_online_only};
