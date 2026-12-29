@@ -24,7 +24,6 @@ struct Default {
     note: String,
     /// How much it leaves out in the results.
     count: Option<String>,
-    hint: Option<String>,
     of: fn(&mut Always) -> &mut bool,
 }
 
@@ -246,18 +245,15 @@ impl MainWindow {
         let folders = results.map(|r| r.report().system_folders);
         let hidden = results.map(|r| r.report().hidden_files);
         let leftovers = results.map(|r| r.totals().leftovers);
-        let shown = rules.system.len().min(3);
-        let mut system = rules.system[..shown].join(", ");
-        if let others @ 1.. = rules.system.len() - shown {
-            system += &format!(" and {}", several(others, "other"));
-        }
         let defaults = [
             Default {
                 id: "ignore-system",
                 title: "System and program folders",
-                note: format!("{system}. Never deleted. A copy there does not count."),
+                note: format!(
+                    "Never deleted. A copy there does not count.\n{}",
+                    rules.system.join(", ")
+                ),
                 count: folders.map(|n| count(n, several(n, "folder"))),
-                hint: Some(rules.system.join("\n")),
                 of: |always| &mut always.system,
             },
             Default {
@@ -265,7 +261,6 @@ impl MainWindow {
                 title: "Hidden folders, such as .git",
                 note: "Only in Duplicates. Mostly files of programs and projects.".into(),
                 count: hidden.map(|n| count(n, files(n))),
-                hint: None,
                 of: |always| &mut always.hidden,
             },
             Default {
@@ -273,7 +268,6 @@ impl MainWindow {
                 title: "Thumbs.db, desktop.ini, .DS_Store",
                 note: "Made by Windows and macOS. They go with their folder.".into(),
                 count: leftovers.map(|n| count(n, files(n))),
-                hint: None,
                 of: |always| &mut always.leftovers,
             },
         ];
@@ -289,7 +283,6 @@ impl MainWindow {
                     Checkbox::new(default.id)
                         .checked(is_on)
                         .accessibility_label(format!("Ignore {}", default.title))
-                        .when_some(default.hint, |this, hint| this.tooltip(hint))
                         .on_click(cx.listener(move |this, checked: &bool, _, cx| {
                             let checked = *checked;
                             this.change_rules(cx, |always| *of(always) = checked);
