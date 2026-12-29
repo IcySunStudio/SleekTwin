@@ -1,4 +1,4 @@
-"""Joins the two parts of the main board into Main.dc.html, the file that Claude Design needs."""
+"""Joins the three parts of the main board into Main.dc.html, the file that Claude Design needs."""
 
 from pathlib import Path
 
@@ -15,12 +15,16 @@ PROPS = (
     '"startTriage":{"editor":"boolean"},'
     '"startEmpty":{"editor":"boolean"},'
     '"startCopy":{"editor":"enum","options":["","ask","out","run","done"],"default":""},'
+    '"startDel":{"editor":"enum","options":["","run","done","stick","anyway"],"default":""},'
+    '"startPick":{"editor":"boolean"},'
+    '"startSame":{"editor":"boolean"},'
     '"startFocus":{"editor":"text"},'
     '"$preview":{"width":1440,"height":860}}'
 )
 
 layout = (HERE / "Main.layout.html").read_text(encoding="utf-8")
+sample = (HERE / "Main.sample.js").read_text(encoding="utf-8")
 logic = (HERE / "Main.logic.js").read_text(encoding="utf-8")
-script = f"<script type=\"text/x-dc\" data-dc-script data-props='{PROPS}'>\n{logic}</script>\n"
+script = f"<script type=\"text/x-dc\" data-dc-script data-props='{PROPS}'>\n{sample}{logic}</script>\n"
 board = f"{layout}{script}</body>\n</html>\n"
 (HERE / "Main.dc.html").write_text(board, encoding="utf-8", newline="\n")
