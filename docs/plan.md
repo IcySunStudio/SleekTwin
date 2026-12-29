@@ -10,7 +10,7 @@ Each step is made of small pull requests. The order puts the engine first, and d
 | 1. Engine, with a command line (done) | Comparison, then the cache, then ignored files. Nothing can be deleted |
 | 2. Missing files window (done) | Choosing folders and results, then preview of images, then answers that appear during the scan |
 | 3. Duplicates (done) | Duplicates window, then the window for what is always ignored |
-| 4. Actions | CSV export (done), copy of missing files (done), then deletion |
+| 4. Actions | CSV export (done), copy of missing files (done), deletion with checkboxes (done), then the rest of the deletion: drives without a Recycle Bin, one file at a time, automatic selection |
 | 5. First release | Portable app, installer, icon in the Linux menu, screenshots |
 
 ## How changes are made
