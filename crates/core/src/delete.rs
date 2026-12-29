@@ -41,6 +41,8 @@ pub struct Deletion {
     pub leftovers: Vec<Rule>,
     /// The folders of the system and of the programs. Nothing in them ever goes.
     pub system: Vec<Rule>,
+    /// Another bin than the one of the user, for the tests. Windows has no other one.
+    pub bin: Option<PathBuf>,
 }
 
 /// Shared with the caller, which can read it to show the progress, and cancel from another thread.
@@ -77,7 +79,14 @@ pub fn delete(
     progress: &DeleteProgress,
     tell: impl FnMut(usize, Result<(), String>),
 ) -> Vec<PathBuf> {
-    match Bin::new() {
+    #[cfg(unix)]
+    let bin = match &deletion.bin {
+        Some(bin) => Ok(Bin::at(bin.clone())),
+        None => Bin::new(),
+    };
+    #[cfg(windows)]
+    let bin = Bin::new();
+    match bin {
         Ok(bin) => Work::new(deletion, &bin, progress, tell).run(),
         Err(error) => {
             let mut tell = tell;

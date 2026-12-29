@@ -102,11 +102,16 @@ impl FileResult {
     }
 }
 
+/// A file of the report, its new copy in Reference, and the date of this copy.
+pub type NewCopy = (usize, PathBuf, Option<SystemTime>);
+
 /// Every place in Reference that has the content of a file. There is at least one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Copies {
     /// Shared by all the files that have this content.
     pub(crate) all: Arc<[PathBuf]>,
+    /// The date of each of them.
+    pub(crate) modified: Arc<[Option<SystemTime>]>,
     pub(crate) closest: usize,
     /// Those of `all` that lead to a file of Cleanup, so they are not copies. There is almost never one. In
     /// order, and shared like the paths.
@@ -114,9 +119,10 @@ pub struct Copies {
 }
 
 impl Copies {
-    fn only(copy: &Path) -> Copies {
+    fn only((_, path, modified): &NewCopy) -> Copies {
         Copies {
-            all: Arc::new([copy.to_path_buf()]),
+            all: Arc::new([path.clone()]),
+            modified: Arc::new([*modified]),
             closest: 0,
             in_cleanup: Arc::default(),
         }
@@ -132,6 +138,14 @@ impl Copies {
         others
             .filter(|(i, _)| *i != self.closest && self.in_cleanup.binary_search(i).is_err())
             .map(|(_, path)| path.as_path())
+    }
+
+    /// Each copy with its date, the closest one first.
+    pub fn dated(&self) -> impl Iterator<Item = (&Path, Option<SystemTime>)> {
+        let counts = |i: &usize| *i != self.closest && self.in_cleanup.binary_search(i).is_err();
+        let others = (0..self.all.len()).filter(counts);
+        let all = std::iter::once(self.closest).chain(others);
+        all.map(|i| (self.all[i].as_path(), self.modified[i]))
     }
 
     /// How many copies there are besides the closest one.
@@ -267,7 +281,7 @@ impl SubAssign for Totals {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Report {
     pub cleanup: Vec<PathBuf>,
     pub reference: Vec<PathBuf>,
@@ -324,8 +338,8 @@ impl Report {
 
     /// What changes in the answers once these files were copied to Reference. Each one is a file of the
     /// report, and its copy.
-    pub fn copied(&self, copies: &[(usize, PathBuf)]) -> Vec<News> {
-        let places: HashMap<usize, &PathBuf> = copies.iter().map(|(f, copy)| (*f, copy)).collect();
+    pub fn copied(&self, copies: &[NewCopy]) -> Vec<News> {
+        let places: HashMap<usize, &NewCopy> = copies.iter().map(|copy| (copy.0, copy)).collect();
         let mut news = Vec::new();
         let mut answers = Vec::new();
         let mut in_sets = HashSet::new();
@@ -339,19 +353,22 @@ impl Report {
                 for file in &set.cleanup {
                     if let Some(copy) = places.get(file) {
                         in_sets.insert(*file);
-                        set.reference.push(self.twin_of(*file, copy));
+                        set.reference.push(self.twin_of(copy));
                     }
                 }
                 set.reference.sort_by(|a, b| a.path.cmp(&b.path));
                 let all: Arc<[PathBuf]> = set.reference.iter().map(|t| t.path.clone()).collect();
+                let modified: Arc<[_]> = set.reference.iter().map(|t| t.modified).collect();
                 for &file in &set.cleanup {
                     let copy = places.get(&file);
                     // The others have the same content only if they were read in full.
                     let is_missing = self.files[file].status == Status::Missing;
                     if set.is_sure && (copy.is_some() || is_missing) {
-                        let closest = all.iter().position(|path| Some(&path) == copy);
+                        let path = copy.map(|(_, path, _)| path);
+                        let closest = all.iter().position(|copy| Some(copy) == path);
                         let copies = Copies {
                             all: all.clone(),
+                            modified: modified.clone(),
                             closest: closest.unwrap_or(0),
                             in_cleanup: Arc::default(),
                         };
@@ -364,12 +381,13 @@ impl Report {
             news.push(News::Twins(group, vec![sets]));
         }
         let mut alone = Vec::new();
-        for (file, copy) in copies.iter().filter(|(file, _)| !in_sets.contains(file)) {
+        for copy in copies.iter().filter(|(file, ..)| !in_sets.contains(file)) {
+            let file = &copy.0;
             answers.push((*file, Status::Safe(Copies::only(copy))));
             alone.push(vec![Twins {
                 size: self.files[*file].size,
                 cleanup: vec![*file],
-                reference: vec![self.twin_of(*file, copy)],
+                reference: vec![self.twin_of(copy)],
                 is_sure: true,
             }]);
         }
@@ -380,7 +398,7 @@ impl Report {
         news
     }
 
-    fn twin_of(&self, file: usize, copy: &Path) -> Twin {
+    fn twin_of(&self, (_, copy, modified): &NewCopy) -> Twin {
         let around = copy.ancestors().skip(1);
         let mut inside = around.take_while(|folder| !self.reference.iter().any(|r| r == folder));
         let is_hidden = |folder: &Path| {
@@ -389,8 +407,8 @@ impl Report {
                 .is_some_and(|n| n.to_string_lossy().starts_with('.'))
         };
         Twin {
-            path: copy.to_path_buf(),
-            modified: self.files[file].modified,
+            path: copy.clone(),
+            modified: *modified,
             in_hidden: inside.any(is_hidden),
         }
     }
@@ -411,8 +429,8 @@ impl Report {
     }
 
     /// Counts these new copies in the folders of Reference.
-    pub fn count_copies(&mut self, copies: &[(usize, PathBuf)]) {
-        for (file, copy) in copies {
+    pub fn count_copies(&mut self, copies: &[NewCopy]) {
+        for (file, copy, _) in copies {
             if let Some(folder) = copy.parent() {
                 *self
                     .reference_folders
@@ -425,6 +443,35 @@ impl Report {
                 totals.1 += self.files[*file].size;
             }
         }
+    }
+
+    /// Forgets these files of Cleanup, which are not there any more, and all that was in these folders.
+    pub fn remove(&mut self, gone: &HashSet<usize>, folders: &[PathBuf]) {
+        let is_gone = |path: &Path| {
+            path.ancestors()
+                .any(|part| folders.iter().any(|f| f == part))
+        };
+        let mut now = vec![None; self.files.len()];
+        let mut count = 0;
+        for (i, file) in self.files.iter().enumerate() {
+            if !gone.contains(&i) && (folders.is_empty() || !is_gone(&file.path)) {
+                now[i] = Some(count);
+                count += 1;
+            }
+        }
+        let mut place = 0;
+        self.files.retain(|_| {
+            place += 1;
+            now[place - 1].is_some()
+        });
+        for sets in &mut self.twins {
+            for set in sets.iter_mut() {
+                set.cleanup = set.cleanup.iter().filter_map(|&file| now[file]).collect();
+            }
+            // One alone is not a copy of anything.
+            sets.retain(|set| set.cleanup.len() + set.reference.len() > 1);
+        }
+        self.cleanup.retain(|folder| !is_gone(folder));
     }
 
     pub fn finish(&mut self, end: End) {
