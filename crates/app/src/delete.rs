@@ -1,27 +1,43 @@
-//! Moving what is ticked to the Recycle Bin: what goes, how far it is, and what is left.
+//! Moving files to the Recycle Bin: what goes, how far it is, what is left, and how to put a file back.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::*;
 use sleektwin_core::{
-    DeleteProgress, Deletion, NotMoved, Rule, Status, ToDelete, delete, has_recycle_bin,
+    BIN, DeleteProgress, Deleted, Deletion, InBin, NotMoved, Removed, Rule, Status, ToDelete,
+    delete, has_recycle_bin,
 };
 
 use crate::results::{Item, Results, Tick, place};
 use crate::session::{Session, Side, name};
-use crate::window::{MainWindow, Mode, Offer};
+use crate::window::{MainWindow, Mode, Offer, Undo};
 
 /// One good copy is enough. The others are only there in case it has changed.
 const COPIES: usize = 10;
 /// How many lines say where the files are.
 const PLACES: usize = 4;
+/// How many of the files that have no copy are named.
+const NAMES: usize = 4;
+/// A single file goes without any window, unless it takes longer.
+const SOON: Duration = Duration::from_millis(500);
+
+/// What the user wants to delete.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum What {
+    Ticked,
+    /// What is safe in a row.
+    Safe(Item),
+    /// All of a row, although something in it has no copy.
+    Anyway(Item),
+}
 
 /// The window for the deletion, when it is open.
 pub struct Deleting {
+    pub what: What,
     pub mode: Mode,
     /// By their place in the results.
     files: Vec<usize>,
@@ -40,6 +56,8 @@ pub struct Deleting {
     pub with_folders: bool,
     /// The files that stay because their drive has no Recycle Bin, and one of the folders.
     pub without_bin: Option<(usize, String)>,
+    /// What is lost once the Recycle Bin is emptied.
+    pub lost: Option<Lost>,
     pub step: Step,
 }
 
@@ -57,6 +75,17 @@ pub struct Stays {
     pub missing: usize,
     pub ignored: usize,
     pub unknown: usize,
+    /// Files of Reference, seen through another path.
+    pub same: usize,
+}
+
+/// The files that go without a copy.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Lost {
+    pub missing: usize,
+    pub unknown: usize,
+    /// Some of them, when there are several.
+    pub names: Vec<String>,
 }
 
 pub enum Step {
@@ -67,6 +96,7 @@ pub enum Step {
 
 pub struct Run {
     pub progress: Arc<DeleteProgress>,
+    started: Instant,
     /// The user has closed the app: it waits for the deletion to stop.
     is_closing: bool,
     _tasks: [Task<()>; 2],
@@ -86,9 +116,17 @@ pub struct Done {
 /// What the other thread gives back.
 struct Outcome {
     said: Vec<(usize, Result<(), NotMoved>)>,
-    folders: Vec<PathBuf>,
+    deleted: Deleted,
     /// Without what is gone.
     results: Results,
+    removed: Removed,
+}
+
+/// What is needed to undo the deletion of a file.
+pub struct PutBack {
+    name: String,
+    in_bin: Vec<InBin>,
+    removed: Removed,
 }
 
 impl Deleting {
@@ -100,10 +138,29 @@ impl Deleting {
         !self.files.is_empty()
     }
 
+    /// The user has chosen this very file: a message is enough, with a way to undo it.
+    fn is_one_file(&self) -> bool {
+        match self.what {
+            What::Ticked => false,
+            What::Safe(item) | What::Anyway(item) => {
+                self.files.len() == 1 && !matches!(item, Item::Folder(_))
+            }
+        }
+    }
+
+    /// Whether there is something to show.
+    pub fn has_window(&self) -> bool {
+        match &self.step {
+            Step::Run(run) => !self.is_one_file() || run.started.elapsed() >= SOON,
+            _ => true,
+        }
+    }
+
     /// Only to try the texts.
     #[cfg(test)]
     pub fn for_words(files: usize) -> Deleting {
         Deleting {
+            what: What::Ticked,
             mode: Mode::Missing,
             files: (0..files).collect(),
             bytes: 0,
@@ -115,6 +172,7 @@ impl Deleting {
             emptied: Vec::new(),
             with_folders: true,
             without_bin: None,
+            lost: None,
             step: Step::Ask,
         }
     }
@@ -127,8 +185,12 @@ impl Run {
 }
 
 /// What is about to go, for the window that asks.
-fn plan(results: &Results, session: &Session, mode: Mode) -> Deleting {
-    let mut files: Vec<usize> = results.goes(mode).iter().copied().collect();
+fn plan(results: &Results, session: &Session, mode: Mode, what: What) -> Deleting {
+    let mut files: Vec<usize> = match what {
+        What::Ticked => results.goes(mode).iter().copied().collect(),
+        What::Safe(item) => results.safe_files(item),
+        What::Anyway(item) => results.all_files(item),
+    };
     files.sort_unstable();
     let mut without_bin = None;
     for folder in session.folders(Side::Cleanup) {
@@ -149,6 +211,7 @@ fn plan(results: &Results, session: &Session, mode: Mode) -> Deleting {
         file.in_hidden || name(&file.path).starts_with('.')
     };
     let mut deleting = Deleting {
+        what,
         mode,
         bytes: files.iter().map(|file| results.file(*file).size).sum(),
         only: match &files[..] {
@@ -162,9 +225,14 @@ fn plan(results: &Results, session: &Session, mode: Mode) -> Deleting {
         emptied: Vec::new(),
         with_folders: true,
         without_bin,
+        lost: matches!(what, What::Anyway(_)).then(|| lost(results, &files)),
         step: Step::Ask,
         files,
     };
+    if deleting.is_one_file() {
+        // Nothing was asked about the folder around it.
+        deleting.with_folders = false;
+    }
 
     // How many of these files are inside each folder, at any level.
     let inside = results.count_inside(&goes);
@@ -237,7 +305,15 @@ fn plan(results: &Results, session: &Session, mode: Mode) -> Deleting {
         .places
         .sort_by_key(|place| std::cmp::Reverse(place.bytes));
 
-    if mode == Mode::Missing {
+    if let What::Safe(Item::Folder(folder)) | What::Anyway(Item::Folder(folder)) = what {
+        deleting.stays.add(results, folder);
+    }
+    if let Some(lost) = &deleting.lost {
+        // These ones go.
+        deleting.stays.missing = deleting.stays.missing.saturating_sub(lost.missing);
+        deleting.stays.unknown = deleting.stays.unknown.saturating_sub(lost.unknown);
+    }
+    if what == What::Ticked && mode == Mode::Missing {
         // Only for the folders ticked whole: around a file ticked by itself, it is obvious that the rest stays.
         // Each folder comes after the one around it.
         let mut is_partly_ticked = vec![false; inside.len()];
@@ -249,12 +325,7 @@ fn plan(results: &Results, session: &Session, mode: Mode) -> Deleting {
             match results.ticked(Item::Folder(folder), false).tick() {
                 Tick::Nothing => {}
                 Tick::Some => is_partly_ticked[folder] = true,
-                Tick::All => {
-                    let totals = results.folder(folder).totals;
-                    deleting.stays.missing += totals.missing;
-                    deleting.stays.ignored += totals.ignored;
-                    deleting.stays.unknown += totals.cant_tell;
-                }
+                Tick::All => deleting.stays.add(results, folder),
             }
         }
     }
@@ -267,6 +338,39 @@ fn plan(results: &Results, session: &Session, mode: Mode) -> Deleting {
         .map(|folder| results.folder(folder).totals.leftovers)
         .sum();
     deleting
+}
+
+fn lost(results: &Results, files: &[usize]) -> Lost {
+    let mut lost = Lost::default();
+    for &file in files {
+        let entry = results.file(file);
+        match entry.status {
+            Status::Missing => lost.missing += 1,
+            Status::CantTell(_) => lost.unknown += 1,
+            _ => continue,
+        }
+        if files.len() > 1 && lost.names.len() < NAMES {
+            lost.names.push(name(&entry.path));
+        }
+    }
+    lost
+}
+
+impl Stays {
+    fn add(&mut self, results: &Results, folder: usize) {
+        let totals = results.folder(folder).totals;
+        let same = results.same_files(folder);
+        self.same += same;
+        self.missing += totals.missing - same;
+        self.ignored += totals.ignored;
+        self.unknown += totals.cant_tell;
+    }
+}
+
+impl Lost {
+    pub fn count(&self) -> usize {
+        self.missing + self.unknown
+    }
 }
 
 /// Everything that the engine has to know. It checks each file again.
@@ -289,6 +393,7 @@ fn deletion(results: &Results, session: &Session, deleting: &Deleting) -> Deleti
             size: file.size,
             modified: file.modified,
             copies,
+            is_anyway: deleting.lost.is_some() && results.is_unsafe(id),
         }
     });
     let chosen = session.folders(Side::Cleanup);
@@ -355,21 +460,38 @@ impl MainWindow {
         }
     }
 
-    pub fn open_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// What the trash icon of a row does, if it has one.
+    pub fn bin_action(&self, item: Item) -> Option<What> {
+        let results = self.results.as_ref()?;
+        if results.safe_count(item) > 0 {
+            return Some(What::Safe(item));
+        }
+        // For a folder, it would not be clear enough: this is only in the menu.
+        let can_ask = matches!(item, Item::File(_)) && results.has_unsafe_files(item);
+        can_ask.then_some(What::Anyway(item))
+    }
+
+    /// Asks first, except for one file that has a copy.
+    pub fn delete(&mut self, what: What, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_delete() || self.is_busy() {
             return;
         }
         let Some(results) = &self.results else {
             return;
         };
-        if results.goes(self.mode).is_empty() {
+        let deleting = plan(results, &self.session, self.mode, what);
+        if !deleting.can_start() && deleting.without_bin.is_none() {
             return;
         }
+        let is_now = deleting.is_one_file() && deleting.lost.is_none();
         self.is_large = false;
         self.toast = None;
-        self.deleting = Some(plan(results, &self.session, self.mode));
+        self.deleting = Some(deleting);
         self.focus.focus(window, cx);
         cx.notify();
+        if is_now {
+            self.start_delete(window, cx);
+        }
     }
 
     pub fn remove_emptied(&mut self, remove: bool, cx: &mut Context<Self>) {
@@ -405,7 +527,7 @@ impl MainWindow {
                 let work = std::thread::spawn(move || {
                     let mut said = Vec::new();
                     let tell = |i: usize, result| said.push((places[i], result));
-                    let folders = delete(&deletion, &progress, tell);
+                    let deleted = delete(&deletion, &progress, tell);
                     let (mut gone, mut doubtful) = (HashSet::new(), Vec::new());
                     for (file, result) in &said {
                         match result {
@@ -415,11 +537,12 @@ impl MainWindow {
                         }
                     }
                     before.doubt(doubtful);
-                    let results = before.without(&gone, &folders);
+                    let (results, removed) = before.without(&gone, &deleted.folders);
                     Outcome {
                         said,
-                        folders,
+                        deleted,
                         results,
+                        removed,
                     }
                 });
                 work.join().ok()
@@ -442,6 +565,7 @@ impl MainWindow {
         });
         deleting.step = Step::Run(Run {
             progress,
+            started: Instant::now(),
             is_closing: false,
             _tasks: [end, show],
         });
@@ -469,6 +593,13 @@ impl MainWindow {
             let text = "The deletion stopped by itself. Scan again to see what is left.";
             return self.show_toast(text, Offer::Nothing, false, cx);
         };
+        if deleting.is_one_file() {
+            self.end_one_file(outcome, cx);
+            if is_closing {
+                window.remove_window();
+            }
+            return;
+        }
         let mut done = Done {
             is_stopped: outcome.said.len() < deleting.files.len(),
             ..Done::default()
@@ -486,16 +617,16 @@ impl MainWindow {
                 }
             }
         }
-        let folders = outcome.folders.iter();
+        let folders = outcome.deleted.folders.iter();
         done.folders = folders
             .map(|path| name(&self.session.shown(path)))
             .collect();
         let mode = deleting.mode;
-        let is_stopped = done.is_stopped;
+        let is_over = deleting.what == What::Ticked && !done.is_stopped;
         deleting.step = Step::Done(done);
-        self.forget(outcome.results, &outcome.folders, cx);
+        self.forget(outcome.results, &outcome.deleted.folders, None, cx);
         if let Some(results) = &mut self.results
-            && !is_stopped
+            && is_over
         {
             // Those that could not go would not go the next time either.
             results.untick_all(mode);
@@ -504,6 +635,79 @@ impl MainWindow {
         if is_closing {
             window.remove_window();
         }
+    }
+
+    /// A message says what happened. The window was not there, or only during the work.
+    fn end_one_file(&mut self, mut outcome: Outcome, cx: &mut Context<Self>) {
+        let deleting = self.deleting.take();
+        let name = deleting.and_then(|deleting| deleting.only);
+        let (Some(name), Some((_, result))) = (name, outcome.said.pop()) else {
+            // Stopped before the file has moved.
+            cx.notify();
+            return;
+        };
+        let (text, undo) = match &result {
+            Ok(()) => {
+                let in_bin = std::mem::take(&mut outcome.deleted.in_bin);
+                let undo = (!in_bin.is_empty()).then(|| Undo {
+                    session: self.session.clone(),
+                    results: None,
+                    selected: self.selected,
+                    put_back: Some(PutBack {
+                        name: name.clone(),
+                        in_bin,
+                        removed: outcome.removed,
+                    }),
+                });
+                (format!("{name} moved to the {BIN}."), undo)
+            }
+            Err(NotMoved::Gone) => (format!("{name} is not there any more."), None),
+            Err(why) => (format!("{name} stays where it is: {why}."), None),
+        };
+        let offer = match undo {
+            Some(_) => Offer::Undo,
+            None => Offer::Nothing,
+        };
+        self.forget(outcome.results, &outcome.deleted.folders, undo, cx);
+        self.show_toast(text, offer, true, cx);
+    }
+
+    /// Takes a file out of the Recycle Bin. The results are those of before, without a new scan.
+    pub fn put_back(&mut self, undo: Undo, back: PutBack, cx: &mut Context<Self>) {
+        let PutBack {
+            name,
+            in_bin,
+            removed,
+        } = back;
+        let before = self.results.as_ref().map(Results::copy);
+        let work = cx.background_spawn(async move {
+            for item in &in_bin {
+                item.put_back()?;
+            }
+            Ok(before.map(|results| results.with(removed)))
+        });
+        self.toast = None;
+        self.putting_back = Some(cx.spawn(async move |this, cx| {
+            let result: std::io::Result<Option<Results>> = work.await;
+            this.update(cx, |this, cx| {
+                this.putting_back = None;
+                let text = match result {
+                    Ok(results) => {
+                        if let Some(results) = results {
+                            this.show_again(results, undo, cx);
+                        }
+                        format!("{name} is back where it was.")
+                    }
+                    Err(why) => {
+                        this.forget_deletions();
+                        format!("{name} could not be put back: {why}.")
+                    }
+                };
+                this.show_toast(text, Offer::Nothing, true, cx);
+            })
+            .ok();
+        }));
+        cx.notify();
     }
 
     pub fn stop_delete(&mut self, cx: &mut Context<Self>) {
@@ -553,7 +757,7 @@ impl MainWindow {
             false => ("xdg-open", "trash:///"),
         };
         if Command::new(program).arg(place).spawn().is_err() {
-            let text = format!("The {} could not be opened.", sleektwin_core::BIN);
+            let text = format!("The {BIN} could not be opened.");
             self.show_toast(text, Offer::Nothing, true, cx);
         }
     }

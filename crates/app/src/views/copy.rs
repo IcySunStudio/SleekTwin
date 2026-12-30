@@ -470,7 +470,9 @@ pub fn head(title: String, note: String, colors: &Colors) -> AnyElement {
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(title),
         )
-        .child(div().text_color(colors.muted).child(note))
+        .when(!note.is_empty(), |this| {
+            this.child(div().text_color(colors.muted).child(note))
+        })
         .into_any_element()
 }
 

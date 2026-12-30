@@ -62,6 +62,7 @@ impl Both {
         for ticks in &mut self.0 {
             ticks.goes.take();
             ticks.counts.get_mut().clear();
+            ticks.safe.get_mut().clear();
             ticks.lines.get_mut().clear();
         }
     }
@@ -74,6 +75,8 @@ struct Ticks {
     /// Those that can.
     goes: OnceCell<HashSet<usize>>,
     counts: RefCell<HashMap<(Item, bool), Ticked>>,
+    /// How many files of a row can go at once.
+    safe: RefCell<HashMap<Item, usize>>,
     /// For each block, the files of the lines that have something ticked.
     lines: RefCell<HashMap<usize, Option<Arc<HashSet<usize>>>>>,
 }
@@ -355,6 +358,89 @@ impl Results {
                 false => ticks.remove(&file),
             };
         }
+    }
+
+    /// The files of a row that can go at once, whatever is ticked: a copy of each one stays somewhere else.
+    ///
+    /// In Duplicates, only for a line that is one place: the others stand for several copies.
+    pub fn safe_files(&self, item: Item) -> Vec<usize> {
+        match item {
+            Item::Folder(_) | Item::File(_) => {
+                let files = self.files_of(Some(item));
+                files
+                    .filter(|&file| self.can_go(Mode::Missing, file))
+                    .collect()
+            }
+            Item::Place(..) | Item::Copy(..) => {
+                let ground = self.ground();
+                let behind = self.duplicates.files_behind(item, ground).into_iter();
+                let safe = behind.filter(|(set, files)| {
+                    self.duplicates.set(*set).is_sure
+                        && self.duplicates.copies(*set, ground).count() > files.len()
+                });
+                safe.flat_map(|(_, files)| files)
+                    .filter(|&file| self.can_go(Mode::Duplicates, file))
+                    .collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// How many they are. This is asked each time the window is drawn.
+    pub fn safe_count(&self, item: Item) -> usize {
+        let known = &self.ticks.of(Self::mode_of(item)).safe;
+        if let Some(count) = known.borrow().get(&item) {
+            return *count;
+        }
+        let count = self.safe_files(item).len();
+        known.borrow_mut().insert(item, count);
+        count
+    }
+
+    /// Whether the user can delete a row although something in it has no copy. Not before all of it was
+    /// checked.
+    pub fn has_unsafe_files(&self, item: Item) -> bool {
+        let mut has_some = false;
+        for file in self.files_of(Some(item)) {
+            match &self.report.files[file].status {
+                Status::Unread if !self.ignored_since[file] => return false,
+                _ => has_some |= self.is_unsafe(file),
+            }
+        }
+        has_some
+    }
+
+    /// Not for a file that Reference shows too: it would leave Reference.
+    pub fn is_unsafe(&self, file: usize) -> bool {
+        let status = &self.report.files[file].status;
+        matches!(status, Status::Missing | Status::CantTell(_))
+            && !self.ignored_since[file]
+            && !self.is_protected(file)
+    }
+
+    /// How many files of a folder are those of Reference, seen through another path.
+    pub fn same_files(&self, folder: usize) -> usize {
+        let files = self.files_of(Some(Item::Folder(folder)));
+        files
+            .filter(|&file| {
+                matches!(self.report.files[file].status, Status::SameFile(_))
+                    && !self.ignored_since[file]
+            })
+            .count()
+    }
+
+    /// All the files of a row that can go, even without a copy.
+    pub fn all_files(&self, item: Item) -> Vec<usize> {
+        let files = self.files_of(Some(item));
+        let goes = |&file: &usize| {
+            let entry = &self.report.files[file];
+            match entry.status {
+                // A folder that could not be opened: nothing is known of what is inside.
+                Status::CantTell(_) if !entry.path.is_file() => false,
+                _ => self.is_unsafe(file) || self.can_go(Mode::Missing, file),
+            }
+        };
+        files.filter(goes).collect()
     }
 
     /// The files of Missing files that the filters show, and that can go.
