@@ -26,13 +26,14 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering::Relaxed};
 
 pub use compare::{End, News, check, watch};
 pub use copy::{CopyProgress, Listed, NotCounted, ToCopy, copy, free_space};
-pub use delete::{DeleteProgress, Deletion, NotMoved, ToDelete, delete};
+pub use delete::{DeleteProgress, Deleted, Deletion, NotMoved, ToDelete, delete};
 pub use folders::{cache_folder, create_private, settings_folder};
 pub use ignore::Rule;
 pub use list::{ONLY_ONLINE, Problem, is_online_only};
-pub use recycle::{BIN, has_recycle_bin};
+pub use recycle::{BIN, InBin, has_recycle_bin};
 pub use report::{
-    Answer, Copies, Doubt, FileResult, NewCopy, Report, Status, Suspect, Totals, Twin, Twins,
+    Answer, Copies, Doubt, FileResult, NewCopy, Removed, Report, Status, Suspect, Totals, Twin,
+    Twins,
 };
 
 pub struct Options {

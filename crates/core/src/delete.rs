@@ -14,7 +14,7 @@ use std::time::SystemTime;
 use crate::Rule;
 use crate::identity::{identify, is_same_place};
 use crate::list::{ONLY_ONLINE, is_online_only, is_recycle_bin};
-use crate::recycle::Bin;
+use crate::recycle::{Bin, InBin};
 
 /// How many files are moved at once. The system is much faster that way, but cannot be stopped in between.
 const TOGETHER: usize = 50;
@@ -28,6 +28,8 @@ pub struct ToDelete {
     pub modified: Option<SystemTime>,
     /// Some of its copies, with their dates. One of them is enough. None are needed for an empty file.
     pub copies: Vec<(PathBuf, Option<SystemTime>)>,
+    /// The user knows that it has no copy, and does not want to keep it.
+    pub is_anyway: bool,
 }
 
 /// What goes, and what has to stay.
@@ -44,6 +46,15 @@ pub struct Deletion {
     pub system: Vec<Rule>,
     /// Another bin than the one of the user, for the tests. Windows has no other one.
     pub bin: Option<PathBuf>,
+}
+
+/// What is not there any more.
+#[derive(Debug, Default)]
+pub struct Deleted {
+    /// The chosen folders that are gone, with all that was inside.
+    pub folders: Vec<PathBuf>,
+    /// Where the rest is now, to put it back. Without those that the system says nothing of.
+    pub in_bin: Vec<InBin>,
 }
 
 /// Why a file is still there.
@@ -93,13 +104,11 @@ impl DeleteProgress {
 
 /// Moves these files to the Recycle Bin, and tells for each one whether it is gone, or why it is still
 /// there. After [`DeleteProgress::cancel`], nothing is said of the files that are left.
-///
-/// Gives back the chosen folders that are gone with all that was inside.
 pub fn delete(
     deletion: &Deletion,
     progress: &DeleteProgress,
     tell: impl FnMut(usize, Result<(), NotMoved>),
-) -> Vec<PathBuf> {
+) -> Deleted {
     #[cfg(unix)]
     let bin = match &deletion.bin {
         Some(bin) => Ok(Bin::at(bin.clone())),
@@ -113,7 +122,7 @@ pub fn delete(
             let mut tell = tell;
             let why = NotMoved::Refused(error.to_string());
             (0..deletion.files.len()).for_each(|i| tell(i, Err(why.clone())));
-            Vec::new()
+            Deleted::default()
         }
     }
 }
@@ -126,6 +135,7 @@ struct Work<'a, T> {
     /// Those that are left to move, by path.
     planned: HashSet<&'a Path>,
     keep: HashSet<&'a Path>,
+    in_bin: Vec<InBin>,
     buffers: [Vec<u8>; 2],
 }
 
@@ -154,11 +164,12 @@ impl<'a, T: FnMut(usize, Result<(), NotMoved>)> Work<'a, T> {
                 .map(|file| file.path.as_path())
                 .collect(),
             keep: deletion.keep.iter().map(PathBuf::as_path).collect(),
+            in_bin: Vec::new(),
             buffers: [vec![0; BUFFER], vec![0; BUFFER]],
         }
     }
 
-    fn run(mut self) -> Vec<PathBuf> {
+    fn run(mut self) -> Deleted {
         let mut order: Vec<usize> = (0..self.deletion.files.len()).collect();
         order.sort_by_key(|i| &self.deletion.files[*i].path);
         let mut together = Vec::new();
@@ -186,7 +197,10 @@ impl<'a, T: FnMut(usize, Result<(), NotMoved>)> Work<'a, T> {
         let is_gone = |folder: &&PathBuf| {
             fs::symlink_metadata(folder).is_err_and(|error| error.kind() == ErrorKind::NotFound)
         };
-        folders.filter(is_gone).cloned().collect()
+        Deleted {
+            folders: folders.filter(is_gone).cloned().collect(),
+            in_bin: self.in_bin,
+        }
     }
 
     /// The largest folders that would be empty, and the files that are left. The files are in order.
@@ -319,7 +333,7 @@ impl<'a, T: FnMut(usize, Result<(), NotMoved>)> Work<'a, T> {
         if file.path.ancestors().skip(1).any(is_recycle_bin) {
             return Err(NotMoved::Refused("it is already in a recycle bin".into()));
         }
-        if file.size == 0 {
+        if file.size == 0 || file.is_anyway {
             return Ok(());
         }
         let mut why = "it has no copy any more".to_string();
@@ -385,6 +399,13 @@ impl<'a, T: FnMut(usize, Result<(), NotMoved>)> Work<'a, T> {
         }
     }
 
+    fn is_in(&mut self, path: &Path, place: Option<PathBuf>) {
+        self.in_bin.extend(place.map(|place| InBin {
+            path: path.to_path_buf(),
+            place,
+        }));
+    }
+
     fn move_files(&mut self, files: &[usize]) {
         let paths: Vec<PathBuf> = files
             .iter()
@@ -393,6 +414,7 @@ impl<'a, T: FnMut(usize, Result<(), NotMoved>)> Work<'a, T> {
         let results = self.bin.take(&paths);
         for ((&i, path), result) in files.iter().zip(&paths).zip(results) {
             self.planned.remove(path.as_path());
+            let result = result.map(|place| self.is_in(path, place));
             self.done(
                 i,
                 result.map_err(|error| NotMoved::Refused(error.to_string())),
@@ -419,7 +441,8 @@ impl<'a, T: FnMut(usize, Result<(), NotMoved>)> Work<'a, T> {
                 Piece::File(i) => self.move_files(&[i]),
                 Piece::Folder(folder, files) => {
                     let result = self.bin.take(std::slice::from_ref(&folder)).pop();
-                    if let Some(Ok(())) = result {
+                    if let Some(Ok(place)) = result {
+                        self.is_in(&folder, place);
                         for i in files {
                             self.planned.remove(&*self.deletion.files[i].path);
                             self.done(i, Ok(()));

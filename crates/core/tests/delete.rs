@@ -31,6 +31,7 @@ fn a_copy_on_a_memory_card_is_read_again() {
                 size: 5,
                 modified: date(&path),
                 copies: vec![(copy.clone(), date(&copy))],
+                is_anyway: false,
                 path,
             }
         });

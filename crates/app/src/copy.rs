@@ -430,6 +430,7 @@ impl MainWindow {
         if let Some(results) = &mut self.results {
             results.add_copies(&copies);
         }
+        self.forget_deletions();
         self.refresh(cx);
         self.show_selected();
         if is_closing {
