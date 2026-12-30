@@ -2,7 +2,8 @@
 //!
 //! A drive without a bin refuses them: on such a drive, Windows would delete them for good without a word.
 
-use std::io;
+use std::fs;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 /// What this system calls it.
@@ -20,6 +21,87 @@ pub fn has_recycle_bin(path: &Path) -> bool {
     windows_bin::accepts(path)
 }
 
+/// A file or a folder that is in the Recycle Bin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InBin {
+    /// Where it was.
+    pub path: PathBuf,
+    /// Where it is now.
+    pub(crate) place: PathBuf,
+}
+
+impl InBin {
+    /// Puts it back where it was. Nothing is replaced: if its name is taken, it stays in the bin.
+    pub fn put_back(&self) -> io::Result<()> {
+        if let Err(error) = fs::symlink_metadata(&self.place) {
+            return Err(match error.kind() {
+                ErrorKind::NotFound => io::Error::other(format!("it is not in the {BIN} any more")),
+                _ => error,
+            });
+        }
+        if let Some(folder) = self.path.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        rename_without_replacing(&self.place, &self.path).map_err(|error| match error.kind() {
+            ErrorKind::AlreadyExists => {
+                io::Error::other("something else has its name there now".to_string())
+            }
+            _ => error,
+        })?;
+        // It is back, whatever happens to its description.
+        if let Some(words) = description(&self.place) {
+            let _ = fs::remove_file(words);
+        }
+        Ok(())
+    }
+}
+
+/// The file that says where it was. The bin would show a line that leads to nothing.
+#[cfg(unix)]
+fn description(place: &Path) -> Option<PathBuf> {
+    let mut name = place.file_name()?.to_os_string();
+    name.push(".trashinfo");
+    Some(place.parent()?.parent()?.join("info").join(name))
+}
+
+/// For `$RABC123.jpg`, it is `$IABC123.jpg`, in the same folder.
+#[cfg(windows)]
+fn description(place: &Path) -> Option<PathBuf> {
+    let name = place.file_name()?.to_str()?;
+    let rest = name.strip_prefix("$R").filter(|rest| !rest.is_empty())?;
+    Some(place.with_file_name(format!("$I{rest}")))
+}
+
+#[cfg(unix)]
+fn rename_without_replacing(from: &Path, to: &Path) -> io::Result<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    use rustix::io::Errno;
+    match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+        // Not all the drives can do both at once.
+        Err(Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP) => {
+            if fs::symlink_metadata(to).is_ok() {
+                return Err(ErrorKind::AlreadyExists.into());
+            }
+            fs::rename(from, to)
+        }
+        result => Ok(result?),
+    }
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)] // The one of the standard library replaces what is there.
+fn rename_without_replacing(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+    let wide = |path: &Path| -> Vec<u16> { path.as_os_str().encode_wide().chain([0]).collect() };
+    let (from, to) = (wide(from), wide(to));
+    // SAFETY: both texts end with a zero, and live until the end of the call.
+    match unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } {
+        0 => Err(io::Error::last_os_error()),
+        _ => Ok(()),
+    }
+}
+
 fn no_bin() -> io::Error {
     io::Error::other(format!("its drive has no {BIN}"))
 }
@@ -31,8 +113,8 @@ pub(crate) use linux::Bin;
 /// <https://specifications.freedesktop.org/trash-spec/latest/>
 #[cfg(unix)]
 mod linux {
-    use std::fs::{self, DirBuilder, OpenOptions};
-    use std::io::{ErrorKind, Write};
+    use std::fs::{DirBuilder, OpenOptions};
+    use std::io::Write;
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 
@@ -79,12 +161,13 @@ mod linux {
             })
         }
 
-        /// Moves each of them, or says why it is still there.
-        pub fn take(&self, paths: &[PathBuf]) -> Vec<io::Result<()>> {
-            paths.iter().map(|path| self.take_one(path)).collect()
+        /// Moves each of them, or says why it is still there. Gives back where each one is now, if this is known.
+        pub fn take(&self, paths: &[PathBuf]) -> Vec<io::Result<Option<PathBuf>>> {
+            let paths = paths.iter();
+            paths.map(|path| self.take_one(path).map(Some)).collect()
         }
 
-        fn take_one(&self, path: &Path) -> io::Result<()> {
+        fn take_one(&self, path: &Path) -> io::Result<PathBuf> {
             let place = self.place(path)?;
             let folders = [place.bin.join("files"), place.bin.join("info")];
             for folder in &folders {
@@ -133,7 +216,7 @@ mod linux {
                 if moved.is_err() {
                     let _ = fs::remove_file(&info);
                 }
-                return moved.map_err(|error| match error.kind() {
+                return moved.map(|()| file).map_err(|error| match error.kind() {
                     ErrorKind::CrossesDevices => no_bin(),
                     _ => error,
                 });
@@ -316,7 +399,6 @@ pub(crate) use windows_bin::Bin;
 mod windows_bin {
     use std::cell::RefCell;
     use std::collections::HashMap;
-    use std::fs;
     use std::os::windows::ffi::OsStrExt;
     use std::rc::Rc;
 
@@ -373,8 +455,9 @@ mod windows_bin {
             Ok(Bin { _thread })
         }
 
-        /// Moves each of them, or says why it is still there.
-        pub fn take(&self, paths: &[PathBuf]) -> Vec<io::Result<()>> {
+        /// Moves each of them, or says why it is still there. Gives back where each one is now, if this is known.
+        pub fn take(&self, paths: &[PathBuf]) -> Vec<io::Result<Option<PathBuf>>> {
+            let mut places = HashMap::new();
             let mut results: Vec<Option<io::Error>> = paths.iter().map(|_| None).collect();
             let mut left: Vec<usize> = Vec::new();
             for (i, path) in paths.iter().enumerate() {
@@ -385,7 +468,7 @@ mod windows_bin {
             }
             // When one of them is refused, Windows stops there. The next ones are asked for again.
             while !left.is_empty() {
-                let said = run(left.iter().map(|i| &paths[*i]));
+                let said = run(left.iter().map(|i| &paths[*i]), &mut places);
                 let is_there = |i: &usize| fs::symlink_metadata(&paths[*i]).is_ok();
                 let before = left.len();
                 let mut said = match said {
@@ -412,9 +495,12 @@ mod windows_bin {
                     }
                 }
             }
+            let results = results.into_iter().zip(paths);
             results
-                .into_iter()
-                .map(|error| error.map_or(Ok(()), Err))
+                .map(|(error, path)| match error {
+                    Some(error) => Err(error),
+                    None => Ok(places.remove(&key(path))),
+                })
                 .collect()
         }
     }
@@ -425,11 +511,16 @@ mod windows_bin {
     }
 
     type Said = Rc<RefCell<HashMap<String, io::Error>>>;
+    type Places = Rc<RefCell<HashMap<String, PathBuf>>>;
 
-    /// Why some of them could not be moved.
+    /// Why some of them could not be moved. Adds where the others are now.
     // Only Windows can do this. The thread is prepared.
-    fn run<'a>(paths: impl Iterator<Item = &'a PathBuf>) -> Result<HashMap<String, io::Error>> {
+    fn run<'a>(
+        paths: impl Iterator<Item = &'a PathBuf>,
+        places: &mut HashMap<String, PathBuf>,
+    ) -> Result<HashMap<String, io::Error>> {
         let said = Said::default();
+        let new = Places::default();
         unsafe {
             let operation: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
             // If something would be deleted for good in spite of `Watch`, Windows asks first.
@@ -442,7 +533,11 @@ mod windows_bin {
                     | FOF_SILENT
                     | FOF_NO_CONNECTED_ELEMENTS,
             )?;
-            let watch: IFileOperationProgressSink = Watch { said: said.clone() }.into();
+            let watch: IFileOperationProgressSink = Watch {
+                said: said.clone(),
+                places: new.clone(),
+            }
+            .into();
             operation.Advise(&watch)?;
             let mut count = 0;
             for path in paths {
@@ -458,6 +553,7 @@ mod windows_bin {
                 let _ = operation.PerformOperations();
             }
         }
+        places.extend(new.take());
         Ok(said.take())
     }
 
@@ -479,7 +575,7 @@ mod windows_bin {
             let name = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
             let path = name.to_string().ok();
             CoTaskMemFree(Some(name.0.cast()));
-            path.map(|path| path.to_lowercase())
+            path
         }
     }
 
@@ -487,6 +583,7 @@ mod windows_bin {
     #[implement(IFileOperationProgressSink)]
     struct Watch {
         said: Said,
+        places: Places,
     }
 
     #[allow(non_snake_case)] // The names that Windows gives.
@@ -498,7 +595,7 @@ mod windows_bin {
             }
             if let Some(path) = path_of(&item) {
                 let why = io::Error::other(format!("the {BIN} refuses it"));
-                self.said.borrow_mut().insert(path, why);
+                self.said.borrow_mut().insert(path.to_lowercase(), why);
             }
             Err(E_ABORT.into())
         }
@@ -508,12 +605,16 @@ mod windows_bin {
             _: u32,
             item: Ref<IShellItem>,
             result: HRESULT,
-            _: Ref<IShellItem>,
+            new: Ref<IShellItem>,
         ) -> Result<()> {
-            if result.is_err()
-                && let Some(path) = path_of(&item)
-            {
-                say(&self.said, path, result);
+            let Some(path) = path_of(&item) else {
+                return Ok(());
+            };
+            if result.is_err() {
+                say(&self.said, path.to_lowercase(), result);
+            } else if let Some(place) = path_of(&new) {
+                let mut places = self.places.borrow_mut();
+                places.insert(path.to_lowercase(), place.into());
             }
             Ok(())
         }

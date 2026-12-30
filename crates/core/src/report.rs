@@ -281,6 +281,16 @@ impl SubAssign for Totals {
     }
 }
 
+/// What [`Report::remove`] has taken away, to put it back.
+#[derive(Clone, Debug, Default)]
+pub struct Removed {
+    /// With the place that each one had.
+    files: Vec<(usize, FileResult)>,
+    /// The groups that had some of them, as they were.
+    twins: Vec<(usize, Vec<Twins>)>,
+    cleanup: Vec<PathBuf>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Report {
     pub cleanup: Vec<PathBuf>,
@@ -464,7 +474,7 @@ impl Report {
     }
 
     /// Forgets these files of Cleanup, which are not there any more, and all that was in these folders.
-    pub fn remove(&mut self, gone: &HashSet<usize>, folders: &[PathBuf]) {
+    pub fn remove(&mut self, gone: &HashSet<usize>, folders: &[PathBuf]) -> Removed {
         let is_gone = |path: &Path| {
             path.ancestors()
                 .any(|part| folders.iter().any(|f| f == part))
@@ -477,12 +487,23 @@ impl Report {
                 count += 1;
             }
         }
-        let mut place = 0;
-        self.files.retain(|_| {
-            place += 1;
-            now[place - 1].is_some()
-        });
-        for sets in &mut self.twins {
+        let mut removed = Removed {
+            cleanup: self.cleanup.clone(),
+            ..Removed::default()
+        };
+        let mut files = Vec::with_capacity(count);
+        for (i, file) in std::mem::take(&mut self.files).into_iter().enumerate() {
+            match now[i] {
+                Some(_) => files.push(file),
+                None => removed.files.push((i, file)),
+            }
+        }
+        self.files = files;
+        for (group, sets) in self.twins.iter_mut().enumerate() {
+            let is_less = |set: &Twins| set.cleanup.iter().any(|file| now[*file].is_none());
+            if sets.iter().any(is_less) {
+                removed.twins.push((group, sets.clone()));
+            }
             for set in sets.iter_mut() {
                 set.cleanup = set.cleanup.iter().filter_map(|&file| now[file]).collect();
             }
@@ -490,6 +511,38 @@ impl Report {
             sets.retain(|set| set.cleanup.len() + set.reference.len() > 1);
         }
         self.cleanup.retain(|folder| !is_gone(folder));
+        removed
+    }
+
+    /// The opposite of [`Report::remove`], right after it: these files are there again.
+    pub fn put_back(&mut self, removed: Removed) {
+        // Where each file of now was before.
+        let mut before = Vec::with_capacity(self.files.len());
+        let mut files = Vec::with_capacity(self.files.len() + removed.files.len());
+        let mut kept = std::mem::take(&mut self.files).into_iter();
+        for (place, file) in removed.files {
+            while files.len() < place
+                && let Some(file) = kept.next()
+            {
+                before.push(files.len());
+                files.push(file);
+            }
+            files.push(file);
+        }
+        for file in kept {
+            before.push(files.len());
+            files.push(file);
+        }
+        self.files = files;
+        for set in self.twins.iter_mut().flatten() {
+            for file in &mut set.cleanup {
+                *file = before[*file];
+            }
+        }
+        for (group, sets) in removed.twins {
+            self.twins[group] = sets;
+        }
+        self.cleanup = removed.cleanup;
     }
 
     pub fn finish(&mut self, end: End) {
@@ -566,6 +619,58 @@ impl Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_was_removed_can_be_put_back() {
+        let file = |name: &str| FileResult {
+            path: name.into(),
+            size: 1,
+            modified: None,
+            status: Status::Missing,
+            in_hidden: false,
+        };
+        let set = |cleanup: &[usize], references: &[&str]| Twins {
+            size: 1,
+            cleanup: cleanup.to_vec(),
+            reference: references
+                .iter()
+                .map(|path| Twin {
+                    path: path.into(),
+                    modified: None,
+                    in_hidden: false,
+                })
+                .collect(),
+            is_sure: true,
+        };
+        let names = ["A/0", "A/1", "A/2", "B/3", "B/4", "B/5"];
+        let report = Report {
+            cleanup: vec!["A".into(), "B".into()],
+            files: names.map(file).to_vec(),
+            twins: vec![
+                vec![set(&[0, 3], &[]), set(&[1, 5], &["R/1"])],
+                vec![],
+                vec![set(&[2, 4], &[])],
+            ],
+            ..Report::default()
+        };
+        // Every choice of files, with and without a whole folder.
+        for choice in 0..1 << names.len() {
+            for folders in [vec![], vec![PathBuf::from("B")]] {
+                let gone: HashSet<usize> = (0..6).filter(|i| choice >> i & 1 == 1).collect();
+                let mut now = report.clone();
+                let removed = now.remove(&gone, &folders);
+                let left = |i: &usize| {
+                    !gone.contains(i) && (folders.is_empty() || names[*i].starts_with('A'))
+                };
+                assert_eq!(now.files.len(), (0..6).filter(left).count());
+                for set in now.twins.iter().flatten() {
+                    assert!(set.cleanup.iter().all(|file| *file < now.files.len()));
+                }
+                now.put_back(removed);
+                assert_eq!(format!("{now:?}"), format!("{report:?}"), "{gone:?}");
+            }
+        }
+    }
 
     #[test]
     fn the_first_suspect_by_path_is_kept() {
