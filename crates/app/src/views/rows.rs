@@ -19,6 +19,7 @@ use sleektwin_core::text::{files, number, several, size};
 use super::button;
 use super::folders::{icon, small};
 use crate::colors::{Colors, FOLDER, TREE};
+use crate::delete::What;
 use crate::kind::Kind;
 use crate::panels::{Layout, Panel};
 use crate::results::{Filter, Item, Results, Row, Sort, Tone, before, place};
@@ -498,6 +499,15 @@ impl MainWindow {
             });
             menu = menu.separator().item(copy);
         }
+        let bin = self.bin_entry(item, window);
+        let anyway = results.has_unsafe_files(item).then_some(What::Anyway(item));
+        let anyway = anyway.map(|what| self.delete_entry(what, window));
+        if bin.is_some() || anyway.is_some() {
+            menu = menu.separator();
+        }
+        for entry in bin.into_iter().chain(anyway) {
+            menu = menu.item(entry);
+        }
         if let Some((folder, inside)) = self.ignored_by(item) {
             let stop = entry(window, "Stop ignoring", move |this, cx| {
                 this.stop_ignoring(Side::Cleanup, folder, from_ref(&inside), cx);
@@ -511,6 +521,20 @@ impl MainWindow {
             menu = menu.separator().item(ignore).item(always);
         }
         menu
+    }
+
+    /// Only for a row whose files have a copy somewhere else.
+    pub fn bin_entry(&self, item: Item, window: &Entity<Self>) -> Option<PopupMenuItem> {
+        let results = self.results.as_ref()?;
+        let is_safe = results.safe_count(item) > 0;
+        is_safe.then(|| self.delete_entry(What::Safe(item), window))
+    }
+
+    fn delete_entry(&self, what: What, window: &Entity<Self>) -> PopupMenuItem {
+        let window = window.clone();
+        PopupMenuItem::new(self.bin_label(what))
+            .disabled(!self.can_delete())
+            .on_click(move |_, w, cx| window.update(cx, |this, cx| this.delete(what, w, cx)))
     }
 }
 
