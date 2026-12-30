@@ -7,7 +7,7 @@ use crate::delete::{Deleting, Done, Step};
 use crate::results::{Tick, Ticked};
 
 impl App<'_> {
-    fn item(&mut self, name: &str) -> Item {
+    pub fn item(&mut self, name: &str) -> Item {
         let path = self.path(name);
         self.read(|w| {
             let mut items = w.rows.iter().map(|row| row.item);
@@ -17,7 +17,7 @@ impl App<'_> {
         })
     }
 
-    fn tick(&mut self, name: &str) {
+    pub fn tick(&mut self, name: &str) {
         let id = match self.item(name) {
             Item::Folder(folder) => format!("tick-folder-{folder}"),
             Item::File(file) => format!("tick-file-{file}"),
@@ -26,28 +26,28 @@ impl App<'_> {
         self.click(SharedString::from(id));
     }
 
-    fn ticked(&mut self, name: &str) -> Ticked {
+    pub fn ticked(&mut self, name: &str) -> Ticked {
         let item = self.item(name);
         self.read(|w| w.results.as_ref().unwrap().ticked(item, false))
     }
 
     /// How many files are ticked, as the bottom of the window says.
-    fn count(&mut self) -> usize {
+    pub fn count(&mut self) -> usize {
         self.read(|w| w.ticks.files)
     }
 
-    fn deleting<R>(&mut self, read: impl FnOnce(&Deleting) -> R) -> R {
+    pub fn deleting<R>(&mut self, read: impl FnOnce(&Deleting) -> R) -> R {
         self.read(|w| read(w.deleting.as_ref().unwrap()))
     }
 
-    fn delete_done<R>(&mut self, read: impl FnOnce(&Done) -> R) -> R {
+    pub fn delete_done<R>(&mut self, read: impl FnOnce(&Done) -> R) -> R {
         self.deleting(|deleting| match &deleting.step {
             Step::Done(done) => read(done),
             _ => panic!("the deletion is not finished"),
         })
     }
 
-    fn places(&mut self) -> Vec<(String, usize)> {
+    pub fn places(&mut self) -> Vec<(String, usize)> {
         self.deleting(|deleting| {
             let places = deleting.places.iter();
             places
@@ -57,14 +57,14 @@ impl App<'_> {
     }
 
     /// Writes a file that was not there before the test.
-    fn add_file(&self, name: &str, content: &str) {
+    pub fn add_file(&self, name: &str, content: &str) {
         let path = self.path(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, content).unwrap();
     }
 
     /// What is in the bin of the test. The one of Windows is the real one.
-    fn in_bin(&self) -> Vec<String> {
+    pub fn in_bin(&self) -> Vec<String> {
         let files = fs::read_dir(self.path("data/Trash/files"))
             .into_iter()
             .flatten();

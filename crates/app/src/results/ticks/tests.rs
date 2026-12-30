@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use sleektwin_core::{FileResult, Report};
+use sleektwin_core::{Doubt, FileResult, Report};
 
 use super::super::tests::{Disk, run};
 use super::super::{Filter, place};
@@ -186,6 +186,82 @@ fn nothing_goes_from_reference_or_from_the_system() {
     results.toggle(Item::File(1), false);
     assert!(results.goes(Mode::Missing).is_empty());
     assert!(!results.ticked(Item::Folder(0), false).can_change());
+
+    // Nor when the user knows that there is no copy.
+    let missing = |name: &str| FileResult {
+        status: Status::Missing,
+        ..file(name)
+    };
+    let report = Report {
+        cleanup: vec![system.clone()],
+        files: vec![missing("a"), file("b")],
+        ..Report::default()
+    };
+    let results = Results::new(Session::default(), report);
+    assert!(!results.has_unsafe_files(Item::Folder(0)));
+    assert!(results.all_files(Item::Folder(0)).is_empty());
+}
+
+/// When a folder could not be opened, there is one line for it, and nothing is known of what is inside.
+#[test]
+fn a_folder_that_could_not_be_opened_never_goes() {
+    let disk = Disk::new(&FILES);
+    let session = disk.session(&["Phone"], &["Photos"]);
+    let mut report = run(&session).report;
+    let closed = disk.path("Phone/Closed");
+    fs::create_dir(&closed).unwrap();
+    report.files[0].path = closed;
+    report.files[0].status = Status::CantTell(Doubt::NotRead("access denied".into()));
+    let results = Results::new(session, report);
+    assert!(results.all_files(Item::File(0)).is_empty());
+}
+
+#[test]
+fn the_last_copies_are_not_safe() {
+    let disk = Disk::new(&[
+        ("Phone/Music/1.mp3", "song"),
+        ("Phone/Music/1 (1).mp3", "song"),
+        ("Phone/Old/2.mp3", "another song"),
+        ("Phone/New/2.mp3", "another song"),
+    ]);
+    let results = run(&disk.session(&["Phone"], &[]));
+    let mut found = Vec::new();
+    for name in ["Music/1.mp3", "New/2.mp3"] {
+        let (_, block) = results.set_at(disk.path("Phone").join(name));
+        let places = results
+            .duplicates
+            .content(block, results.ground())
+            .places
+            .len();
+        found.extend((0..places).map(|i| results.safe_files(Item::Place(block, i)).len()));
+    }
+    // The two copies of `Music` are the only ones.
+    assert_eq!(found, [0, 1, 1]);
+}
+
+/// On a network drive, one file can have two addresses. It would leave Reference.
+#[test]
+fn a_file_that_is_in_reference_too_never_goes() {
+    let disk = Disk::new(&FILES);
+    let mut session = disk.session(&["Phone"], &["Photos"]);
+    let mut report = run(&session).report;
+    let same = disk.path("Phone/Camera/a.jpg");
+    let entry = report.files.iter_mut().find(|file| file.path == same);
+    entry.unwrap().status = Status::SameFile(disk.path("Photos/2026/a.jpg"));
+    let mut results = Results::new(session.clone(), report);
+
+    let Item::Folder(phone) = results.at(disk.path("Phone")) else {
+        panic!("it is a file");
+    };
+    let file = results.at(same.clone());
+    assert!(!results.has_unsafe_files(file));
+    assert!(results.safe_files(file).is_empty() && results.all_files(file).is_empty());
+    let count = results.all_files(Item::Folder(phone)).len();
+    assert_eq!(count, results.folder(phone).totals.files - 1);
+    assert_eq!(results.same_files(phone), 1);
+    session.ignore(Side::Cleanup, 0, &same, false);
+    assert!(results.follow(&session));
+    assert_eq!(results.same_files(phone), 0);
 }
 
 #[test]
@@ -416,7 +492,7 @@ fn any_clicks_then_a_deletion() {
             fs::remove_file(&results.report.files[file].path).unwrap();
         }
         deleted += goes.len();
-        let after = results.copy().without(&goes, &[]);
+        let (after, _) = results.copy().without(&goes, &[]);
         let again = run(&session);
         assert_eq!(after.totals(), again.totals(), "{seed}");
         assert_eq!(after.headline(), again.headline(), "{seed}");
