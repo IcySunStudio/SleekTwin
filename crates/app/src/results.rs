@@ -1157,6 +1157,14 @@ impl Results {
         inside.filter(move |reference| reference.starts_with(around))
     }
 
+    /// Whether nothing stays in a folder when this many files go.
+    pub fn is_whole(&self, folder: usize, goes: usize) -> bool {
+        let totals = self.folder(folder).totals;
+        goes == totals.files
+            && totals.ignored + totals.system == 0
+            && self.reference_inside(folder).next().is_none()
+    }
+
     /// It is in a Reference folder, which is itself in Cleanup.
     pub fn is_kept(&self, item: Item) -> bool {
         let path = self.path(item);
