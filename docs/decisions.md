@@ -221,15 +221,22 @@ In Duplicates, one copy of everything always stays:
 - In the same folder, the shortest name stays: `a.jpg` rather than `a (1).jpg`.
 - Copies that only look identical cannot be ticked before they are read in full.
 
-`Select automatically…` ticks many copies at once:
+`Select automatically…` ticks many copies at once. Each line of its menu says what it ticks, not what it keeps,
+because the checkboxes are about what goes:
 
-- The copy in Reference always stays, and those of Cleanup are ticked. When there is none in Reference, the menu
-  asks which copy to keep: all of them, the one in a given folder of Cleanup, the oldest one, or the one with the
-  shortest path.
-- The oldest one is the one with the oldest date of modification.
-- For the shortest path, the folder counts first, then the name. So for files that are together, the copies of
-  the same folder stay, as much as possible.
-- When several copies are equal, or when there is none in the chosen folder, the one with the shortest path stays.
+- `Of what Reference already has`: all the copies of the files that are in Reference.
+- `In Phone 2026-08`: the copies in this folder. There is one line for each folder of Cleanup that has some.
+- `All but the oldest`, by date of modification, and `All but the shortest path`. For the shortest path, the folder
+  counts first, then the name, so that files that are together stay together as much as possible.
+
+How it works:
+
+- One copy always stays. When Reference has one, it is that one.
+- When all the copies of a file are in the folder of a line, or when the others are already ticked, the one with the
+  shortest path is not ticked.
+- The lines add up: a click on one folder, then on another one, ticks both. The two `All but` lines decide for all
+  the copies of each file, so they can also untick some.
+- Each line has the number of copies that it would add. When there is none, it is greyed out.
 - It is for all that the filters let through, even in closed blocks. The rest keeps its ticks.
 - It only ticks. Nothing moves before the usual confirmation.
 
