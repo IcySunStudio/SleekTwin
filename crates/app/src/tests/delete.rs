@@ -576,50 +576,54 @@ fn copies_can_be_selected_all_at_once(cx: &mut TestAppContext) {
     app.drop_on("cleanup", &["Phone", "Tablet"]);
     app.drop_on("reference", &["Photos"]);
     app.click("scan");
-    assert!(!app.shows("choose"));
+    assert!(!app.shows("pick"));
     app.click("mode-duplicates");
-    app.click("choose");
+    app.click("pick");
     assert!(app.shows("popup-menu"));
-    let choices = app.read(|w| w.choices().unwrap());
-    let labels: Vec<&str> = choices.lines.iter().map(|line| &line.label[..]).collect();
-    assert_eq!(
-        labels,
-        [
-            "All the copies",
-            "The copy in Phone",
-            "The copy in Tablet",
-            "The oldest copy",
-            "The copy with the shortest path"
-        ]
-    );
-    assert_eq!(choices.scope, None);
     app.press("escape");
-    let choose = |app: &mut App, line: usize| {
+    let lines = |app: &mut App| -> Vec<(String, usize)> {
+        let choices = app.read(|w| w.choices().unwrap());
+        let lines = choices.lines.into_iter();
+        lines.map(|line| (line.label, line.count)).collect()
+    };
+    let expect = |lines: [(&str, usize); 5]| lines.map(|(label, n)| (label.to_string(), n));
+    let pick = |app: &mut App, line: usize| {
         let window = app.window.clone();
         window.update(app.cx, |window, cx| {
-            let keep = window.choices().unwrap().lines.remove(line).keep;
-            window.choose(&keep, cx);
+            let pick = window.choices().unwrap().lines.remove(line).pick;
+            window.pick_copies(&pick, cx);
         });
         app.cx.run_until_parked();
         app.count()
     };
-    // `c.jpg` and `d.jpg` are the same file, which is in Reference.
-    assert_eq!(choose(&mut app, 0), 2);
-    // The two others have three copies.
-    assert_eq!(choose(&mut app, 2), 6);
+    // `c.jpg` and `d.jpg` are the same file, which is in Reference. The two others have three copies.
+    assert_eq!(
+        lines(&mut app),
+        expect([
+            ("Of what Reference already has", 2),
+            ("In Phone", 6),
+            ("In Tablet", 2),
+            ("All but the oldest", 6),
+            ("All but the shortest path", 6),
+        ])
+    );
+    assert_eq!(pick(&mut app, 0), 2);
+    assert_eq!(pick(&mut app, 2), 4);
+    assert_eq!(lines(&mut app)[1], ("In Phone".into(), 2));
+    app.click("untick-all");
+
     let window = app.window.clone();
     window.update(app.cx, |window, cx| {
         window.change_duplicates(cx, |view| view.kind = Some(Kind::Both));
     });
     let choices = app.read(|w| w.choices().unwrap());
     assert_eq!(choices.scope.unwrap(), "Only for the file of the filter.");
-    // The others keep their ticks.
-    app.click("untick-all");
-    assert_eq!(choose(&mut app, 0), 2);
+    assert_eq!(pick(&mut app, 0), 2);
     window.update(app.cx, |window, cx| {
         window.change_duplicates(cx, |view| view.kind = None);
     });
-    choose(&mut app, 2);
+    // What the filter was hiding is added.
+    assert_eq!(pick(&mut app, 1), 6);
     app.click("delete-ticked");
     app.click("start-delete");
     assert_eq!(app.delete_done(|d| (d.moved, d.failed.len())), (6, 0));
@@ -628,6 +632,6 @@ fn copies_can_be_selected_all_at_once(cx: &mut TestAppContext) {
     assert!(!app.exists("Phone/Old") && !app.exists("Phone/New"));
     assert!(!app.exists("Phone/Camera/c.jpg") && app.exists("Phone/Camera/a.jpg"));
     // Nothing exists twice any more.
-    app.click("choose");
+    app.click("pick");
     assert!(!app.shows("popup-menu"));
 }
