@@ -117,7 +117,7 @@ impl MainWindow {
         parts
     }
 
-    /// The chosen folders that will be empty can stay, for example when a phone still sends files there.
+    /// The chosen folders that will be empty can stay, for those that still receive files.
     fn emptied(
         &self,
         deleting: &Deleting,
@@ -134,12 +134,12 @@ impl MainWindow {
             [name] => (
                 "Also remove the folder ",
                 name.to_string(),
-                "It will be empty. Keep it if your phone still sends files there.",
+                "It will be empty. Keep it if you still use it.",
             ),
             [names @ .., last] => (
                 "Also remove the folders ",
                 format!("{} and {last}", names.join(", ")),
-                "They will be empty. Keep them if your phone still sends files there.",
+                "They will be empty. Keep them if you still use them.",
             ),
         };
         let toggle = cx.listener(|this, remove: &bool, _, cx| this.remove_emptied(*remove, cx));
@@ -335,10 +335,34 @@ fn places(deleting: &Deleting, colors: &Colors) -> AnyElement {
 
 /// Only what is useful to know about these files.
 fn notes(deleting: &Deleting) -> Vec<String> {
-    let mut notes = vec![match deleting.count() {
+    let mut notes = Vec::new();
+    // First what goes, then what stays: a line about hidden files could be about both.
+    let count = deleting.count();
+    match deleting.hidden {
+        0 => {}
+        1 if count == 1 => notes.push("This file is hidden.".into()),
+        n if n == count => notes.push("All these files are hidden.".into()),
+        n => {
+            let are = if n == 1 { "is" } else { "are" };
+            notes.push(format!(
+                "{} of these {} {are} hidden.",
+                number(n as u64),
+                files(count)
+            ));
+        }
+    }
+    match deleting.leftovers {
+        0 => {}
+        1 => notes.push("1 system file, such as Thumbs.db, goes with its folder.".into()),
+        n => notes.push(format!(
+            "{} system files, such as Thumbs.db, go with their folder.",
+            number(n as u64)
+        )),
+    }
+    notes.push(match count {
         1 => "Just before, the file and its copy are checked again.".to_string(),
         _ => "Just before, each file and its copy are checked again.".into(),
-    }];
+    });
     let Stays {
         missing,
         ignored,
@@ -366,20 +390,6 @@ fn notes(deleting: &Deleting) -> Vec<String> {
             1 => format!("{what} stays where it is."),
             _ => format!("{what} stay where they are."),
         });
-    }
-    if deleting.hidden > 0 {
-        notes.push(format!(
-            "{} included.",
-            several(deleting.hidden, "hidden file")
-        ));
-    }
-    match deleting.leftovers {
-        0 => {}
-        1 => notes.push("1 system file, such as Thumbs.db, goes with its folder.".into()),
-        n => notes.push(format!(
-            "{} system files, such as Thumbs.db, go with their folder.",
-            number(n as u64)
-        )),
     }
     notes
 }
@@ -442,17 +452,26 @@ mod tests {
         assert_eq!(
             notes(&all),
             [
+                "1 of these 3 files is hidden.",
+                "3 system files, such as Thumbs.db, go with their folder.",
                 again,
                 "12 missing files, 1,409 ignored files and 1 that could not be checked stay where they are.",
-                "1 hidden file included.",
-                "3 system files, such as Thumbs.db, go with their folder.",
             ]
         );
         all.stays = Stays {
             ignored: 1,
             ..Stays::default()
         };
-        assert_eq!(notes(&all)[1], "1 ignored file stays where it is.");
+        all.leftovers = 0;
+        assert_eq!(notes(&all)[2], "1 ignored file stays where it is.");
+        let hidden = |count, hidden| {
+            let mut some = deleting(count);
+            some.hidden = hidden;
+            notes(&some).remove(0)
+        };
+        assert_eq!(hidden(352, 30), "30 of these 352 files are hidden.");
+        assert_eq!(hidden(31, 31), "All these files are hidden.");
+        assert_eq!(hidden(1, 1), "This file is hidden.");
     }
 
     #[test]

@@ -375,12 +375,12 @@
 <sc-if value="{{dlgRest}}"><div style="{{hint}}">{{dlgRest}}</div></sc-if>
 </div>
 <ul style="{{col}};margin:0;padding-left:18px;gap:7px">
-<li>{{dlgAgain}}</li>
-<sc-if value="{{dlgStay}}"><li>{{dlgStay}}</li></sc-if>
 <sc-if value="{{dlgHidden}}"><li>{{dlgHidden}}</li></sc-if>
 <sc-if value="{{dlgSys}}"><li>{{dlgSys}}</li></sc-if>
+<li>{{dlgAgain}}</li>
+<sc-if value="{{dlgStay}}"><li>{{dlgStay}}</li></sc-if>
 </ul></sc-if>
-<sc-if value="{{dlRoot}}"><label style="display:flex;gap:8px;cursor:pointer"><input type="checkbox" checked="{{rootToo}}" onChange="{{rootFlip}}" style="{{tick}};margin-top:2px"><span>Also remove the folder <b style="font-weight:600">Phone 2026-08</b><span style="display:block;{{hint}}">It will be empty. Keep it if your phone still sends files there.</span></span></label></sc-if>
+<sc-if value="{{dlRoot}}"><label style="display:flex;gap:8px;cursor:pointer"><input type="checkbox" checked="{{rootToo}}" onChange="{{rootFlip}}" style="{{tick}};margin-top:2px"><span>Also remove the folder <b style="font-weight:600">Phone 2026-08</b><span style="display:block;{{hint}}">It will be empty. Keep it if you still use it.</span></span></label></sc-if>
 <sc-if value="{{dlAny}}"><div style="{{col}};gap:5px;padding:12px;border-radius:8px;background:var(--missBg);color:var(--missInk)"><div style="font-weight:500">{{dlgLost}}</div>
 <sc-for list="{{dlgLostNames}}" as="x"><div style="{{cut}}">{{x.t}}</div></sc-for>
 <sc-if value="{{dlgLostRest}}"><div>{{dlgLostRest}}</div></sc-if></div></sc-if>
