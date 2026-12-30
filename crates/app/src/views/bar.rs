@@ -10,6 +10,7 @@ use sleektwin_core::text::{files, number, several, size};
 use super::button;
 use super::folders::small;
 use crate::colors::Colors;
+use crate::delete::What;
 use crate::window::{MainWindow, Mode};
 
 impl MainWindow {
@@ -127,7 +128,7 @@ impl MainWindow {
                 .px(px(14.))
                 .disabled(!self.can_delete())
                 .when(!self.can_delete(), |this| this.tooltip("After the scan"))
-                .on_click(cx.listener(|this, _, window, cx| this.open_delete(window, cx)))
+                .on_click(cx.listener(|this, _, window, cx| this.delete(What::Ticked, window, cx)))
         });
         div()
             .flex_shrink_0()

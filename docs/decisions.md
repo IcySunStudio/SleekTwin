@@ -200,8 +200,9 @@ Files go to the Recycle Bin, called `Trash` on Linux. SleekTwin never deletes an
 ### What can be ticked
 
 - A ticked checkbox always means "to the Recycle Bin".
-- Only what is `Safe to delete` can be ticked. A folder with missing files can be ticked too: its safe files go,
-  and the rest stays.
+- Only what is `Safe to delete` can be ticked. A missing file can only be deleted
+  [by itself, or with its whole folder](#one-row-at-a-time). A folder with missing files can be ticked too: its
+  safe files go, and the rest stays.
 - A checkbox has three states: nothing, a part (a dash), or everything that can go. One click ticks everything
   that can go, the next one unticks it all. It is the same for a file, a folder, a block, and the whole list.
 - The checkbox above the list, and the button `Select the 3,057 safe files`, tick all that the filters let
@@ -242,8 +243,46 @@ In Duplicates, one copy of everything always stays:
 - Nothing goes from Reference, even when it is inside Cleanup.
 - Nothing goes from system and program folders, even when you add one of them yourself.
 - After `Stop`, what was already moved stays in the Recycle Bin.
-- The results follow without a new scan. A file that stayed because it, or its copy, has changed becomes
-  `Can't tell`: its answer is not certain any more.
+- The results follow without a new scan. A file that stayed because it, or its copy, has changed becomes `Can't
+  tell`: its answer is not certain any more.
+
+### One row at a time
+
+- The details have a trash icon for each copy in Cleanup, and the right-click menu has the same action. What is
+  ticked does not matter there.
+- A single file that has a copy goes at once, without a confirmation. A message says so, with `Undo`, and the
+  next file is selected.
+- A folder, or several files, always asks first.
+- The menu says what goes:
+
+| Folder | In the menu |
+|---|---|
+| All safe | `Move the folder to Recycle Bin…` |
+| Some files are safe | `Move 1,191 safe files to Recycle Bin…` |
+| All of it, although some files have no copy | In red, `Move the whole folder to Recycle Bin…`, then `12 files are not in Reference` |
+| The same, when some files stay because you ignore them | In red, `Move all 1,204 files to Recycle Bin…`, because the folder itself stays |
+
+- What has no copy, a missing file or one that could not be checked, has its own confirmation, in red. It shows
+  the path, with the name in bold, how many files would be lost, and a few of their names. For a folder, it is
+  only in the right-click menu.
+- This is not there before all the files of the folder are read. It still leaves what you ignore, what is in
+  Reference, and what is in system folders.
+- In Duplicates, a line of an open block stands for several copies, so only the details can delete one of them.
+  For the same reason, the `Delete` key does nothing.
+
+### Undo
+
+- The last change stays written at the top of the window, with `Undo`, as the message about it goes away after
+  a few seconds. `Ctrl+Z` does what this button does, and nothing when it is not there.
+- `Undo` takes back the changes one by one, the last one first: folders added or removed, `Ignore for now`, and
+  single files that were deleted.
+- A file goes from the Recycle Bin back to where it was, and the results are those of before. It never replaces
+  anything: if another file has its name now, the file stays in the Recycle Bin.
+- After a folder, or several files, the top of the window has `Open Recycle Bin` instead, to restore them from
+  there. The changes of before cannot be undone any more: `Undo` would be about something else than what was
+  just done.
+- After a new scan or a copy, deleted files only come back from the Recycle Bin, because the results have
+  changed.
 
 ### Drives without a Recycle Bin
 
@@ -252,11 +291,9 @@ so.
 
 ### Agreed for later
 
-- On these drives, the files are moved to a folder `To delete (SleekTwin)`, on the same drive. The space is only
-  freed once it is deleted by hand, so a reminder stays on the left. The next scans do not count what is in it.
-- A trash icon next to each copy in the details, and `Move to Recycle Bin` in the right-click menu. One file goes
-  at once, with `Undo`. A folder asks first.
-- `Delete anyway…` in the right-click menu, for missing files, with its own confirmation.
+- On these drives, the files are moved to a folder `To delete (SleekTwin)`, on the same drive. The space is
+  only freed once it is deleted by hand, so a reminder stays on the left. The next scans do not count what is
+  in it.
 - `Select automatically…` in Duplicates, to choose which copy stays everywhere at once.
 - If Cleanup is inside a synced folder, a warning says that deleting there also deletes online. This relies on
   what Windows reports, so some services and Linux are not covered.
@@ -381,8 +418,8 @@ next one is shown, and `Undo` brings it back.
 
 The [mockup](mockup) is the model.
 
-- The right-click menu offers `Open`, `Show in folder`, `Copy path`, `Show in Reference`, `Copy to Reference…`,
-  `Ignore for now` and `Always ignore…`.
+- The right-click menu offers `Open`, `Show in folder`, `Show the copy in Reference`, `Copy path`, `Copy to
+  Reference…`, `Move to Recycle Bin`, `Ignore for now` and `Always ignore…`.
 - Every change of the folders, or of what is ignored in them, can be undone.
 - The two sides can be made larger or smaller with the mouse. The widths are remembered, and a double
   click goes back to the usual one.
@@ -424,7 +461,7 @@ The [mockup](mockup) is the model.
 | `Enter`, or double click | Open the file, or the folder of the tree |
 | `Space` | Show the file in large, or go back |
 | `I` | Ignore for now, and go to the next one |
-| `Ctrl+Z` | Undo |
+| `Ctrl+Z` | The same as `Undo`, at the top of the window |
 | `Ctrl+F` | Filter by name |
 
 - In Duplicates, the keys go from one block to the next, and the list scrolls to show all the lines of the
@@ -460,6 +497,7 @@ The [mockup](mockup) is the model.
 
 - **First version**: both modes, ignored files, CSV export, copy of missing files to Reference, and
   deletion.
-- **Later**: similar images, and maybe macOS. When copying, propose the folder of Reference where the neighbors
+- **Later**: similar images, and maybe macOS. `Undo` for folders and several files, with a progress bar, and a
+  list of what could not be put back. When copying, propose the folder of Reference where the neighbors
   of a file already are, instead of `To sort`.
 - **Not planned for now**: a mirror or sync mode.

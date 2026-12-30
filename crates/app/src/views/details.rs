@@ -3,18 +3,22 @@
 use std::path::{Path, PathBuf};
 use std::slice::from_ref;
 
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::Button;
 use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::scroll::ScrollableElement;
+use gpui_kit::component::{Disableable, Icon, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use sleektwin_core::text::{files, number, several, size};
-use sleektwin_core::{Doubt, ONLY_ONLINE, Status, Suspect};
+use sleektwin_core::{BIN, Doubt, ONLY_ONLINE, Status, Suspect};
 
 use super::button;
 use super::folders::{icon, small};
 use super::rows::{date, file_icon};
 use super::rules::capitalized;
 use crate::colors::{Colors, FOLDER};
+use crate::delete::What;
 use crate::preview::{Picture, Preview};
 use crate::results::{Item, place};
 use crate::session::{Side, name};
@@ -154,8 +158,9 @@ impl MainWindow {
             note,
             note_color,
             path: Some(path.to_path_buf()),
+            bin: self.bin_action(item),
         };
-        parts.push(here.draw(colors, cx));
+        parts.push(here.draw(self, colors, cx));
         if let Some(suspect) = suspect {
             let there = Location {
                 index: 0,
@@ -165,8 +170,9 @@ impl MainWindow {
                 note: why_not_read(&suspect),
                 note_color: colors.orange_ink,
                 path: Some(suspect.path.clone()),
+                bin: None,
             };
-            parts.push(there.draw(colors, cx));
+            parts.push(there.draw(self, colors, cx));
         }
         if !twin.name.is_empty() {
             let text = match &twin.path {
@@ -190,8 +196,9 @@ impl MainWindow {
                 note: words,
                 note_color: color,
                 path: twin.path,
+                bin: None,
             };
-            parts.push(there.draw(colors, cx));
+            parts.push(there.draw(self, colors, cx));
         }
         parts.extend(self.other_copies(item, twin.others, colors, cx));
         let missing = results.count_missing(item);
@@ -240,6 +247,35 @@ impl MainWindow {
             parts.extend(self.ignore_button(item, cx));
         }
         Some(parts)
+    }
+
+    /// With dots when a window opens first. It says how many files go when this is not all of them.
+    pub fn bin_label(&self, what: What) -> String {
+        let Some(results) = &self.results else {
+            return String::new();
+        };
+        match what {
+            What::Ticked => format!("Move to {BIN}…"),
+            What::Safe(item) => {
+                let count = results.safe_count(item);
+                match item {
+                    Item::Folder(folder) if results.is_whole(folder, count) => {
+                        format!("Move the folder to {BIN}…")
+                    }
+                    Item::Folder(_) => format!("Move {} to {BIN}…", several(count, "safe file")),
+                    _ if count > 1 => format!("Move {} to {BIN}…", files(count)),
+                    _ => format!("Move to {BIN}"),
+                }
+            }
+            What::Anyway(Item::Folder(folder)) => {
+                let count = results.all_files(Item::Folder(folder)).len();
+                match results.is_whole(folder, count) {
+                    true => format!("Move the whole folder to {BIN}…"),
+                    false => format!("Move all {} to {BIN}…", files(count)),
+                }
+            }
+            What::Anyway(_) => format!("Move to {BIN}…"),
+        }
     }
 
     /// The icon of a file is larger when it has no picture above.
@@ -295,10 +331,11 @@ impl MainWindow {
             note,
             note_color: colors.muted,
             path: Some(path.to_path_buf()),
+            bin: None,
         };
         vec![
             title(picture, name(path), "System folder".into(), colors),
-            here.draw(colors, cx),
+            here.draw(self, colors, cx),
         ]
     }
 
@@ -543,18 +580,45 @@ pub struct Location {
     pub note_color: Hsla,
     /// To open it, when there is only one place.
     pub path: Option<PathBuf>,
+    /// What the trash icon does, if there is one.
+    pub bin: Option<What>,
 }
 
 impl Location {
-    pub fn draw(self, colors: &Colors, cx: &mut Context<MainWindow>) -> AnyElement {
+    pub fn draw(
+        self,
+        window: &MainWindow,
+        colors: &Colors,
+        cx: &mut Context<MainWindow>,
+    ) -> AnyElement {
         let (line, ink, _) = colors.side(self.side);
-        let action = |what, label, run: fn(&MainWindow, &Path, &mut Context<MainWindow>)| {
-            let path = self.path.clone().unwrap_or_default();
-            let id = match self.index {
+        let id = |what: &str| {
+            SharedString::from(match self.index {
                 0 => format!("{what}-{}", self.side.name()),
                 i => format!("{what}-{}-{i}", self.side.name()),
-            };
-            let id = SharedString::from(id);
+            })
+        };
+        let bin = self.bin.map(|what| {
+            let can_delete = window.can_delete();
+            let label = window.bin_label(what);
+            Button::new(id("bin"))
+                .outline()
+                .small()
+                .h(px(28.))
+                .w(px(34.))
+                .flex_shrink_0()
+                .icon(Icon::empty().path(IconName::Trash.path()).size(px(16.)))
+                .disabled(!can_delete)
+                .accessibility_label(label.clone())
+                .tooltip(match can_delete {
+                    true => label,
+                    false => "After the scan".into(),
+                })
+                .on_click(cx.listener(move |this, _, window, cx| this.delete(what, window, cx)))
+        });
+        let action = |what, label, run: fn(&MainWindow, &Path, &mut Context<MainWindow>)| {
+            let path = self.path.clone().unwrap_or_default();
+            let id = id(what);
             div().flex_1().child(
                 button(id, label)
                     .outline()
@@ -566,7 +630,8 @@ impl Location {
             .flex()
             .gap(px(6.))
             .child(action("open", "Open", MainWindow::open))
-            .child(action("show", "Show in folder", MainWindow::show_in_folder));
+            .child(action("show", "Show in folder", MainWindow::show_in_folder))
+            .children(bin);
         div()
             .flex()
             .flex_col()

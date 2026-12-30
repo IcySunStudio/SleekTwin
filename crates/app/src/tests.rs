@@ -3,6 +3,7 @@
 mod copy;
 mod delete;
 mod export;
+mod one_by_one;
 mod rules;
 
 use std::fs;

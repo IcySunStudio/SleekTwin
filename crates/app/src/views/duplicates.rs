@@ -241,6 +241,9 @@ impl MainWindow {
                             .item(entry(&window, "Copy path", move |this, cx| {
                                 this.copy_path(&copy, cx);
                             }));
+                        if let Some(bin) = window.read(cx).bin_entry(item, &window) {
+                            menu = menu.separator().item(bin);
+                        }
                         if window.read(cx).can_ignore(owner) {
                             let ignore = move |this: &mut Self, cx: &mut Context<Self>| {
                                 this.ignore(owner, cx);
@@ -648,7 +651,8 @@ impl MainWindow {
                 n => (format!("{} to the {BIN}", files(n)), colors.red_ink),
             })
         };
-        let location = |index, side, path: &Path, note: String, fate: Option<(String, Hsla)>| {
+        let location = |index, side, path: &Path, note: String, line: Option<(Item, usize)>| {
+            let fate = line.and_then(|(line, count)| fate(line, side, count));
             let (fate, note_color) = fate.unwrap_or((String::new(), colors.muted));
             let title = match side {
                 Side::Cleanup => "Cleanup",
@@ -665,6 +669,9 @@ impl MainWindow {
                 },
                 note_color,
                 path: Some(path.to_path_buf()),
+                bin: line
+                    .filter(|_| side == Side::Cleanup)
+                    .and_then(|(line, _)| self.bin_action(line)),
             }
         };
         if let Item::Set(set) = item {
@@ -691,8 +698,8 @@ impl MainWindow {
                 }
                 let note = modified.map(|time| format!("Modified {}", date(time)));
                 let note = note.unwrap_or_default();
-                let fate = fate(Item::Copy(set, i), side, 1);
-                parts.push(location(i, side, path, note, fate).draw(colors, cx));
+                let line = Some((Item::Copy(set, i), 1));
+                parts.push(location(i, side, path, note, line).draw(self, colors, cx));
             }
             parts.extend(self.ignore_button(item, cx));
             return Some(parts);
@@ -721,11 +728,12 @@ impl MainWindow {
             if duplicates_is_twice(item, duplicates) {
                 note += ", with copies in the same folder";
             }
-            let fate = match item {
-                Item::Block(block) => fate(Item::Place(block, i), place.side, place.files),
+            let line = match item {
+                Item::Block(block) => Some((Item::Place(block, i), place.files)),
                 _ => None,
             };
-            parts.push(location(i, place.side, &place.path, note, fate).draw(colors, cx));
+            let here = location(i, place.side, &place.path, note, line);
+            parts.push(here.draw(self, colors, cx));
         }
         parts.extend(self.spread(item, &places, &spread, colors, cx));
         Some(parts)

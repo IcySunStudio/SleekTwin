@@ -19,6 +19,7 @@ use sleektwin_core::text::{files, number, several, size};
 use super::button;
 use super::folders::{icon, small};
 use crate::colors::{Colors, FOLDER, TREE};
+use crate::delete::What;
 use crate::kind::Kind;
 use crate::panels::{Layout, Panel};
 use crate::results::{Filter, Item, Results, Row, Sort, Tone, before, place};
@@ -476,16 +477,19 @@ impl MainWindow {
             .item(entry(window, "Open", move |this, cx| this.open(&open, cx)))
             .item(entry(window, "Show in folder", move |this, cx| {
                 this.show_in_folder(&show, cx);
-            }))
-            .item(entry(window, "Copy path", move |this, cx| {
-                this.copy_path(&copy, cx);
             }));
         if let Some(twin) = results.twin(item, &self.session).path {
-            let show = entry(window, "Show in Reference", move |this, cx| {
+            let label = match item {
+                Item::File(_) => "Show the copy in Reference",
+                _ => "Show the copies in Reference",
+            };
+            menu = menu.item(entry(window, label, move |this, cx| {
                 this.show_in_folder(&twin, cx);
-            });
-            menu = menu.separator().item(show);
+            }));
         }
+        menu = menu.item(entry(window, "Copy path", move |this, cx| {
+            this.copy_path(&copy, cx);
+        }));
         let missing = results.count_missing(item);
         if missing > 0 && self.can_copy() {
             let label = match item {
@@ -497,6 +501,15 @@ impl MainWindow {
                 window.update(cx, |this, cx| this.open_copy(Some(item), w, cx));
             });
             menu = menu.separator().item(copy);
+        }
+        let bin = self.bin_entry(item, window);
+        let anyway = results.has_unsafe_files(item).then_some(What::Anyway(item));
+        let anyway = anyway.map(|what| self.delete_entry(what, window));
+        if bin.is_some() || anyway.is_some() {
+            menu = menu.separator();
+        }
+        for entry in bin.into_iter().chain(anyway) {
+            menu = menu.item(entry);
         }
         if let Some((folder, inside)) = self.ignored_by(item) {
             let stop = entry(window, "Stop ignoring", move |this, cx| {
@@ -511,6 +524,37 @@ impl MainWindow {
             menu = menu.separator().item(ignore).item(always);
         }
         menu
+    }
+
+    /// Only for a row whose files have a copy somewhere else.
+    pub fn bin_entry(&self, item: Item, window: &Entity<Self>) -> Option<PopupMenuItem> {
+        let results = self.results.as_ref()?;
+        let is_safe = results.safe_count(item) > 0;
+        is_safe.then(|| self.delete_entry(What::Safe(item), window))
+    }
+
+    fn delete_entry(&self, what: What, window: &Entity<Self>) -> PopupMenuItem {
+        let (window, label) = (window.clone(), self.bin_label(what));
+        let entry = match self.lost_by(what) {
+            // In red, with the reason below.
+            Some(note) => {
+                let name = format!("{label} {note}");
+                let item = PopupMenuItem::element(move |_, cx| {
+                    let colors = Colors::of(cx);
+                    div()
+                        .py(px(4.))
+                        .line_height(px(17.))
+                        .text_color(colors.red_ink)
+                        .child(label.clone())
+                        .child(div().text_size(px(12.)).child(note.clone()))
+                });
+                item.accessibility_label(name)
+            }
+            None => PopupMenuItem::new(label),
+        };
+        entry
+            .disabled(!self.can_delete())
+            .on_click(move |_, w, cx| window.update(cx, |this, cx| this.delete(what, w, cx)))
     }
 }
 

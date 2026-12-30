@@ -14,16 +14,20 @@ use sleektwin_core::text::{files, number, several, size};
 
 use super::button;
 use super::copy::{buttons, failures, head};
-use super::folders::small;
-use crate::colors::Colors;
-use crate::delete::{Deleting, Done, Run, Stays, Step};
-use crate::results::place;
-use crate::session::Side;
+use super::folders::{icon, small};
+use super::rows::file_icon;
+use crate::colors::{Colors, FOLDER};
+use crate::delete::{Deleting, Done, Lost, Run, Stays, Step, What, lost};
+use crate::results::{Item, place};
+use crate::session::{Side, name};
 use crate::window::{MainWindow, Mode};
 
 impl MainWindow {
     pub fn delete_window(&self, colors: &Colors, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let deleting = self.deleting.as_ref()?;
+        let deleting = self
+            .deleting
+            .as_ref()
+            .filter(|deleting| deleting.has_window())?;
         let content = match &deleting.step {
             Step::Ask => self.before_delete(deleting, colors, cx),
             Step::Run(run) => self.during_delete(deleting, run, colors, cx),
@@ -72,9 +76,22 @@ impl MainWindow {
             let title = "These files cannot be moved".to_string();
             parts.push(head(title, no_bin(folder), colors));
         } else {
-            let note = format!("{}. {}", size(deleting.bytes), copies_note(deleting));
-            parts.push(head(format!("Move {what} to the {BIN}?"), note, colors));
-            parts.push(places(deleting, colors));
+            match (&deleting.lost, deleting.what) {
+                (Some(lost), What::Anyway(item)) => {
+                    let title = match item {
+                        Item::Folder(_) => "Delete this folder anyway?",
+                        _ => "Delete this file anyway?",
+                    };
+                    parts.push(head(title.into(), String::new(), colors));
+                    parts.extend(self.what_goes(item, deleting, colors));
+                    parts.push(lost_files(lost, count, colors));
+                }
+                _ => {
+                    let note = format!("{}. {}", size(deleting.bytes), copies_note(deleting));
+                    parts.push(head(format!("Move {what} to the {BIN}?"), note, colors));
+                    parts.push(places(deleting, colors));
+                }
+            }
             let notes = notes(deleting).into_iter().map(|note| {
                 div()
                     .flex()
@@ -92,6 +109,10 @@ impl MainWindow {
             }
             parts.extend(self.emptied(deleting, colors, cx));
         }
+        let go = match deleting.lost {
+            Some(_) => format!("Move to {BIN}"),
+            None => format!("Move {}", files(count)),
+        };
         parts.push(
             buttons()
                 .child(
@@ -103,7 +124,7 @@ impl MainWindow {
                 )
                 .when(count > 0, |this| {
                     this.child(
-                        button("start-delete", format!("Move {}", files(count)))
+                        button("start-delete", go)
                             .danger()
                             .h(px(36.))
                             .px(px(16.))
@@ -115,6 +136,61 @@ impl MainWindow {
                 .into_any_element(),
         );
         parts
+    }
+
+    /// The path of a row, with its name in bold: many folders have the same name.
+    fn what_goes(&self, item: Item, deleting: &Deleting, colors: &Colors) -> Option<AnyElement> {
+        let path = self.results.as_ref()?.path(item);
+        let shown = place(&self.session, Side::Cleanup, path);
+        let name = name(path);
+        let before = shown.strip_suffix(&name).unwrap_or_default().to_string();
+        let (icon, count) = match item {
+            Item::Folder(_) => (
+                icon(FOLDER, colors.orange).size(px(22.)).into_any_element(),
+                format!("{}, ", files(deleting.count())),
+            ),
+            _ => (
+                file_icon(path, colors).size(px(22.)).into_any_element(),
+                String::new(),
+            ),
+        };
+        let bold = HighlightStyle {
+            color: Some(colors.ink),
+            font_weight: Some(FontWeight::SEMIBOLD),
+            ..HighlightStyle::default()
+        };
+        let range = before.len()..before.len() + name.len();
+        let path = StyledText::new(format!("{before}{name}")).with_highlights([(range, bold)]);
+        Some(
+            div()
+                .id("what-goes")
+                .test_support()
+                .px(px(12.))
+                .py(px(10.))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .rounded(px(8.))
+                .bg(colors.soft)
+                .child(div().flex_shrink_0().child(icon))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().text_color(colors.muted).child(path))
+                        .child(small(colors).child(format!("{count}{}", size(deleting.bytes)))),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// Why a row is only deleted after a question of its own.
+    pub fn lost_by(&self, what: What) -> Option<String> {
+        let (What::Anyway(item), Some(results)) = (what, &self.results) else {
+            return None;
+        };
+        let files = results.all_files(item);
+        Some(why_lost(&lost(results, &files), files.len()))
     }
 
     /// The chosen folders that will be empty can stay, for those that still receive files.
@@ -289,11 +365,63 @@ fn no_bin(folder: &str) -> String {
 
 fn copies_note(deleting: &Deleting) -> &'static str {
     match (deleting.mode, deleting.count()) {
+        _ if deleting.lost.is_some() => "",
         (Mode::Missing, 1) => "Its copy stays in Reference.",
         (Mode::Missing, _) => "A copy of each one stays in Reference.",
         (Mode::Duplicates, 1) => "Another copy stays.",
         (Mode::Duplicates, _) => "At least one copy of each one stays.",
     }
+}
+
+/// The files that go without a copy.
+fn lost_files(lost: &Lost, count: usize, colors: &Colors) -> AnyElement {
+    let more = lost.count() - lost.names.len();
+    div()
+        .id("lost")
+        .test_support()
+        .p(px(12.))
+        .flex()
+        .flex_col()
+        .gap(px(5.))
+        .rounded(px(8.))
+        .bg(colors.red_soft)
+        .text_color(colors.red_ink)
+        .child(
+            div()
+                .font_weight(FontWeight::MEDIUM)
+                .child(lost_words(lost, count)),
+        )
+        .children(
+            lost.names
+                .iter()
+                .map(|name| div().truncate().child(name.clone())),
+        )
+        .when(more > 0 && !lost.names.is_empty(), |this| {
+            this.child(format!("And {} more", number(more as u64)))
+        })
+        .into_any_element()
+}
+
+fn why_lost(lost: &Lost, count: usize) -> String {
+    match (lost.missing, lost.unknown) {
+        (0, _) if count == 1 => "It could not be checked".to_string(),
+        (_, _) if count == 1 => "It is not in Reference".into(),
+        (0, n) => format!("{} could not be checked", files(n)),
+        (n, unknown) => {
+            let are = if n == 1 { "is" } else { "are" };
+            let and = match unknown {
+                0 => String::new(),
+                n => format!(", and {} could not be checked", number(n as u64)),
+            };
+            format!("{} {are} not in Reference{and}", files(n))
+        }
+    }
+}
+
+fn lost_words(lost: &Lost, count: usize) -> String {
+    let what = why_lost(lost, count);
+    let them = if lost.count() == 1 { "it" } else { "them" };
+    format!("{what}. To get {them} back, restore {them} from the {BIN}.")
 }
 
 /// Where the files are, and how many.
@@ -359,14 +487,17 @@ fn notes(deleting: &Deleting) -> Vec<String> {
             number(n as u64)
         )),
     }
-    notes.push(match count {
-        1 => "Just before, the file and its copy are checked again.".to_string(),
-        _ => "Just before, each file and its copy are checked again.".into(),
-    });
+    if deleting.lost.is_none() {
+        notes.push(match count {
+            1 => "Just before, the file and its copy are checked again.".to_string(),
+            _ => "Just before, each file and its copy are checked again.".into(),
+        });
+    }
     let Stays {
         missing,
         ignored,
         unknown,
+        same,
     } = deleting.stays;
     let mut stays = Vec::new();
     if missing > 0 {
@@ -374,6 +505,9 @@ fn notes(deleting: &Deleting) -> Vec<String> {
     }
     if ignored > 0 {
         stays.push(several(ignored, "ignored file"));
+    }
+    if same > 0 {
+        stays.push(format!("{} of Reference", files(same)));
     }
     if unknown > 0 {
         stays.push(format!(
@@ -386,7 +520,7 @@ fn notes(deleting: &Deleting) -> Vec<String> {
             [] => last.clone(),
             others => format!("{} and {last}", others.join(", ")),
         };
-        notes.push(match missing + ignored + unknown {
+        notes.push(match missing + ignored + unknown + same {
             1 => format!("{what} stays where it is."),
             _ => format!("{what} stay where they are."),
         });
@@ -429,7 +563,7 @@ fn summary(deleting: &Deleting, done: &Done) -> (String, String) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Deleting, Done, Mode, Stays, Step, notes, summary};
+    use super::{Deleting, Done, Lost, Mode, Stays, Step, lost_words, notes, summary};
 
     fn deleting(files: usize) -> Deleting {
         let mut deleting = Deleting::for_words(files);
@@ -447,6 +581,7 @@ mod tests {
             missing: 12,
             ignored: 1409,
             unknown: 1,
+            same: 0,
         };
         (all.hidden, all.leftovers) = (1, 3);
         assert_eq!(
@@ -472,6 +607,62 @@ mod tests {
         assert_eq!(hidden(352, 30), "30 of these 352 files are hidden.");
         assert_eq!(hidden(31, 31), "All these files are hidden.");
         assert_eq!(hidden(1, 1), "This file is hidden.");
+    }
+
+    #[test]
+    fn a_file_of_reference_is_not_a_missing_file() {
+        let mut some = deleting(3);
+        some.stays = Stays {
+            missing: 1,
+            same: 2,
+            ..Stays::default()
+        };
+        assert_eq!(
+            notes(&some)[1],
+            "1 missing file and 2 files of Reference stay where they are."
+        );
+    }
+
+    #[test]
+    fn what_has_no_copy_is_said_in_plain_words() {
+        let say = |missing, unknown, count| {
+            let names = Vec::new();
+            let lost = Lost {
+                missing,
+                unknown,
+                names,
+            };
+            let words = lost_words(&lost, count);
+            let (what, back) = words.split_once(" To get ").unwrap();
+            let bin = format!(" from the {}.", super::BIN);
+            (what.to_string(), back.replace(&bin, ""))
+        };
+        let it = "it back, restore it".to_string();
+        let them = "them back, restore them".to_string();
+        for (missing, unknown, count, words, back) in [
+            (1, 0, 1, "It is not in Reference.", &it),
+            (0, 1, 1, "It could not be checked.", &it),
+            (1, 0, 9, "1 file is not in Reference.", &it),
+            (0, 1, 9, "1 file could not be checked.", &it),
+            (1200, 0, 1300, "1,200 files are not in Reference.", &them),
+            (0, 2, 9, "2 files could not be checked.", &them),
+            (
+                12,
+                1,
+                99,
+                "12 files are not in Reference, and 1 could not be checked.",
+                &them,
+            ),
+        ] {
+            assert_eq!(
+                say(missing, unknown, count),
+                (words.to_string(), back.clone())
+            );
+        }
+        // The check just before is about the copy: there is none here.
+        let mut anyway = deleting(1);
+        anyway.lost = Some(Lost::default());
+        assert!(notes(&anyway).is_empty());
     }
 
     #[test]

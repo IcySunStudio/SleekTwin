@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::fs::FileTimes;
 use std::time::Duration;
 
@@ -8,6 +9,8 @@ use super::*;
 struct Disk {
     folder: TempDir,
     bin: Bin,
+    /// What the last deletion gave back.
+    in_bin: RefCell<Vec<InBin>>,
 }
 
 impl Disk {
@@ -17,7 +20,11 @@ impl Disk {
         let bin = Bin::at(folder.path().join("data/Trash"));
         #[cfg(windows)]
         let bin = Bin::new().unwrap();
-        Disk { folder, bin }
+        Disk {
+            folder,
+            bin,
+            in_bin: RefCell::default(),
+        }
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -46,6 +53,7 @@ impl Disk {
                     .into_iter()
                     .map(|copy| (copy.clone(), modified(&copy)))
                     .collect(),
+                is_anyway: false,
                 path,
             }
         });
@@ -83,7 +91,8 @@ impl Disk {
             said[i] = Some(result.map_err(|why| why.to_string()));
             each(i);
         };
-        let gone = Work::new(deletion, &self.bin, progress, tell).run();
+        let deleted = Work::new(deletion, &self.bin, progress, tell).run();
+        self.in_bin.replace(deleted.in_bin);
         for (file, said) in deletion.files.iter().zip(&said) {
             let is_gone = !file.path.exists();
             let is_missing = matches!(said, Some(Err(why)) if why == "it is not there any more");
@@ -93,7 +102,7 @@ impl Disk {
                 "{file:?} {said:?}"
             );
         }
-        (said, gone)
+        (said, deleted.folders)
     }
 
     /// How many times this very path went to the bin.
@@ -278,6 +287,89 @@ fn one_copy_always_stays() {
 
     let deletion = disk.deletion(&[("Phone/alone", &[])]);
     assert!(stays(&disk.delete(&deletion).0[0], "no copy any more"));
+}
+
+#[test]
+fn a_file_can_be_put_back() {
+    let disk = Disk::new();
+    let deletion = disk.deletion(&[
+        ("Phone/a.jpg", &["Photos/a.jpg"]),
+        ("Phone/B/b.jpg", &["Photos/b.jpg"]),
+        ("Phone/B/Été 100%/c", &["Photos/c.jpg"]),
+    ]);
+    disk.write("Phone/only here.jpg", "only here");
+    assert_eq!(disk.delete(&deletion).0, [GONE, GONE, GONE]);
+    let in_bin = disk.in_bin.take();
+    // The folder went in one piece.
+    let paths: Vec<&PathBuf> = in_bin.iter().map(|item| &item.path).collect();
+    let [file, folder] = ["Phone/a.jpg", "Phone/B"].map(|name| disk.path(name));
+    assert_eq!(paths.len(), 2, "{paths:?}");
+    assert!(paths.contains(&&file) && paths.contains(&&folder));
+    assert_eq!(disk.in_bin("Phone/a.jpg") + disk.in_bin("Phone/B"), 2);
+    for item in &in_bin {
+        item.put_back().unwrap();
+    }
+    for file in &deletion.files {
+        let metadata = fs::metadata(&file.path).unwrap();
+        assert!(is_as_before(&metadata, file.size, file.modified));
+        assert_eq!(fs::read_to_string(&file.path).unwrap(), "photo");
+    }
+    // The bin says nothing of them any more.
+    assert_eq!(disk.in_bin("Phone/a.jpg") + disk.in_bin("Phone/B"), 0);
+    let error = in_bin[0].put_back().unwrap_err().to_string();
+    assert!(error.contains("not in the"), "{error}");
+}
+
+#[test]
+fn nothing_is_replaced_by_what_is_put_back() {
+    let disk = Disk::new();
+    let deletion = disk.deletion(&[
+        ("Phone/a.jpg", &["Photos/a.jpg"]),
+        ("Phone/B/b.jpg", &["Photos/b.jpg"]),
+    ]);
+    disk.write("Phone/only here.jpg", "only here");
+    assert_eq!(disk.delete(&deletion).0, [GONE, GONE]);
+    let in_bin = disk.in_bin.take();
+    let new = [
+        disk.write("Phone/a.jpg", "new"),
+        disk.write("Phone/B/new.jpg", "new"),
+    ];
+    for item in &in_bin {
+        let error = item.put_back().unwrap_err().to_string();
+        assert!(error.contains("something else has its name"), "{error}");
+    }
+    for new in new {
+        assert_eq!(fs::read_to_string(new).unwrap(), "new");
+    }
+    assert_eq!(disk.in_bin("Phone/a.jpg") + disk.in_bin("Phone/B"), 2);
+
+    // Its folder is not there any more either.
+    fs::remove_dir_all(disk.path("Phone")).unwrap();
+    for item in &in_bin {
+        item.put_back().unwrap();
+    }
+    assert!(disk.path("Phone/a.jpg").exists() && disk.path("Phone/B/b.jpg").exists());
+}
+
+#[test]
+fn a_file_without_a_copy_only_goes_when_the_user_knows() {
+    let disk = Disk::new();
+    let mut deletion = disk.deletion(&[
+        ("Phone/a", &[]),
+        ("Phone/b", &[]),
+        ("Phone/changed", &[]),
+        ("Phone/Windows/c", &[]),
+    ]);
+    for file in &mut deletion.files[1..] {
+        file.is_anyway = true;
+    }
+    deletion.system = vec![Rule::path(&disk.path("Phone/Windows"))];
+    disk.write("Phone/changed", "something else");
+    let (said, _) = disk.delete(&deletion);
+    assert!(stays(&said[0], "no copy any more"), "{said:?}");
+    assert_eq!(said[1], GONE);
+    assert!(stays(&said[2], "has changed since the scan"), "{said:?}");
+    assert!(stays(&said[3], "in a system folder"), "{said:?}");
 }
 
 #[test]

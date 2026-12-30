@@ -15,7 +15,7 @@ use std::time::SystemTime;
 
 use sleektwin_core::text::{files as count_files, number, several, size};
 use sleektwin_core::{
-    Answer, Doubt, End, FileResult, NewCopy, News, Report, Rule, Status, Totals, Twins,
+    Answer, Doubt, End, FileResult, NewCopy, News, Removed, Report, Rule, Status, Totals, Twins,
 };
 
 use crate::duplicates::{self, Duplicates, Ground, Kind};
@@ -171,7 +171,7 @@ impl Copy {
     }
 
     /// Without these files, and without all that was in these folders. Slow, like [`Results::new`].
-    pub fn without(mut self, files: &HashSet<usize>, folders: &[PathBuf]) -> Results {
+    pub fn without(mut self, files: &HashSet<usize>, folders: &[PathBuf]) -> (Results, Removed) {
         let mut files = files.clone();
         let all = self.report.files.iter().enumerate();
         // The files of the system went with their folder, and nothing was said of them.
@@ -181,7 +181,7 @@ impl Copy {
                 .filter(|(_, file)| is_gone(&file.path))
                 .map(|(i, _)| i),
         );
-        self.report.remove(&files, folders);
+        let removed = self.report.remove(&files, folders);
         let chosen = self.checked.folders(Side::Cleanup).iter();
         let gone: Vec<usize> = chosen
             .enumerate()
@@ -191,6 +191,16 @@ impl Copy {
         for folder in gone.into_iter().rev() {
             self.checked.remove(Side::Cleanup, folder);
         }
+        (self.results(), removed)
+    }
+
+    /// With what was taken away just before. Slow too.
+    pub fn with(mut self, removed: Removed) -> Results {
+        self.report.put_back(removed);
+        self.results()
+    }
+
+    fn results(self) -> Results {
         Results {
             not_scanned: self.not_scanned,
             paused_at: self.paused_at,
@@ -1145,6 +1155,14 @@ impl Results {
         let around = &self.folders[folder].path;
         let inside = self.report.reference_in_cleanup();
         inside.filter(move |reference| reference.starts_with(around))
+    }
+
+    /// Whether nothing stays in a folder when this many files go.
+    pub fn is_whole(&self, folder: usize, goes: usize) -> bool {
+        let totals = self.folder(folder).totals;
+        goes == totals.files
+            && totals.ignored + totals.system == 0
+            && self.reference_inside(folder).next().is_none()
     }
 
     /// It is in a Reference folder, which is itself in Cleanup.
