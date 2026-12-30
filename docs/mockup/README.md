@@ -37,6 +37,6 @@ is kept in three parts: `Main.layout.html` (layout), `Main.sample.js` (sample da
 `Main.logic.js` (texts and behavior). `python build.py` joins them. `canvas.json` places the boards on the
 canvas.
 
-Drawn, and not in the app yet: boards 21 and 23.
+Drawn, and not in the app yet: boards 21 and 23, and the icons of the right-click menu.
 
 Not drawn: the warning for synced folders, keyboard shortcuts, and the settings page.
