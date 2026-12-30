@@ -253,8 +253,8 @@ In Duplicates, one copy of everything always stays:
   next file is selected.
 - `Undo` takes the file out of the Recycle Bin and puts it back where it was, and the results are those of
   before. It never replaces anything: if another file has its name now, the file stays in the Recycle Bin.
-- `Undo` ends with a new scan or a copy, because the results have changed. The file can still be restored from
-  the Recycle Bin.
+- `Undo` ends with a new scan, a copy, or the deletion of several files, because the results have changed. The
+  file can still be restored from the Recycle Bin.
 - A folder, or several files, always asks first. When only a part of the folder is safe, the menu says so:
   `Move 126 safe files to Recycle Bin…`. There is no `Undo` in the window, as they are restored from the
   Recycle Bin.
