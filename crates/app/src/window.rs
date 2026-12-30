@@ -14,7 +14,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{TitleBar, VirtualListScrollHandle};
 use gpui_kit::*;
 use jiff::ZonedDateTime;
-use sleektwin_core::text::several;
+use sleektwin_core::text::{files, several};
 use sleektwin_core::{End, Error, News, Options, Phase, Progress, Status, Twins, watch};
 
 use crate::colors;
@@ -102,6 +102,8 @@ pub struct MainWindow {
     /// The folders opened without any filter, while there is one.
     opened: HashMap<usize, bool>,
     undo: Vec<Undo>,
+    /// What went to the Recycle Bin last, when it was more than one file.
+    gone: Option<String>,
     pub putting_back: Option<Task<()>>,
     dark: Option<bool>,
     store: Store,
@@ -186,6 +188,8 @@ impl Scan {
 
 /// The last change is always the first one to be undone: each one is about the results that it has left.
 pub struct Undo {
+    /// What was done, for the top of the window.
+    pub said: String,
     pub session: Session,
     /// Only when the change made them useless.
     pub results: Option<Results>,
@@ -287,6 +291,7 @@ impl MainWindow {
             resizing: None,
             opened: HashMap::new(),
             undo: Vec::new(),
+            gone: None,
             putting_back: None,
             dark,
             store,
@@ -299,11 +304,12 @@ impl MainWindow {
     pub fn change(
         &mut self,
         cx: &mut Context<Self>,
+        said: impl Into<String>,
         toast: Option<String>,
         edit: impl FnOnce(&mut Session),
-    ) {
+    ) -> bool {
         if self.is_busy() {
-            return;
+            return false;
         }
         self.copying = None;
         self.deleting = None;
@@ -311,7 +317,7 @@ impl MainWindow {
         let before = self.session.clone();
         edit(&mut self.session);
         if self.session == before {
-            return;
+            return false;
         }
         let has_answers = self.results.is_some() || self.scan.is_some();
         let has_new_rules = self.session.always != before.always;
@@ -323,7 +329,8 @@ impl MainWindow {
             Some(results) => results.follow(&self.session),
             None => true,
         };
-        self.undo.push(Undo {
+        let undo = Undo {
+            said: said.into(),
             session: before,
             results: if still_right {
                 None
@@ -332,10 +339,8 @@ impl MainWindow {
             },
             selected: self.selected,
             put_back: None,
-        });
-        if self.undo.len() > UNDO {
-            self.undo.remove(0);
-        }
+        };
+        self.remember(undo);
         if has_answers && self.results.is_none() {
             self.rules_changed = has_new_rules;
         }
@@ -348,6 +353,28 @@ impl MainWindow {
         }
         self.save(cx);
         self.refresh(cx);
+        true
+    }
+
+    fn remember(&mut self, undo: Undo) {
+        self.gone = None;
+        self.undo.push(undo);
+        if self.undo.len() > UNDO {
+            self.undo.remove(0);
+        }
+    }
+
+    /// The last thing that was done, for the top of the window, and whether `Undo` can bring it back.
+    pub fn last_change(&self) -> Option<(&str, bool)> {
+        let undo = self.undo.last().map(|undo| (&undo.said[..], true));
+        self.gone.as_deref().map(|gone| (gone, false)).or(undo)
+    }
+
+    /// Several files went to the Recycle Bin, and only come back from there. `Undo` would be about something
+    /// else, that the user has forgotten.
+    pub fn end_undo(&mut self, said: String) {
+        self.undo.clear();
+        self.gone = Some(said);
     }
 
     pub fn undo(&mut self, cx: &mut Context<Self>) {
@@ -393,19 +420,18 @@ impl MainWindow {
     }
 
     pub fn start_over(&mut self, cx: &mut Context<Self>) {
-        let text = "Both lists were emptied. Your files are not touched.";
-        self.change(cx, Some(text.into()), |session| {
+        let said = "Both lists were emptied";
+        let text = format!("{said}. Your files are not touched.");
+        self.change(cx, said, Some(text), |session| {
             *session = session.emptied();
         });
     }
 
     pub fn remove_folder(&mut self, side: Side, folder: usize, cx: &mut Context<Self>) {
         let name = self.session.folders(side)[folder].name();
-        let text = format!(
-            "{name} was removed from {}. It is still on your disk.",
-            side.name()
-        );
-        self.change(cx, Some(text), |session| session.remove(side, folder));
+        let said = format!("{name} was removed from {}", side.name());
+        let text = format!("{said}. It is still on your disk.");
+        self.change(cx, said, Some(text), |session| session.remove(side, folder));
     }
 
     pub fn add_folders(&mut self, side: Side, paths: &[PathBuf], how: How, cx: &mut Context<Self>) {
@@ -417,27 +443,36 @@ impl MainWindow {
                 Err(why) => refused = Some(why),
             }
         }
-        let mut done = Vec::new();
-        self.change(cx, None, |session| {
+        let (mut added, mut done) = (Vec::new(), Vec::new());
+        let is_changed = self.change(cx, "", None, |session| {
             for place in places {
                 let name = name(&place.shown);
                 match session.add(side, place, how) {
                     Effect::Nothing(why) => refused = Some(why),
-                    Effect::Ignore { .. } => done.push(format!("{name} is ignored for now.")),
+                    Effect::Ignore { .. } => done.push(format!("{name} is ignored for now")),
                     Effect::AddAndIgnore { .. } => {
-                        done.push(format!("{name} is in Reference, and ignored in Cleanup."));
+                        done.push(format!("{name} is in Reference, and ignored in Cleanup"));
                     }
                     Effect::StopIgnoring { .. } => {
-                        done.push(format!("{name} is not ignored any more."));
+                        done.push(format!("{name} is not ignored any more"));
                     }
-                    Effect::Add => {}
+                    Effect::Add => added.push(name),
                 }
             }
         });
+        if let Some(undo) = self.undo.last_mut().filter(|_| is_changed) {
+            undo.said = match (&added[..], &done[..]) {
+                ([name], []) => format!("{name} was added to {}", side.name()),
+                ([], [text]) => text.clone(),
+                (added, []) => format!("{} folders were added to {}", added.len(), side.name()),
+                ([], done) => format!("{} folders are ignored for now", done.len()),
+                (added, done) => format!("{} folders were dropped", added.len() + done.len()),
+            };
+        }
         // The new cards say the rest.
         match (refused, &done[..]) {
             (Some(why), _) => self.show_toast(why, Offer::Nothing, true, cx),
-            (None, [text]) => self.show_toast(text.clone(), Offer::Undo, true, cx),
+            (None, [text]) => self.show_toast(format!("{text}."), Offer::Undo, true, cx),
             (None, []) => {}
             (None, several) => {
                 let text = format!("{} folders are ignored for now.", several.len());
@@ -531,7 +566,11 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         let mut refused = None;
-        self.change(cx, None, |session| {
+        let said = match paths {
+            [path] => format!("{} is not ignored any more", name(path)),
+            paths => format!("{} are not ignored any more", files(paths.len())),
+        };
+        self.change(cx, said, None, |session| {
             for path in paths {
                 if let Err(why) = session.stop_ignoring(side, folder, path) {
                     refused = Some(why);
@@ -915,15 +954,8 @@ impl MainWindow {
         }
         self.find_again(&results);
         match undo {
-            Some(undo) => {
-                self.undo.push(undo);
-                if self.undo.len() > UNDO {
-                    self.undo.remove(0);
-                }
-            }
-            None if folders.is_empty() => self.forget_places(self.undo.len()),
-            // A folder that is not there any more would come back in the list.
-            None => self.undo.clear(),
+            Some(undo) => self.remember(undo),
+            None => self.forget_places(self.undo.len()),
         }
         for folder in (0..self.session.folders(Side::Cleanup).len()).rev() {
             if folders.contains(&self.session.folders(Side::Cleanup)[folder].real) {
@@ -944,6 +976,7 @@ impl MainWindow {
 
     /// A deletion cannot be undone in other results: its file is still in the Recycle Bin.
     pub fn forget_deletions(&mut self) {
+        self.gone = None;
         let last = self.undo.iter().rposition(|undo| undo.put_back.is_some());
         if let Some(last) = last {
             self.forget_places(last + 1);
@@ -1117,15 +1150,16 @@ impl MainWindow {
             return;
         };
         let next = self.after(item);
-        let text = match paths.len() {
-            1 => format!("{} is ignored for now.", name(first)),
+        let said = match paths.len() {
+            1 => format!("{} is ignored for now", name(first)),
             n => format!(
-                "{} and its copies are ignored for now ({n} files).",
+                "{} and its copies are ignored for now ({n} files)",
                 name(first)
             ),
         };
+        let text = format!("{said}.");
         let is_file = item.is_file();
-        self.change(cx, Some(text), |session| {
+        self.change(cx, said, Some(text), |session| {
             for path in &paths {
                 if let Some(folder) = session.cleanup_folder_of(path) {
                     session.ignore(Side::Cleanup, folder, path, is_file);
