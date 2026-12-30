@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::*;
+use sleektwin_core::text::files;
 use sleektwin_core::{
     BIN, DeleteProgress, Deleted, Deletion, InBin, NotMoved, Removed, Rule, Status, ToDelete,
     delete, has_recycle_bin,
@@ -236,12 +237,7 @@ fn plan(results: &Results, session: &Session, mode: Mode, what: What) -> Deletin
 
     // How many of these files are inside each folder, at any level.
     let inside = results.count_inside(&goes);
-    let is_whole = |folder: usize| {
-        let totals = results.folder(folder).totals;
-        inside[folder].0 == totals.files
-            && totals.ignored + totals.system == 0
-            && results.reference_inside(folder).next().is_none()
-    };
+    let is_whole = |folder: usize| results.is_whole(folder, inside[folder].0);
     let roots = results.roots().iter().copied();
     for root in roots
         .clone()
@@ -340,7 +336,7 @@ fn plan(results: &Results, session: &Session, mode: Mode, what: What) -> Deletin
     deleting
 }
 
-fn lost(results: &Results, files: &[usize]) -> Lost {
+pub fn lost(results: &Results, files: &[usize]) -> Lost {
     let mut lost = Lost::default();
     for &file in files {
         let entry = results.file(file);
@@ -623,8 +619,16 @@ impl MainWindow {
             .collect();
         let mode = deleting.mode;
         let is_over = deleting.what == What::Ticked && !done.is_stopped;
+        let gone = (done.moved > 0).then(|| {
+            let only = deleting.only.clone();
+            let what = only.unwrap_or_else(|| files(done.moved));
+            format!("{what} moved to the {BIN}")
+        });
         deleting.step = Step::Done(done);
         self.forget(outcome.results, &outcome.deleted.folders, None, cx);
+        if let Some(gone) = gone {
+            self.end_undo(gone);
+        }
         if let Some(results) = &mut self.results
             && is_over
         {
@@ -650,6 +654,7 @@ impl MainWindow {
             Ok(()) => {
                 let in_bin = std::mem::take(&mut outcome.deleted.in_bin);
                 let undo = (!in_bin.is_empty()).then(|| Undo {
+                    said: format!("{name} moved to the {BIN}"),
                     session: self.session.clone(),
                     results: None,
                     selected: self.selected,

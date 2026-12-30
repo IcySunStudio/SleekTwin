@@ -450,7 +450,8 @@ impl MainWindow {
         }
         // Any other change closes the window.
         let copying = self.copying.take();
-        self.change(cx, None, |session| {
+        let said = format!("{} was added to Reference", name(&place.shown));
+        self.change(cx, said, None, |session| {
             session.add(Side::Reference, place.clone(), How::Button);
         });
         self.copying = copying;

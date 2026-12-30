@@ -37,6 +37,18 @@ impl App<'_> {
         })
     }
 
+    /// The top of the window, and whether `Undo` is there.
+    fn top(&mut self) -> Option<(String, bool)> {
+        let top = self.read(|w| {
+            let last = w.last_change();
+            last.map(|(said, can_undo)| (said.to_string(), can_undo))
+        });
+        let is = |undo| matches!(top, Some((_, can_undo)) if can_undo == undo);
+        assert_eq!(self.shows("undo-last"), is(true));
+        assert_eq!(self.shows("open-bin-last"), is(false));
+        top
+    }
+
     fn message(&mut self) -> (String, bool) {
         self.read(|w| {
             let toast = w.toast.as_ref().expect("a message");
@@ -140,9 +152,13 @@ fn a_missing_file_goes_only_after_a_question(cx: &mut TestAppContext) {
     app.click("as-list");
     let before = app.state();
     app.go_to("Phone/Camera/a.jpg");
-    assert_eq!(app.entries("Phone/Camera/a.jpg"), ["Delete anyway…"]);
+    let entry = format!("Move to {}…", sleektwin_core::BIN);
+    assert_eq!(app.entries("Phone/Camera/a.jpg"), [entry]);
+    let file = app.item("Phone/Camera/a.jpg");
+    let why = app.read(|w| w.lost_by(What::Anyway(file)));
+    assert_eq!(why.unwrap(), "It is not in Reference");
     app.click("bin-Cleanup");
-    assert!(app.shows("delete") && app.shows("lost"));
+    assert!(app.shows("delete") && app.shows("lost") && app.shows("what-goes"));
     let lost = Lost {
         missing: 1,
         ..Lost::default()
@@ -165,11 +181,24 @@ fn a_missing_file_goes_only_after_a_question(cx: &mut TestAppContext) {
 fn a_folder_asks_first(cx: &mut TestAppContext) {
     let mut app = App::with_results(cx);
     let bin = sleektwin_core::BIN;
-    let anyway = "Delete anyway…".to_string();
-    let some = |label: &str| format!("Move {label} to {bin}…");
-    assert_eq!(app.entries("Phone"), [some("2 safe files"), anyway.clone()]);
-    assert_eq!(app.entries("Phone/Camera"), [some("1 safe file"), anyway]);
-    assert_eq!(app.entries("Phone/Old"), [format!("Move to {bin}…")]);
+    let all = |labels: &[&str]| -> Vec<String> {
+        let labels = labels.iter();
+        labels
+            .map(|label| format!("Move {label} to {bin}…"))
+            .collect()
+    };
+    assert_eq!(
+        app.entries("Phone"),
+        all(&["2 safe files", "the whole folder"])
+    );
+    assert_eq!(
+        app.entries("Phone/Camera"),
+        all(&["1 safe file", "the whole folder"])
+    );
+    assert_eq!(app.entries("Phone/Old"), all(&["the folder"]));
+    let camera = app.item("Phone/Camera");
+    let why = app.read(|w| w.lost_by(What::Anyway(camera)));
+    assert_eq!(why.unwrap(), "2 files are not in Reference");
     app.tick("Phone/Old");
     app.go_to("Phone/Camera");
     app.click("bin-Cleanup");
@@ -183,6 +212,17 @@ fn a_folder_asks_first(cx: &mut TestAppContext) {
     assert_eq!(app.count(), 1);
     // Nothing more is safe there. The menu can still delete the rest.
     assert!(!app.shows("bin-Cleanup"));
+    // It has asked first: this one comes back from the Recycle Bin too.
+    assert_eq!(
+        app.top(),
+        Some((format!("c.jpg moved to the {bin}"), false))
+    );
+    app.go_to("Phone/Old");
+    app.press("i");
+    let ignored = "Old is ignored for now".to_string();
+    assert_eq!(app.top(), Some((ignored, true)));
+    app.press("secondary-z");
+    assert_eq!(app.top(), None);
 
     let phone = app.item("Phone");
     app.delete(What::Anyway(phone));
@@ -219,6 +259,52 @@ fn what_the_user_ignores_or_keeps_never_goes(cx: &mut TestAppContext) {
     assert!(!app.exists("Phone/Camera") && !app.exists("Phone/Old"));
 }
 
+/// The message goes away, and this stays.
+#[gpui_kit::test]
+fn the_top_of_the_window_says_what_undo_does(cx: &mut TestAppContext) {
+    let bin = sleektwin_core::BIN;
+    let mut app = App::with_results(cx);
+    assert_eq!(
+        app.top(),
+        Some(("Photos was added to Reference".into(), true))
+    );
+    app.click("as-list");
+    app.go_to("Phone/Camera/a.jpg");
+    app.press("i");
+    let ignored = Some(("a.jpg is ignored for now".to_string(), true));
+    assert_eq!(app.top(), ignored);
+    app.go_to("Phone/Camera/c.jpg");
+    app.click("bin-Cleanup");
+    let gone = Some((format!("c.jpg moved to the {bin}"), true));
+    assert_eq!(app.top(), gone);
+    app.click("undo-last");
+    assert!(app.exists("Phone/Camera/c.jpg"));
+    assert_eq!(app.top(), ignored);
+
+    // Several files only come back from the Recycle Bin. `Ctrl+Z` does nothing: it would be about what was
+    // ignored before.
+    app.click("as-tree");
+    app.go_to("Phone");
+    app.click("bin-Cleanup");
+    app.click("start-delete");
+    app.click("close-delete");
+    let gone = Some((format!("2 files moved to the {bin}"), false));
+    assert_eq!(app.top(), gone);
+    let state = app.state();
+    app.press("secondary-z");
+    assert_eq!(app.state(), state);
+    assert_eq!(app.top(), gone);
+
+    // Until something else is done.
+    app.click("scan");
+    assert_eq!(app.top(), None);
+    app.click("start-over");
+    let emptied = Some(("Both lists were emptied".to_string(), true));
+    assert_eq!(app.top(), emptied);
+    app.press("secondary-z");
+    assert_eq!((app.folders(Side::Cleanup).len(), app.top()), (1, None));
+}
+
 #[gpui_kit::test]
 fn what_is_ignored_for_now_never_goes(cx: &mut TestAppContext) {
     let mut app = App::with_results(cx);
@@ -226,6 +312,10 @@ fn what_is_ignored_for_now_never_goes(cx: &mut TestAppContext) {
     app.go_to("Phone/Camera/a.jpg");
     app.press("i");
     app.click("as-tree");
+    // This folder does not go whole.
+    let labels = ["2 safe files", "all 3 files"];
+    let labels = labels.map(|label| format!("Move {label} to {}…", sleektwin_core::BIN));
+    assert_eq!(app.entries("Phone"), labels);
     let phone = app.item("Phone");
     app.delete(What::Anyway(phone));
     let lost = app.deleting(|d| d.lost.clone().unwrap());
