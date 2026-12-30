@@ -237,7 +237,7 @@ In Duplicates, one copy of everything always stays:
 - A folder where nothing would stay goes in one piece, so that it can be restored in one piece.
 - When only a part of a folder goes, its subfolders that become empty are removed.
 - A chosen folder that becomes empty goes too, and leaves the list. The confirmation has a checkbox to keep it,
-  for example when a phone still sends files there.
+  for example when it still receives files.
 - System leftovers go with their folder. Files you ignore stay where they are.
 - Nothing goes from Reference, even when it is inside Cleanup.
 - Nothing goes from system and program folders, even when you add one of them yourself.
