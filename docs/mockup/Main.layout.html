@@ -234,7 +234,7 @@
 <sc-for list="{{p.copies}}" as="k">
 <div style="{{col}};gap:7px">
 <div style="display:flex;gap:9px"><span aria-hidden="true" style="width:3px;flex-shrink:0;border-radius:2px;background:{{k.bar}}"></span><div style="min-width:0;overflow-wrap:anywhere"><div style="font-size:12px;font-weight:500;color:{{k.ink}}">{{k.label}}</div>{{k.path}}<div style="font-size:12px;color:{{k.noteColor}}">{{k.note}}</div></div></div>
-<div style="display:flex;gap:6px"><button style="{{btn}};flex:1;padding:6px 0;border-radius:6px">Open</button><button style="{{btn}};flex:1.4;padding:6px 0;border-radius:6px">Show in folder</button><sc-if value="{{k.canBin}}"><button onClick="{{k.bin}}" disabled="{{delDis}}" aria-label="Move to Recycle Bin" title="{{binTip}}" style="{{btn}};opacity:{{delFade}};width:34px;flex-shrink:0;padding:0;border-radius:6px;display:flex;align-items:center;justify-content:center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.400" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h12M7 5V3h4v2M4.500 5l.7 10h7.600l.7-10M7.500 8v4.500M10.500 8v4.500"/></svg></button></sc-if></div>
+<div style="display:flex;gap:6px"><button style="{{btn}};flex:1;padding:6px 0;border-radius:6px">Open</button><button style="{{btn}};flex:1.4;padding:6px 0;border-radius:6px">Show in folder</button><sc-if value="{{k.canBin}}"><button onClick="{{k.bin}}" disabled="{{delDis}}" aria-label="{{k.binWord}}" title="{{k.binTip}}" style="{{btn}};opacity:{{delFade}};width:34px;flex-shrink:0;padding:0;border-radius:6px;display:flex;align-items:center;justify-content:center"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.400" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h12M7 5V3h4v2M4.500 5l.7 10h7.600l.7-10M7.500 8v4.500M10.500 8v4.500"/></svg></button></sc-if></div>
 </div>
 </sc-for>
 <sc-if value="{{p.others}}">
@@ -284,7 +284,7 @@
 <button role="menuitem" onClick="{{closeMenu}}" style="{{item}}">Copy path</button>
 <sc-if value="{{menu.canCopy}}"><div style="height:1px;margin:5px 0;background:var(--line)"></div>
 <button role="menuitem" onClick="{{menu.copy}}" style="{{item}}">{{menu.copyLabel}}</button></sc-if>
-<sc-if value="{{menu.canBin}}"><button role="menuitem" onClick="{{menu.bin}}" style="{{item}}">Move to Recycle Bin</button></sc-if>
+<sc-if value="{{menu.canBin}}"><button role="menuitem" onClick="{{menu.bin}}" style="{{item}}">{{menu.binWord}}</button></sc-if>
 <sc-if value="{{menu.isOnly}}"><button role="menuitem" onClick="{{menu.any}}" style="{{item}}">Delete anyway…</button></sc-if>
 <sc-if value="{{menu.canIgnore}}"><div style="height:1px;margin:5px 0;background:var(--line)"></div>
 <button role="menuitem" onClick="{{menu.ignore}}" style="{{item}}">Ignore for now<span style="{{hush}};display:block">{{menu.leaveNote}}</span></button>
