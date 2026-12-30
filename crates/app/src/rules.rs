@@ -140,7 +140,8 @@ impl MainWindow {
     }
 
     pub fn change_rules(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut Always)) {
-        self.change(cx, None, |session| edit(&mut session.always));
+        let said = "“Always ignored” was changed";
+        self.change(cx, said, None, |session| edit(&mut session.always));
         self.count_rules();
         self.read_draft(cx);
     }

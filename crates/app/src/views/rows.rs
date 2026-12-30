@@ -477,16 +477,19 @@ impl MainWindow {
             .item(entry(window, "Open", move |this, cx| this.open(&open, cx)))
             .item(entry(window, "Show in folder", move |this, cx| {
                 this.show_in_folder(&show, cx);
-            }))
-            .item(entry(window, "Copy path", move |this, cx| {
-                this.copy_path(&copy, cx);
             }));
         if let Some(twin) = results.twin(item, &self.session).path {
-            let show = entry(window, "Show in Reference", move |this, cx| {
+            let label = match item {
+                Item::File(_) => "Show the copy in Reference",
+                _ => "Show the copies in Reference",
+            };
+            menu = menu.item(entry(window, label, move |this, cx| {
                 this.show_in_folder(&twin, cx);
-            });
-            menu = menu.separator().item(show);
+            }));
         }
+        menu = menu.item(entry(window, "Copy path", move |this, cx| {
+            this.copy_path(&copy, cx);
+        }));
         let missing = results.count_missing(item);
         if missing > 0 && self.can_copy() {
             let label = match item {
@@ -531,8 +534,25 @@ impl MainWindow {
     }
 
     fn delete_entry(&self, what: What, window: &Entity<Self>) -> PopupMenuItem {
-        let window = window.clone();
-        PopupMenuItem::new(self.bin_label(what))
+        let (window, label) = (window.clone(), self.bin_label(what));
+        let entry = match self.lost_by(what) {
+            // In red, with the reason below.
+            Some(note) => {
+                let name = format!("{label} {note}");
+                let item = PopupMenuItem::element(move |_, cx| {
+                    let colors = Colors::of(cx);
+                    div()
+                        .py(px(4.))
+                        .line_height(px(17.))
+                        .text_color(colors.red_ink)
+                        .child(label.clone())
+                        .child(div().text_size(px(12.)).child(note.clone()))
+                });
+                item.accessibility_label(name)
+            }
+            None => PopupMenuItem::new(label),
+        };
+        entry
             .disabled(!self.can_delete())
             .on_click(move |_, w, cx| window.update(cx, |this, cx| this.delete(what, w, cx)))
     }

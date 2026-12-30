@@ -14,10 +14,11 @@ use sleektwin_core::text::{files, number, several, size};
 
 use super::button;
 use super::copy::{buttons, failures, head};
-use super::folders::small;
-use crate::colors::Colors;
-use crate::delete::{Deleting, Done, Lost, Run, Stays, Step, What};
-use crate::results::place;
+use super::folders::{icon, small};
+use super::rows::file_icon;
+use crate::colors::{Colors, FOLDER};
+use crate::delete::{Deleting, Done, Lost, Run, Stays, Step, What, lost};
+use crate::results::{Item, place};
 use crate::session::{Side, name};
 use crate::window::{MainWindow, Mode};
 
@@ -77,14 +78,12 @@ impl MainWindow {
         } else {
             match (&deleting.lost, deleting.what) {
                 (Some(lost), What::Anyway(item)) => {
-                    let results = self.results.as_ref();
-                    let name = results.map(|results| name(results.path(item)));
-                    let title = format!("Delete {} anyway?", name.unwrap_or_default());
-                    let note = match &deleting.only {
-                        Some(_) => format!("{}.", size(deleting.bytes)),
-                        None => format!("{what}, {}.", size(deleting.bytes)),
+                    let title = match item {
+                        Item::Folder(_) => "Delete this folder anyway?",
+                        _ => "Delete this file anyway?",
                     };
-                    parts.push(head(title, note, colors));
+                    parts.push(head(title.into(), String::new(), colors));
+                    parts.extend(self.what_goes(item, deleting, colors));
                     parts.push(lost_files(lost, count, colors));
                 }
                 _ => {
@@ -137,6 +136,61 @@ impl MainWindow {
                 .into_any_element(),
         );
         parts
+    }
+
+    /// The path of a row, with its name in bold: many folders have the same name.
+    fn what_goes(&self, item: Item, deleting: &Deleting, colors: &Colors) -> Option<AnyElement> {
+        let path = self.results.as_ref()?.path(item);
+        let shown = place(&self.session, Side::Cleanup, path);
+        let name = name(path);
+        let before = shown.strip_suffix(&name).unwrap_or_default().to_string();
+        let (icon, count) = match item {
+            Item::Folder(_) => (
+                icon(FOLDER, colors.orange).size(px(22.)).into_any_element(),
+                format!("{}, ", files(deleting.count())),
+            ),
+            _ => (
+                file_icon(path, colors).size(px(22.)).into_any_element(),
+                String::new(),
+            ),
+        };
+        let bold = HighlightStyle {
+            color: Some(colors.ink),
+            font_weight: Some(FontWeight::SEMIBOLD),
+            ..HighlightStyle::default()
+        };
+        let range = before.len()..before.len() + name.len();
+        let path = StyledText::new(format!("{before}{name}")).with_highlights([(range, bold)]);
+        Some(
+            div()
+                .id("what-goes")
+                .test_support()
+                .px(px(12.))
+                .py(px(10.))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .rounded(px(8.))
+                .bg(colors.soft)
+                .child(div().flex_shrink_0().child(icon))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().text_color(colors.muted).child(path))
+                        .child(small(colors).child(format!("{count}{}", size(deleting.bytes)))),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// Why a row is only deleted after a question of its own.
+    pub fn lost_by(&self, what: What) -> Option<String> {
+        let (What::Anyway(item), Some(results)) = (what, &self.results) else {
+            return None;
+        };
+        let files = results.all_files(item);
+        Some(why_lost(&lost(results, &files), files.len()))
     }
 
     /// The chosen folders that will be empty can stay, for those that still receive files.
@@ -348,22 +402,26 @@ fn lost_files(lost: &Lost, count: usize, colors: &Colors) -> AnyElement {
         .into_any_element()
 }
 
-fn lost_words(lost: &Lost, count: usize) -> String {
-    let what = match (lost.missing, lost.unknown) {
-        (0, _) if count == 1 => "It could not be checked.".to_string(),
-        (_, _) if count == 1 => "It is not in Reference.".into(),
-        (0, n) => format!("{} could not be checked.", files(n)),
+fn why_lost(lost: &Lost, count: usize) -> String {
+    match (lost.missing, lost.unknown) {
+        (0, _) if count == 1 => "It could not be checked".to_string(),
+        (_, _) if count == 1 => "It is not in Reference".into(),
+        (0, n) => format!("{} could not be checked", files(n)),
         (n, unknown) => {
             let are = if n == 1 { "is" } else { "are" };
             let and = match unknown {
                 0 => String::new(),
                 n => format!(", and {} could not be checked", number(n as u64)),
             };
-            format!("{} {are} not in Reference{and}.", files(n))
+            format!("{} {are} not in Reference{and}", files(n))
         }
-    };
+    }
+}
+
+fn lost_words(lost: &Lost, count: usize) -> String {
+    let what = why_lost(lost, count);
     let them = if lost.count() == 1 { "it" } else { "them" };
-    format!("{what} To get {them} back, restore {them} from the {BIN}.")
+    format!("{what}. To get {them} back, restore {them} from the {BIN}.")
 }
 
 /// Where the files are, and how many.
