@@ -1,6 +1,7 @@
 //! What the main window looks like.
 
 mod bar;
+mod choose;
 pub mod copy;
 pub mod delete;
 mod details;
