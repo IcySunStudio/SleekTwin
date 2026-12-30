@@ -200,8 +200,8 @@ Files go to the Recycle Bin, called `Trash` on Linux. SleekTwin never deletes an
 ### What can be ticked
 
 - A ticked checkbox always means "to the Recycle Bin".
-- Only what is `Safe to delete` can be ticked. A folder with missing files can be ticked too: its safe files go,
-  and the rest stays.
+- Only what is `Safe to delete` can be ticked. A missing file has its own action, `Delete anyway…`. A folder
+  with missing files can be ticked too: its safe files go, and the rest stays.
 - A checkbox has three states: nothing, a part (a dash), or everything that can go. One click ticks everything
   that can go, the next one unticks it all. It is the same for a file, a folder, a block, and the whole list.
 - The checkbox above the list, and the button `Select the 3,057 safe files`, tick all that the filters let
@@ -242,8 +242,28 @@ In Duplicates, one copy of everything always stays:
 - Nothing goes from Reference, even when it is inside Cleanup.
 - Nothing goes from system and program folders, even when you add one of them yourself.
 - After `Stop`, what was already moved stays in the Recycle Bin.
-- The results follow without a new scan. A file that stayed because it, or its copy, has changed becomes
-  `Can't tell`: its answer is not certain any more.
+- The results follow without a new scan. A file that stayed because it, or its copy, has changed becomes `Can't
+  tell`: its answer is not certain any more.
+
+### One row at a time
+
+- The details have a trash icon for each copy in Cleanup, and the right-click menu has the same action. What is
+  ticked does not matter there.
+- A single file that has a copy goes at once, without a confirmation. A message says so, with `Undo`, and the
+  next file is selected.
+- `Undo` takes the file out of the Recycle Bin and puts it back where it was, and the results are those of
+  before. It never replaces anything: if another file has its name now, the file stays in the Recycle Bin.
+- `Undo` ends with a new scan or a copy, because the results have changed. The file can still be restored from
+  the Recycle Bin.
+- A folder, or several files, always asks first. When only a part of the folder is safe, the menu says so:
+  `Move 126 safe files to Recycle Bin…`. There is no `Undo` in the window, as they are restored from the
+  Recycle Bin.
+- `Delete anyway…` is for what has no copy: a missing file, or one that could not be checked. It has its own
+  confirmation, in red, which says how many files would be lost and names a few. For a folder, it is only in
+  the right-click menu.
+- `Delete anyway…` is not there before all the files of the folder are read. It still leaves what you ignore,
+  what is in Reference, and what is in system folders.
+- In Duplicates, a line of an open block stands for several copies, so only the details can delete one of them.
 
 ### Drives without a Recycle Bin
 
@@ -252,11 +272,9 @@ so.
 
 ### Agreed for later
 
-- On these drives, the files are moved to a folder `To delete (SleekTwin)`, on the same drive. The space is only
-  freed once it is deleted by hand, so a reminder stays on the left. The next scans do not count what is in it.
-- A trash icon next to each copy in the details, and `Move to Recycle Bin` in the right-click menu. One file goes
-  at once, with `Undo`. A folder asks first.
-- `Delete anyway…` in the right-click menu, for missing files, with its own confirmation.
+- On these drives, the files are moved to a folder `To delete (SleekTwin)`, on the same drive. The space is
+  only freed once it is deleted by hand, so a reminder stays on the left. The next scans do not count what is
+  in it.
 - `Select automatically…` in Duplicates, to choose which copy stays everywhere at once.
 - If Cleanup is inside a synced folder, a warning says that deleting there also deletes online. This relies on
   what Windows reports, so some services and Linux are not covered.
