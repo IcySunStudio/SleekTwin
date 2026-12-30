@@ -4,6 +4,7 @@ use std::ops::Range;
 use std::path::Path;
 use std::slice::from_ref;
 
+use gpui_kit::assets::IconName as IconPath;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::menu::{ContextMenuExt, PopupMenu, PopupMenuItem};
@@ -462,34 +463,64 @@ impl MainWindow {
                         pill.into_any_element(),
                     ],
                 ))
-                .context_menu(move |menu, _, cx| window.read(cx).menu(menu, item, &window))
+                .context_menu(move |menu, _, cx| {
+                    let colors = Colors::of(cx);
+                    window.read(cx).menu(menu, item, &window, &colors)
+                })
                 .into_any_element(),
         )
     }
 
-    fn menu(&self, menu: PopupMenu, item: Item, window: &Entity<Self>) -> PopupMenu {
+    fn menu(
+        &self,
+        menu: PopupMenu,
+        item: Item,
+        window: &Entity<Self>,
+        colors: &Colors,
+    ) -> PopupMenu {
+        let mark = |icon| mark(icon, colors.muted);
         let Some(results) = &self.results else {
             return menu;
         };
         let path = results.path(item).to_path_buf();
         let [open, show, copy] = [path.clone(), path.clone(), path];
         let mut menu = menu
-            .item(entry(window, "Open", move |this, cx| this.open(&open, cx)))
-            .item(entry(window, "Show in folder", move |this, cx| {
-                this.show_in_folder(&show, cx);
-            }));
+            .item(entry(
+                window,
+                mark(IconPath::ExternalLink),
+                "Open",
+                move |this, cx| this.open(&open, cx),
+            ))
+            .item(entry(
+                window,
+                mark(IconPath::FolderOpen),
+                "Show in folder",
+                move |this, cx| {
+                    this.show_in_folder(&show, cx);
+                },
+            ));
         if let Some(twin) = results.twin(item, &self.session).path {
             let label = match item {
                 Item::File(_) => "Show the copy in Reference",
                 _ => "Show the copies in Reference",
             };
-            menu = menu.item(entry(window, label, move |this, cx| {
-                this.show_in_folder(&twin, cx);
-            }));
+            menu = menu.item(entry(
+                window,
+                mark(IconPath::FolderSearch),
+                label,
+                move |this, cx| {
+                    this.show_in_folder(&twin, cx);
+                },
+            ));
         }
-        menu = menu.item(entry(window, "Copy path", move |this, cx| {
-            this.copy_path(&copy, cx);
-        }));
+        menu = menu.item(entry(
+            window,
+            mark(IconPath::Copy),
+            "Copy path",
+            move |this, cx| {
+                this.copy_path(&copy, cx);
+            },
+        ));
         let missing = results.count_missing(item);
         if missing > 0 && self.can_copy() {
             let label = match item {
@@ -497,14 +528,16 @@ impl MainWindow {
                 _ => format!("Copy {} to Reference…", several(missing, "missing file")),
             };
             let window = window.clone();
-            let copy = PopupMenuItem::new(label).on_click(move |_, w, cx| {
-                window.update(cx, |this, cx| this.open_copy(Some(item), w, cx));
-            });
+            let copy = PopupMenuItem::new(label)
+                .icon(mark(IconPath::FolderInput))
+                .on_click(move |_, w, cx| {
+                    window.update(cx, |this, cx| this.open_copy(Some(item), w, cx));
+                });
             menu = menu.separator().item(copy);
         }
-        let bin = self.bin_entry(item, window);
+        let bin = self.bin_entry(item, window, colors);
         let anyway = results.has_unsafe_files(item).then_some(What::Anyway(item));
-        let anyway = anyway.map(|what| self.delete_entry(what, window));
+        let anyway = anyway.map(|what| self.delete_entry(what, window, colors));
         if bin.is_some() || anyway.is_some() {
             menu = menu.separator();
         }
@@ -512,30 +545,45 @@ impl MainWindow {
             menu = menu.item(entry);
         }
         if let Some((folder, inside)) = self.ignored_by(item) {
-            let stop = entry(window, "Stop ignoring", move |this, cx| {
-                this.stop_ignoring(Side::Cleanup, folder, from_ref(&inside), cx);
-            });
+            let stop = entry(
+                window,
+                mark(IconPath::Eye),
+                "Stop ignoring",
+                move |this, cx| {
+                    this.stop_ignoring(Side::Cleanup, folder, from_ref(&inside), cx);
+                },
+            );
             menu = menu.separator().item(stop);
         } else if self.can_ignore(item) {
-            let ignore = entry(window, "Ignore for now", move |this, cx| {
-                this.ignore(item, cx);
-            });
-            let always = always_ignore(window, results.path(item));
+            let ignore = entry(
+                window,
+                mark(IconPath::EyeOff),
+                "Ignore for now",
+                move |this, cx| {
+                    this.ignore(item, cx);
+                },
+            );
+            let always = always_ignore(window, results.path(item), colors);
             menu = menu.separator().item(ignore).item(always);
         }
         menu
     }
 
     /// Only for a row whose files have a copy somewhere else.
-    pub fn bin_entry(&self, item: Item, window: &Entity<Self>) -> Option<PopupMenuItem> {
+    pub fn bin_entry(
+        &self,
+        item: Item,
+        window: &Entity<Self>,
+        colors: &Colors,
+    ) -> Option<PopupMenuItem> {
         let results = self.results.as_ref()?;
         let is_safe = results.safe_count(item) > 0;
-        is_safe.then(|| self.delete_entry(What::Safe(item), window))
+        is_safe.then(|| self.delete_entry(What::Safe(item), window, colors))
     }
 
-    fn delete_entry(&self, what: What, window: &Entity<Self>) -> PopupMenuItem {
+    fn delete_entry(&self, what: What, window: &Entity<Self>, colors: &Colors) -> PopupMenuItem {
         let (window, label) = (window.clone(), self.bin_label(what));
-        let entry = match self.lost_by(what) {
+        let (entry, ink) = match self.lost_by(what) {
             // In red, with the reason below.
             Some(note) => {
                 let name = format!("{label} {note}");
@@ -548,11 +596,12 @@ impl MainWindow {
                         .child(label.clone())
                         .child(div().text_size(px(12.)).child(note.clone()))
                 });
-                item.accessibility_label(name)
+                (item.accessibility_label(name), colors.red_ink)
             }
-            None => PopupMenuItem::new(label),
+            None => (PopupMenuItem::new(label), colors.muted),
         };
         entry
+            .icon(mark(IconPath::Trash, ink))
             .disabled(!self.can_delete())
             .on_click(move |_, w, cx| window.update(cx, |this, cx| this.delete(what, w, cx)))
     }
@@ -611,20 +660,31 @@ pub fn chip(
 }
 
 /// Opens the window for what is always ignored, with this name.
-pub fn always_ignore(window: &Entity<MainWindow>, path: &Path) -> PopupMenuItem {
+pub fn always_ignore(window: &Entity<MainWindow>, path: &Path, colors: &Colors) -> PopupMenuItem {
     let (window, name) = (window.clone(), name(path));
-    PopupMenuItem::new("Always ignore…").on_click(move |_, w, cx| {
-        window.update(cx, |this, cx| this.open_rules(name.clone(), w, cx));
-    })
+    PopupMenuItem::new("Always ignore…")
+        .icon(mark(IconPath::Ban, colors.muted))
+        .on_click(move |_, w, cx| {
+            window.update(cx, |this, cx| this.open_rules(name.clone(), w, cx));
+        })
+}
+
+/// The icon of a menu entry. They all have one: without it, the labels would not be in line.
+pub fn mark(icon: IconPath, color: Hsla) -> Icon {
+    let icon = Icon::empty().path(icon.path());
+    icon.size(px(15.)).mr(px(5.)).text_color(color)
 }
 
 pub fn entry(
     window: &Entity<MainWindow>,
+    icon: Icon,
     label: &'static str,
     run: impl Fn(&mut MainWindow, &mut Context<MainWindow>) + 'static,
 ) -> PopupMenuItem {
     let window = window.clone();
-    PopupMenuItem::new(label).on_click(move |_, _, cx| window.update(cx, |this, cx| run(this, cx)))
+    PopupMenuItem::new(label)
+        .icon(icon)
+        .on_click(move |_, _, cx| window.update(cx, |this, cx| run(this, cx)))
 }
 
 /// The columns, for the titles and for the rows.
