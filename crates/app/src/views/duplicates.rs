@@ -14,7 +14,7 @@ use sleektwin_core::text::{files, number, several, size};
 
 use super::details::{Location, title};
 use super::folders::{icon, small};
-use super::rows::{always_ignore, chip, date, entry, file_icon, pill, shape, shapes};
+use super::rows::{always_ignore, chip, date, entry, file_icon, mark, pill, shape, shapes};
 use crate::colors::{Colors, FOLDER, TREE};
 use crate::duplicates::{Kind, Place};
 use crate::preview::{Picture, Preview};
@@ -233,15 +233,32 @@ impl MainWindow {
                         else {
                             return menu;
                         };
+                        let colors = Colors::of(cx);
+                        let mark = |icon| mark(icon, colors.muted);
                         menu = menu
-                            .item(entry(&window, "Open", move |this, cx| this.open(&open, cx)))
-                            .item(entry(&window, "Show in folder", move |this, cx| {
-                                this.show_in_folder(&show, cx);
-                            }))
-                            .item(entry(&window, "Copy path", move |this, cx| {
-                                this.copy_path(&copy, cx);
-                            }));
-                        if let Some(bin) = window.read(cx).bin_entry(item, &window) {
+                            .item(entry(
+                                &window,
+                                mark(IconName::ExternalLink),
+                                "Open",
+                                move |this, cx| this.open(&open, cx),
+                            ))
+                            .item(entry(
+                                &window,
+                                mark(IconName::FolderOpen),
+                                "Show in folder",
+                                move |this, cx| {
+                                    this.show_in_folder(&show, cx);
+                                },
+                            ))
+                            .item(entry(
+                                &window,
+                                mark(IconName::Copy),
+                                "Copy path",
+                                move |this, cx| {
+                                    this.copy_path(&copy, cx);
+                                },
+                            ));
+                        if let Some(bin) = window.read(cx).bin_entry(item, &window, &colors) {
                             menu = menu.separator().item(bin);
                         }
                         if window.read(cx).can_ignore(owner) {
@@ -250,8 +267,13 @@ impl MainWindow {
                             };
                             menu = menu
                                 .separator()
-                                .item(entry(&window, "Ignore for now", ignore))
-                                .item(always_ignore(&window, &whole));
+                                .item(entry(
+                                    &window,
+                                    mark(IconName::EyeOff),
+                                    "Ignore for now",
+                                    ignore,
+                                ))
+                                .item(always_ignore(&window, &whole, &colors));
                         }
                         menu
                     }),
