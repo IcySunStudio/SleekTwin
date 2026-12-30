@@ -419,7 +419,8 @@ next one is shown, and `Undo` brings it back.
 The [mockup](mockup) is the model.
 
 - The right-click menu offers `Open`, `Show in folder`, `Show the copy in Reference`, `Copy path`, `Copy to
-  Reference…`, `Move to Recycle Bin`, `Ignore for now` and `Always ignore…`.
+  Reference…`, `Move to Recycle Bin`, `Ignore for now` and `Always ignore…`. Every line has an
+  icon, so that the labels stay aligned.
 - Every change of the folders, or of what is ignored in them, can be undone.
 - The two sides can be made larger or smaller with the mouse. The widths are remembered, and a double
   click goes back to the usual one.
