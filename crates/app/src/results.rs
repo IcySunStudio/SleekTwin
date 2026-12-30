@@ -1644,7 +1644,7 @@ fn leading_number(text: &str) -> (&str, &str) {
 }
 
 mod ticks;
-pub use ticks::{Keep, Tick, Ticked, ToChoose};
+pub use ticks::{Pick, Tick, Ticked, ToPick};
 
 #[cfg(test)]
 mod tests;
