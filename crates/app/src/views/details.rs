@@ -11,7 +11,7 @@ use gpui_kit::component::{Disableable, Icon, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use sleektwin_core::text::{files, number, several, size};
-use sleektwin_core::{Answer, BIN, Doubt, ONLY_ONLINE, Status, Suspect};
+use sleektwin_core::{BIN, Doubt, ONLY_ONLINE, Status, Suspect};
 
 use super::button;
 use super::folders::{icon, small};
@@ -251,17 +251,30 @@ impl MainWindow {
 
     /// With dots when a window opens first. It says how many files go when this is not all of them.
     pub fn bin_label(&self, what: What) -> String {
-        let (What::Safe(item), Some(results)) = (what, &self.results) else {
-            return "Delete anyway…".into();
+        let Some(results) = &self.results else {
+            return String::new();
         };
-        let count = results.safe_count(item);
-        match item {
-            Item::Folder(folder) if results.folder(folder).totals.answer() == Answer::Safe => {
-                format!("Move to {BIN}…")
+        match what {
+            What::Ticked => format!("Move to {BIN}…"),
+            What::Safe(item) => {
+                let count = results.safe_count(item);
+                match item {
+                    Item::Folder(folder) if results.is_whole(folder, count) => {
+                        format!("Move the folder to {BIN}…")
+                    }
+                    Item::Folder(_) => format!("Move {} to {BIN}…", several(count, "safe file")),
+                    _ if count > 1 => format!("Move {} to {BIN}…", files(count)),
+                    _ => format!("Move to {BIN}"),
+                }
             }
-            Item::Folder(_) => format!("Move {} to {BIN}…", several(count, "safe file")),
-            _ if count > 1 => format!("Move {} to {BIN}…", files(count)),
-            _ => format!("Move to {BIN}"),
+            What::Anyway(Item::Folder(folder)) => {
+                let count = results.all_files(Item::Folder(folder)).len();
+                match results.is_whole(folder, count) {
+                    true => format!("Move the whole folder to {BIN}…"),
+                    false => format!("Move all {} to {BIN}…", files(count)),
+                }
+            }
+            What::Anyway(_) => format!("Move to {BIN}…"),
         }
     }
 

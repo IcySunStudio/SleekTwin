@@ -11,11 +11,14 @@ mod rows;
 mod rules;
 pub mod scan;
 
+use gpui_kit::assets::IconName as IconPath;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconName, Sizable, TitleBar};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
+
+use sleektwin_core::BIN;
 
 use crate::colors::{Colors, START_OVER};
 use crate::panels::Panel;
@@ -186,7 +189,13 @@ impl MainWindow {
                     }),
             )
             .child(
-                div().flex_1().flex().justify_end().px(px(12.)).child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .children(self.last_change_line(colors, cx)),
+            )
+            .child(
+                div().flex_shrink_0().px(px(12.)).child(
                     clickable().child(
                         Button::new("colors")
                             .ghost()
@@ -200,6 +209,48 @@ impl MainWindow {
                     ),
                 ),
             )
+    }
+
+    /// The message about it goes away after a few seconds. This stays until something else is done.
+    fn last_change_line(&self, colors: &Colors, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (said, can_undo) = self.last_change()?;
+        let action = |id, label: String, icon: IconPath| {
+            button(id, label)
+                .ghost()
+                .icon(Icon::empty().path(icon.path()).size(px(15.)))
+        };
+        let action = match can_undo {
+            true => action("undo-last", "Undo".into(), IconPath::Undo2)
+                .tooltip("Ctrl+Z")
+                .disabled(self.is_busy())
+                .on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
+            false => action(
+                "open-bin-last",
+                format!("Open {BIN}"),
+                IconPath::ExternalLink,
+            )
+            .tooltip("Restore the files from there")
+            .on_click(cx.listener(|this, _, _, cx| this.open_recycle_bin(cx))),
+        };
+        Some(
+            div()
+                // In line with the results, away from `Start over`.
+                .ml(px(14.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(clickable().flex_shrink_0().child(action))
+                .child(
+                    div()
+                        .id("last-change")
+                        .test_support()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(colors.muted)
+                        .child(said.to_string()),
+                )
+                .into_any_element(),
+        )
     }
 
     /// What the top of the window says, in a few words, then what there is to add.
