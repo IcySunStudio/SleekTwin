@@ -19,7 +19,7 @@ use sleektwin_core::{End, Error, News, Options, Phase, Progress, Status, Twins, 
 
 use crate::colors;
 use crate::copy::Copying;
-use crate::delete::Deleting;
+use crate::delete::{Deleting, PutBack};
 use crate::duplicates;
 use crate::export::{Shown, Table, separator};
 use crate::kind::Kind;
@@ -102,6 +102,7 @@ pub struct MainWindow {
     /// The folders opened without any filter, while there is one.
     opened: HashMap<usize, bool>,
     undo: Vec<Undo>,
+    pub putting_back: Option<Task<()>>,
     dark: Option<bool>,
     store: Store,
     _subscriptions: [Subscription; 2],
@@ -183,11 +184,14 @@ impl Scan {
     }
 }
 
-struct Undo {
-    session: Session,
+/// The last change is always the first one to be undone: each one is about the results that it has left.
+pub struct Undo {
+    pub session: Session,
     /// Only when the change made them useless.
-    results: Option<Results>,
-    selected: Option<Item>,
+    pub results: Option<Results>,
+    pub selected: Option<Item>,
+    /// The change is a file that went to the Recycle Bin.
+    pub put_back: Option<PutBack>,
 }
 
 pub struct Toast {
@@ -283,6 +287,7 @@ impl MainWindow {
             resizing: None,
             opened: HashMap::new(),
             undo: Vec::new(),
+            putting_back: None,
             dark,
             store,
         }
@@ -326,6 +331,7 @@ impl MainWindow {
                 self.results.take()
             },
             selected: self.selected,
+            put_back: None,
         });
         if self.undo.len() > UNDO {
             self.undo.remove(0);
@@ -349,9 +355,12 @@ impl MainWindow {
             return;
         }
         self.listen(cx);
-        let Some(undo) = self.undo.pop() else {
+        let Some(mut undo) = self.undo.pop() else {
             return;
         };
+        if let Some(back) = undo.put_back.take() {
+            return self.put_back(undo, back, cx);
+        }
         self.session = undo.session;
         if undo.results.is_some() || !self.is_scan_right() {
             self.drop_scan(cx);
@@ -647,6 +656,7 @@ impl MainWindow {
                 }
             }
         });
+        self.forget_deletions();
         // After a pause, the results stay on screen.
         let previous = self.results.take_if(|r| r.paused_at().is_none());
         self.scan = Some(Scan {
@@ -748,6 +758,10 @@ impl MainWindow {
             }
             results.go_on_from(before);
             results.take_ticks(before);
+            for undo in &mut self.undo {
+                let selected = undo.selected;
+                undo.selected = selected.and_then(|item| results.find(item, before));
+            }
             self.find_again(&results);
         } else {
             self.session = session;
@@ -878,7 +892,7 @@ impl MainWindow {
 
     /// Files are being copied or deleted: nothing else can change.
     pub fn is_busy(&self) -> bool {
-        self.is_copying() || self.is_deleting()
+        self.is_copying() || self.is_deleting() || self.putting_back.is_some()
     }
 
     /// Whether the window can close now. If not, it closes by itself once the work has stopped.
@@ -887,15 +901,30 @@ impl MainWindow {
         !is_waiting
     }
 
-    /// Takes the results without what has been deleted. Nothing else moves on screen.
-    pub fn forget(&mut self, mut results: Results, folders: &[PathBuf], cx: &mut Context<Self>) {
+    /// Takes the results without what has been deleted, and how to undo this. Nothing else moves on screen.
+    pub fn forget(
+        &mut self,
+        mut results: Results,
+        folders: &[PathBuf],
+        undo: Option<Undo>,
+        cx: &mut Context<Self>,
+    ) {
         let place = self.position().unwrap_or_default();
         if let Some(before) = &self.results {
             results.take_ticks(before);
         }
         self.find_again(&results);
-        // What came before is about files that are not there any more.
-        self.undo.clear();
+        match undo {
+            Some(undo) => {
+                self.undo.push(undo);
+                if self.undo.len() > UNDO {
+                    self.undo.remove(0);
+                }
+            }
+            None if folders.is_empty() => self.forget_places(self.undo.len()),
+            // A folder that is not there any more would come back in the list.
+            None => self.undo.clear(),
+        }
         for folder in (0..self.session.folders(Side::Cleanup).len()).rev() {
             if folders.contains(&self.session.folders(Side::Cleanup)[folder].real) {
                 self.session.remove(Side::Cleanup, folder);
@@ -910,6 +939,39 @@ impl MainWindow {
             // The next one, at the same height.
             let row = &self.rows[place.min(self.rows.len() - 1)];
             self.selected = Some(row.item.owner());
+        }
+    }
+
+    /// A deletion cannot be undone in other results: its file is still in the Recycle Bin.
+    pub fn forget_deletions(&mut self) {
+        let last = self.undo.iter().rposition(|undo| undo.put_back.is_some());
+        if let Some(last) = last {
+            self.forget_places(last + 1);
+            self.toast = None;
+        }
+    }
+
+    /// The first changes only bring back the folders of before: the files do not have the same places any
+    /// more.
+    fn forget_places(&mut self, count: usize) {
+        for undo in &mut self.undo[..count] {
+            undo.results = None;
+            undo.selected = None;
+        }
+        self.undo.retain(|undo| undo.put_back.is_none());
+    }
+
+    /// The results of before a deletion, once its file is back.
+    pub fn show_again(&mut self, mut results: Results, undo: Undo, cx: &mut Context<Self>) {
+        if let Some(now) = &self.results {
+            results.take_ticks(now);
+        }
+        self.find_again(&results);
+        self.results = results.follow(&self.session).then_some(results);
+        self.previews.clear(cx);
+        self.refresh(cx);
+        if let Some(item) = undo.selected {
+            self.select(item, cx);
         }
     }
 
@@ -934,9 +996,6 @@ impl MainWindow {
         self.selected = self.selected.and_then(find);
         self.selected_there = self.selected_there.and_then(find);
         self.all_copies_of = self.all_copies_of.and_then(find);
-        for undo in &mut self.undo {
-            undo.selected = undo.selected.and_then(find);
-        }
     }
 
     pub fn change_view(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut View)) {
