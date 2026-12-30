@@ -19,12 +19,13 @@ use sleektwin_core::{End, Error, News, Options, Phase, Progress, Status, Twins, 
 
 use crate::colors;
 use crate::copy::Copying;
+use crate::delete::Deleting;
 use crate::duplicates;
 use crate::export::{Shown, Table, separator};
 use crate::kind::Kind;
 use crate::panels::{Layout, Panel, Widths};
 use crate::preview::{Preview, Previews};
-use crate::results::{Filter, Item, Results, Row, Sort, View};
+use crate::results::{Filter, Item, Results, Row, Sort, Ticked, View};
 use crate::rules::Rules;
 use crate::session::{Effect, How, Place, Session, Side, name};
 use crate::store::{Settings, Store};
@@ -86,7 +87,13 @@ pub struct MainWindow {
     pub rules: Option<Rules>,
     /// The window for the copy of the missing files, when it is open.
     pub copying: Option<Copying>,
-    /// The last folder that the user chose for it.
+    /// The window for the deletion, when it is open.
+    pub deleting: Option<Deleting>,
+    /// Another Recycle Bin than the one of the user, for the tests.
+    pub bin: Option<PathBuf>,
+    /// What is ticked in the results of now.
+    pub ticks: Ticks,
+    /// The last folder that the user chose for the copies.
     pub copy_to: Option<PathBuf>,
     /// The results have left the screen because these rules have changed.
     pub rules_changed: bool,
@@ -98,6 +105,17 @@ pub struct MainWindow {
     dark: Option<bool>,
     store: Store,
     _subscriptions: [Subscription; 2],
+}
+
+/// What the checkboxes of the list say together.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ticks {
+    /// For the checkbox above the list. Only in Missing files.
+    pub shown: Ticked,
+    pub files: usize,
+    pub bytes: u64,
+    /// How many of these files the filters hide.
+    pub hidden: usize,
 }
 
 pub struct Scan {
@@ -113,6 +131,8 @@ pub struct Scan {
     pub has_results: bool,
     /// The filter may show other rows now.
     has_new_rows: bool,
+    /// Other files may be safe now.
+    has_new_answers: bool,
     drawn: Option<Instant>,
     /// Shown again if the user stops this scan before its first answers.
     previous: Option<Results>,
@@ -254,6 +274,9 @@ impl MainWindow {
             is_large: false,
             rules: None,
             copying: None,
+            deleting: None,
+            bin: None,
+            ticks: Ticks::default(),
             copy_to,
             rules_changed: false,
             widths,
@@ -274,10 +297,11 @@ impl MainWindow {
         toast: Option<String>,
         edit: impl FnOnce(&mut Session),
     ) {
-        if self.is_copying() {
+        if self.is_busy() {
             return;
         }
         self.copying = None;
+        self.deleting = None;
         self.listen(cx);
         let before = self.session.clone();
         edit(&mut self.session);
@@ -321,7 +345,7 @@ impl MainWindow {
     }
 
     pub fn undo(&mut self, cx: &mut Context<Self>) {
-        if self.is_copying() {
+        if self.is_busy() {
             return;
         }
         self.listen(cx);
@@ -583,7 +607,7 @@ impl MainWindow {
     }
 
     pub fn start_scan(&mut self, cx: &mut Context<Self>) {
-        if !self.can_scan() || self.scan.is_some() {
+        if !self.can_scan() || self.scan.is_some() || self.is_busy() {
             return;
         }
         let progress = Arc::new(Progress::default());
@@ -634,6 +658,7 @@ impl MainWindow {
             first: None,
             has_results: false,
             has_new_rows: false,
+            has_new_answers: false,
             drawn: None,
             previous,
             _tasks: [end, show],
@@ -664,6 +689,7 @@ impl MainWindow {
                     if let Some(results) = results {
                         results.learn(answers);
                     }
+                    scan.has_new_answers = true;
                     // Without a filter, the rows stay the same: only their answers change.
                     let has_filter = self.view.filter != Filter::All;
                     scan.has_new_rows |= has_filter && self.mode == Mode::Missing;
@@ -677,6 +703,7 @@ impl MainWindow {
                         let has_moved = results.learn_twins(from, sets);
                         scan.has_new_rows |= has_moved && self.mode == Mode::Duplicates;
                     }
+                    scan.has_new_answers = true;
                 }
             }
         }
@@ -696,10 +723,16 @@ impl MainWindow {
         let Some(scan) = &mut self.scan else {
             return;
         };
-        if scan.has_new_rows && scan.drawn.is_none_or(|time| time.elapsed() >= REDRAW) {
-            scan.has_new_rows = false;
+        let has_news = scan.has_new_rows || scan.has_new_answers;
+        if has_news && scan.drawn.is_none_or(|time| time.elapsed() >= REDRAW) {
+            let has_new_rows = std::mem::take(&mut scan.has_new_rows);
+            scan.has_new_answers = false;
             scan.drawn = Some(Instant::now());
-            self.refresh(cx);
+            match has_new_rows {
+                true => self.refresh(cx),
+                // More files can be ticked now.
+                false => self.count_ticks(),
+            }
         }
     }
 
@@ -714,25 +747,8 @@ impl MainWindow {
                 return self.show_final_rows(cx);
             }
             results.go_on_from(before);
-            let find = |item| results.find(item, before);
-            for opened in [&mut self.view.opened, &mut self.opened] {
-                let now = opened.drain().filter_map(|(folder, is_open)| {
-                    let Item::Folder(folder) = find(Item::Folder(folder))? else {
-                        return None;
-                    };
-                    Some((folder, is_open))
-                });
-                *opened = now.collect();
-            }
-            let opened = self.duplicates.opened.drain();
-            let opened = opened.filter_map(|(item, is_open)| Some((find(item)?, is_open)));
-            self.duplicates.opened = opened.collect();
-            self.selected = self.selected.and_then(find);
-            self.selected_there = self.selected_there.and_then(find);
-            self.all_copies_of = self.all_copies_of.and_then(find);
-            for undo in &mut self.undo {
-                undo.selected = undo.selected.and_then(find);
-            }
+            results.take_ticks(before);
+            self.find_again(&results);
         } else {
             self.session = session;
             // The files do not have the same places any more.
@@ -842,7 +858,85 @@ impl MainWindow {
         if !self.selected.is_some_and(is_there) {
             self.selected = self.rows.first().map(|row| row.item);
         }
+        self.count_ticks();
         cx.notify();
+    }
+
+    /// To do after each change of the answers, of the filters or of the checkboxes.
+    pub fn count_ticks(&mut self) {
+        let Some(results) = self.answers() else {
+            self.ticks = Ticks::default();
+            return;
+        };
+        self.ticks = Ticks {
+            shown: results.ticked_in_view(&self.view),
+            files: results.goes(self.mode).len(),
+            bytes: results.bytes_that_go(self.mode),
+            hidden: results.hidden_by(self.mode, &self.view, &self.duplicates),
+        };
+    }
+
+    /// Files are being copied or deleted: nothing else can change.
+    pub fn is_busy(&self) -> bool {
+        self.is_copying() || self.is_deleting()
+    }
+
+    /// Whether the window can close now. If not, it closes by itself once the work has stopped.
+    pub fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
+        let is_waiting = self.close_after_copy(cx) || self.close_after_delete(cx);
+        !is_waiting
+    }
+
+    /// Takes the results without what has been deleted. Nothing else moves on screen.
+    pub fn forget(&mut self, mut results: Results, folders: &[PathBuf], cx: &mut Context<Self>) {
+        let place = self.position().unwrap_or_default();
+        if let Some(before) = &self.results {
+            results.take_ticks(before);
+        }
+        self.find_again(&results);
+        // What came before is about files that are not there any more.
+        self.undo.clear();
+        for folder in (0..self.session.folders(Side::Cleanup).len()).rev() {
+            if folders.contains(&self.session.folders(Side::Cleanup)[folder].real) {
+                self.session.remove(Side::Cleanup, folder);
+            }
+        }
+        self.results = results.follow(&self.session).then_some(results);
+        self.previews.clear(cx);
+        self.save(cx);
+        let selected = self.selected;
+        self.refresh(cx);
+        if selected.is_none() && !self.rows.is_empty() {
+            // The next one, at the same height.
+            let row = &self.rows[place.min(self.rows.len() - 1)];
+            self.selected = Some(row.item.owner());
+        }
+    }
+
+    /// The same folders stay open, and the same row selected, in other results.
+    fn find_again(&mut self, results: &Results) {
+        let Some(before) = &self.results else {
+            return;
+        };
+        let find = |item| results.find(item, before);
+        for opened in [&mut self.view.opened, &mut self.opened] {
+            let now = opened.drain().filter_map(|(folder, is_open)| {
+                let Item::Folder(folder) = find(Item::Folder(folder))? else {
+                    return None;
+                };
+                Some((folder, is_open))
+            });
+            *opened = now.collect();
+        }
+        let opened = self.duplicates.opened.drain();
+        let opened = opened.filter_map(|(item, is_open)| Some((find(item)?, is_open)));
+        self.duplicates.opened = opened.collect();
+        self.selected = self.selected.and_then(find);
+        self.selected_there = self.selected_there.and_then(find);
+        self.all_copies_of = self.all_copies_of.and_then(find);
+        for undo in &mut self.undo {
+            undo.selected = undo.selected.and_then(find);
+        }
     }
 
     pub fn change_view(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut View)) {
@@ -1052,6 +1146,9 @@ impl MainWindow {
         let modifiers = key.modifiers;
         if self.copying.is_some() {
             return self.press_in_copy(key, window, cx);
+        }
+        if self.deleting.is_some() {
+            return self.press_in_delete(key, window, cx);
         }
         if self.rules.is_some() {
             if key.key == "escape" {

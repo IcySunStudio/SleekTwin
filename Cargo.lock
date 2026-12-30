@@ -6827,10 +6827,13 @@ name = "sleektwin-core"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "jiff 1.1.1",
  "rusqlite",
  "rustix",
  "tempfile",
  "walkdir",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
  "windows-sys 0.61.2",
 ]
 

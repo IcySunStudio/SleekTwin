@@ -18,8 +18,8 @@ It also finds duplicates: files and folders that exist more than once.
 
 > [!NOTE]
 > SleekTwin is at the very beginning. It already says what is safe to delete, in its window and on the
-> [command line](#command-line), its window shows the duplicates, and it can copy what is missing. It does not
-> delete anything yet, and there is no release.
+> [command line](#command-line), its window shows the duplicates, it can copy what is missing, and it can
+> move what is safe to the Recycle Bin. There is no release yet.
 
 ## What the first version will do
 
@@ -31,7 +31,7 @@ It also finds duplicates: files and folders that exist more than once.
 - **No guessing**: a file is only called safe to delete once its whole content has been compared.
 - **Copy of missing files**: they go to the folder of your choice, and each copy is read again to be sure
   that it is identical. Nothing is ever replaced.
-- **Careful deletion**: files go to the Recycle Bin, after a last check.
+- **Careful deletion**: files go to the Recycle Bin, after a last check that a copy stays.
 - **CSV export**: the list on screen, for a spreadsheet.
 
 It runs on Windows and Linux.

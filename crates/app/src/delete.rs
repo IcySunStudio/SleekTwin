@@ -1,0 +1,560 @@
+//! Moving what is ticked to the Recycle Bin: what goes, how far it is, and what is left.
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui_kit::*;
+use sleektwin_core::{
+    DeleteProgress, Deletion, NotMoved, Rule, Status, ToDelete, delete, has_recycle_bin,
+};
+
+use crate::results::{Item, Results, Tick, place};
+use crate::session::{Session, Side, name};
+use crate::window::{MainWindow, Mode, Offer};
+
+/// One good copy is enough. The others are only there in case it has changed.
+const COPIES: usize = 10;
+/// How many lines say where the files are.
+const PLACES: usize = 4;
+
+/// The window for the deletion, when it is open.
+pub struct Deleting {
+    pub mode: Mode,
+    /// By their place in the results.
+    files: Vec<usize>,
+    pub bytes: u64,
+    /// The name of the file, when there is only one.
+    pub only: Option<String>,
+    pub places: Vec<Where>,
+    pub stays: Stays,
+    /// How many of the files are hidden.
+    pub hidden: usize,
+    /// How many files of the system go with their folder.
+    pub leftovers: usize,
+    /// The chosen folders that will be empty, with the name that the user knows.
+    pub emptied: Vec<(PathBuf, String)>,
+    /// Whether they go too.
+    pub with_folders: bool,
+    /// The files that stay because their drive has no Recycle Bin, and one of the folders.
+    pub without_bin: Option<(usize, String)>,
+    pub step: Step,
+}
+
+/// Where some of the files are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Where {
+    pub folder: String,
+    pub files: usize,
+    pub bytes: u64,
+}
+
+/// What stays in the folders that were ticked whole.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stays {
+    pub missing: usize,
+    pub ignored: usize,
+    pub unknown: usize,
+}
+
+pub enum Step {
+    Ask,
+    Run(Run),
+    Done(Done),
+}
+
+pub struct Run {
+    pub progress: Arc<DeleteProgress>,
+    /// The user has closed the app: it waits for the deletion to stop.
+    is_closing: bool,
+    _tasks: [Task<()>; 2],
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Done {
+    pub moved: usize,
+    pub bytes: u64,
+    /// The files that are still there, and why.
+    pub failed: Vec<(String, String)>,
+    pub is_stopped: bool,
+    /// Nothing is left of these chosen folders.
+    pub folders: Vec<String>,
+}
+
+/// What the other thread gives back.
+struct Outcome {
+    said: Vec<(usize, Result<(), NotMoved>)>,
+    folders: Vec<PathBuf>,
+    /// Without what is gone.
+    results: Results,
+}
+
+impl Deleting {
+    pub fn count(&self) -> usize {
+        self.files.len()
+    }
+
+    pub fn can_start(&self) -> bool {
+        !self.files.is_empty()
+    }
+
+    /// Only to try the texts.
+    #[cfg(test)]
+    pub fn for_words(files: usize) -> Deleting {
+        Deleting {
+            mode: Mode::Missing,
+            files: (0..files).collect(),
+            bytes: 0,
+            only: None,
+            places: Vec::new(),
+            stays: Stays::default(),
+            hidden: 0,
+            leftovers: 0,
+            emptied: Vec::new(),
+            with_folders: true,
+            without_bin: None,
+            step: Step::Ask,
+        }
+    }
+}
+
+impl Run {
+    pub fn is_stopping(&self) -> bool {
+        self.progress.is_cancelled()
+    }
+}
+
+/// What is about to go, for the window that asks.
+fn plan(results: &Results, session: &Session, mode: Mode) -> Deleting {
+    let mut files: Vec<usize> = results.goes(mode).iter().copied().collect();
+    files.sort_unstable();
+    let mut without_bin = None;
+    for folder in session.folders(Side::Cleanup) {
+        if has_recycle_bin(&folder.real.join("file")) {
+            continue;
+        }
+        let before = files.len();
+        files.retain(|&file| !results.file(file).path.starts_with(&folder.real));
+        let more = before - files.len();
+        if more > 0 {
+            let (count, _) = without_bin.get_or_insert((0, folder.shown.display().to_string()));
+            *count += more;
+        }
+    }
+    let goes: HashSet<usize> = files.iter().copied().collect();
+    let is_hidden = |file: &&usize| {
+        let file = results.file(**file);
+        file.in_hidden || name(&file.path).starts_with('.')
+    };
+    let mut deleting = Deleting {
+        mode,
+        bytes: files.iter().map(|file| results.file(*file).size).sum(),
+        only: match &files[..] {
+            [file] => Some(name(&results.file(*file).path)),
+            _ => None,
+        },
+        hidden: files.iter().filter(is_hidden).count(),
+        places: Vec::new(),
+        stays: Stays::default(),
+        leftovers: 0,
+        emptied: Vec::new(),
+        with_folders: true,
+        without_bin,
+        step: Step::Ask,
+        files,
+    };
+
+    // How many of these files are inside each folder, at any level.
+    let inside = results.count_inside(&goes);
+    let is_whole = |folder: usize| {
+        let totals = results.folder(folder).totals;
+        inside[folder].0 == totals.files
+            && totals.ignored + totals.system == 0
+            && results.reference_inside(folder).next().is_none()
+    };
+    let roots = results.roots().iter().copied();
+    for root in roots
+        .clone()
+        .filter(|root| inside[*root].0 > 0 && is_whole(*root))
+    {
+        let path = &results.folder(root).path;
+        deleting
+            .emptied
+            .push((path.clone(), name(&session.shown(path))));
+    }
+
+    // From the chosen folders down, as long as it stays short.
+    let mut places: Vec<usize> = roots.filter(|root| inside[*root].0 > 0).collect();
+    let children = |folder: usize| {
+        let folders = results.folders_inside(folder).into_iter();
+        folders
+            .filter(|child| inside[*child].0 > 0)
+            .collect::<Vec<_>>()
+    };
+    // Those that are cut into smaller ones only count the files directly inside.
+    let mut cut: HashSet<usize> = HashSet::new();
+    let own = |folder: usize, cut: &HashSet<usize>| match cut.contains(&folder) {
+        false => inside[folder],
+        true => children(folder)
+            .into_iter()
+            .fold(inside[folder], |(n, bytes), child| {
+                (n - inside[child].0, bytes - inside[child].1)
+            }),
+    };
+    loop {
+        let can_cut = |folder: &&usize| !cut.contains(folder) && !is_whole(**folder);
+        let smaller = places.iter().filter(can_cut).filter_map(|&folder| {
+            let children = children(folder);
+            let direct = children
+                .iter()
+                .fold(inside[folder].0, |n, child| n - inside[*child].0);
+            let lines = children.len() + usize::from(direct > 0);
+            (!children.is_empty() && places.len() - 1 + lines <= PLACES)
+                .then_some((folder, children))
+        });
+        let Some((folder, children)) = smaller.max_by_key(|(folder, _)| inside[*folder].1) else {
+            break;
+        };
+        cut.insert(folder);
+        places.extend(children);
+        places.retain(|&folder| own(folder, &cut).0 > 0);
+    }
+    for &folder in &places {
+        let (files, bytes) = own(folder, &cut);
+        let shown = session.shown(&results.folder(folder).path);
+        deleting.places.push(Where {
+            folder: match shown.parent() {
+                Some(_) => place(session, Side::Cleanup, &results.folder(folder).path),
+                None => shown.display().to_string(),
+            },
+            files,
+            bytes,
+        });
+    }
+    deleting
+        .places
+        .sort_by_key(|place| std::cmp::Reverse(place.bytes));
+
+    if mode == Mode::Missing {
+        // Only for the folders ticked whole: around a file ticked by itself, it is obvious that the rest stays.
+        // Each folder comes after the one around it.
+        let mut is_partly_ticked = vec![false; inside.len()];
+        for folder in 0..inside.len() {
+            let around = results.folder(folder).parent;
+            if around.is_some_and(|around| !is_partly_ticked[around]) {
+                continue;
+            }
+            match results.ticked(Item::Folder(folder), false).tick() {
+                Tick::Nothing => {}
+                Tick::Some => is_partly_ticked[folder] = true,
+                Tick::All => {
+                    let totals = results.folder(folder).totals;
+                    deleting.stays.missing += totals.missing;
+                    deleting.stays.ignored += totals.ignored;
+                    deleting.stays.unknown += totals.cant_tell;
+                }
+            }
+        }
+    }
+    // The largest folders that go whole.
+    let whole = (0..inside.len()).filter(|&folder| {
+        let is_inside_another = results.folder(folder).parent.is_some_and(is_whole);
+        inside[folder].0 > 0 && is_whole(folder) && !is_inside_another
+    });
+    deleting.leftovers = whole
+        .map(|folder| results.folder(folder).totals.leftovers)
+        .sum();
+    deleting
+}
+
+/// Everything that the engine has to know. It checks each file again.
+fn deletion(results: &Results, session: &Session, deleting: &Deleting) -> Deletion {
+    let goes: HashSet<usize> = deleting.files.iter().copied().collect();
+    let files = deleting.files.iter().map(|&id| {
+        let file = results.file(id);
+        let copies = match (deleting.mode, &file.status) {
+            (Mode::Missing, Status::Safe(copies)) => {
+                let copies = copies.dated().take(COPIES);
+                copies
+                    .map(|(path, date)| (path.to_path_buf(), date))
+                    .collect()
+            }
+            (Mode::Missing, _) => Vec::new(),
+            (Mode::Duplicates, _) => results.copies_that_stay(id, &goes, COPIES),
+        };
+        ToDelete {
+            path: file.path.clone(),
+            size: file.size,
+            modified: file.modified,
+            copies,
+        }
+    });
+    let chosen = session.folders(Side::Cleanup);
+    // Those of Reference, and what the user ignores, even when there is nothing in it.
+    let mut keep = results.report().reference.clone();
+    for folder in chosen {
+        keep.extend(
+            folder
+                .ignored
+                .iter()
+                .map(|ignored| folder.real.join(&ignored.path)),
+        );
+        let is_emptied = deleting
+            .emptied
+            .iter()
+            .any(|(path, _)| *path == folder.real);
+        if !is_emptied || !deleting.with_folders {
+            keep.push(folder.real.clone());
+        }
+    }
+    let rules = results.report().rules.iter();
+    Deletion {
+        files: files.collect(),
+        folders: chosen.iter().map(|folder| folder.real.clone()).collect(),
+        keep,
+        leftovers: rules
+            .filter(|rule| rule.made_by().is_some())
+            .cloned()
+            .collect(),
+        system: Rule::system().iter().map(Rule::resolved).collect(),
+        bin: None,
+    }
+}
+
+impl MainWindow {
+    /// Nothing is deleted while the answers can still change.
+    pub fn can_delete(&self) -> bool {
+        self.scan.is_none()
+    }
+
+    /// Ticks or unticks what is behind the checkbox of a row.
+    pub fn tick(&mut self, item: Item, is_inside: bool, cx: &mut Context<Self>) {
+        if let Some(results) = &mut self.results {
+            results.toggle(item, is_inside);
+            self.count_ticks();
+            cx.notify();
+        }
+    }
+
+    /// Everything that the filters show and that can go.
+    pub fn tick_shown(&mut self, cx: &mut Context<Self>) {
+        if let Some(results) = &mut self.results {
+            results.toggle_view(&self.view);
+            self.count_ticks();
+            cx.notify();
+        }
+    }
+
+    pub fn untick_all(&mut self, cx: &mut Context<Self>) {
+        if let Some(results) = &mut self.results {
+            results.untick_all(self.mode);
+            self.count_ticks();
+            cx.notify();
+        }
+    }
+
+    pub fn open_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_delete() || self.is_busy() {
+            return;
+        }
+        let Some(results) = &self.results else {
+            return;
+        };
+        if results.goes(self.mode).is_empty() {
+            return;
+        }
+        self.is_large = false;
+        self.toast = None;
+        self.deleting = Some(plan(results, &self.session, self.mode));
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    pub fn remove_emptied(&mut self, remove: bool, cx: &mut Context<Self>) {
+        if let Some(deleting) = &mut self.deleting {
+            deleting.with_folders = remove;
+            cx.notify();
+        }
+    }
+
+    pub fn is_deleting(&self) -> bool {
+        let step = self.deleting.as_ref().map(|deleting| &deleting.step);
+        matches!(step, Some(Step::Run(_)))
+    }
+
+    pub fn start_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(deleting), Some(results)) = (&mut self.deleting, &self.results) else {
+            return;
+        };
+        if !deleting.can_start() || !matches!(deleting.step, Step::Ask) {
+            return;
+        }
+        let deletion = Deletion {
+            bin: self.bin.clone(),
+            ..deletion(results, &self.session, deleting)
+        };
+        let places = deleting.files.clone();
+        let mut before = results.copy();
+        let progress = Arc::new(DeleteProgress::default());
+        let work = cx.background_spawn({
+            let progress = progress.clone();
+            async move {
+                // Windows wants a thread of its own for the Recycle Bin.
+                let work = std::thread::spawn(move || {
+                    let mut said = Vec::new();
+                    let tell = |i: usize, result| said.push((places[i], result));
+                    let folders = delete(&deletion, &progress, tell);
+                    let (mut gone, mut doubtful) = (HashSet::new(), Vec::new());
+                    for (file, result) in &said {
+                        match result {
+                            Ok(()) | Err(NotMoved::Gone) => drop(gone.insert(*file)),
+                            Err(NotMoved::Changed(why)) => doubtful.push((*file, why.clone())),
+                            Err(NotMoved::Refused(_)) => {}
+                        }
+                    }
+                    before.doubt(doubtful);
+                    let results = before.without(&gone, &folders);
+                    Outcome {
+                        said,
+                        folders,
+                        results,
+                    }
+                });
+                work.join().ok()
+            }
+        });
+        let end = cx.spawn_in(window, async move |this, cx| {
+            let outcome = work.await;
+            this.update_in(cx, |this, window, cx| this.end_delete(outcome, window, cx))
+                .ok();
+        });
+        let show = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        });
+        deleting.step = Step::Run(Run {
+            progress,
+            is_closing: false,
+            _tasks: [end, show],
+        });
+        cx.notify();
+    }
+
+    fn end_delete(
+        &mut self,
+        outcome: Option<Outcome>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(deleting), Some(before)) = (&mut self.deleting, &self.results) else {
+            return;
+        };
+        let Step::Run(run) = &deleting.step else {
+            return;
+        };
+        let is_closing = run.is_closing;
+        let Some(outcome) = outcome else {
+            // It has never happened. Only a new scan can say what is left.
+            self.deleting = None;
+            self.results = None;
+            self.refresh(cx);
+            let text = "The deletion stopped by itself. Scan again to see what is left.";
+            return self.show_toast(text, Offer::Nothing, false, cx);
+        };
+        let mut done = Done {
+            is_stopped: outcome.said.len() < deleting.files.len(),
+            ..Done::default()
+        };
+        for (file, result) in outcome.said {
+            let file = before.file(file);
+            match result {
+                Ok(()) => {
+                    done.moved += 1;
+                    done.bytes += file.size;
+                }
+                Err(why) => {
+                    let file = place(&self.session, Side::Cleanup, &file.path);
+                    done.failed.push((file, why.to_string()));
+                }
+            }
+        }
+        let folders = outcome.folders.iter();
+        done.folders = folders
+            .map(|path| name(&self.session.shown(path)))
+            .collect();
+        let mode = deleting.mode;
+        let is_stopped = done.is_stopped;
+        deleting.step = Step::Done(done);
+        self.forget(outcome.results, &outcome.folders, cx);
+        if let Some(results) = &mut self.results
+            && !is_stopped
+        {
+            // Those that could not go would not go the next time either.
+            results.untick_all(mode);
+        }
+        self.count_ticks();
+        if is_closing {
+            window.remove_window();
+        }
+    }
+
+    pub fn stop_delete(&mut self, cx: &mut Context<Self>) {
+        if let Some(Step::Run(run)) = self.deleting.as_ref().map(|deleting| &deleting.step) {
+            run.progress.cancel();
+            cx.notify();
+        }
+    }
+
+    pub fn close_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_deleting() {
+            self.deleting = None;
+            self.focus.focus(window, cx);
+            cx.notify();
+        }
+    }
+
+    pub fn press_in_delete(
+        &mut self,
+        key: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let step = self.deleting.as_ref().map(|deleting| &deleting.step);
+        match (&key.key[..], step) {
+            // Not before: this key is too easy to press.
+            ("enter", Some(Step::Done(_))) | ("escape", _) => self.close_delete(window, cx),
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    /// Stops a deletion because the app closes. It closes by itself once this is done.
+    pub fn close_after_delete(&mut self, cx: &mut Context<Self>) -> bool {
+        if let Some(Step::Run(run)) = self.deleting.as_mut().map(|deleting| &mut deleting.step) {
+            run.is_closing = true;
+            run.progress.cancel();
+            cx.notify();
+            return true;
+        }
+        false
+    }
+
+    pub fn open_recycle_bin(&mut self, cx: &mut Context<Self>) {
+        let (program, place) = match cfg!(windows) {
+            true => ("explorer.exe", "shell:RecycleBinFolder"),
+            false => ("xdg-open", "trash:///"),
+        };
+        if Command::new(program).arg(place).spawn().is_err() {
+            let text = format!("The {} could not be opened.", sleektwin_core::BIN);
+            self.show_toast(text, Offer::Nothing, true, cx);
+        }
+    }
+}

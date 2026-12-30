@@ -110,7 +110,12 @@ impl Rule {
             }
         }
         // On every drive.
-        rules.extend(Rule::new(DRIVE_FOLDER).map(system));
+        rules.extend(
+            DRIVE_FOLDERS
+                .iter()
+                .flat_map(|name| Rule::new(name))
+                .map(system),
+        );
         rules
     }
 
@@ -210,10 +215,10 @@ impl Rule {
     }
 }
 
-/// At the root of a drive, and only the system can read it.
-const DRIVE_FOLDER: &str = match cfg!(windows) {
-    true => "System Volume Information",
-    false => "lost+found",
+/// At the root of a drive: the one that only the system can read, and the recycle bin.
+const DRIVE_FOLDERS: [&str; 2] = match cfg!(windows) {
+    true => ["System Volume Information", "$RECYCLE.BIN"],
+    false => ["lost+found", ".Trash-*"],
 };
 
 /// They are not always in `C:`.
@@ -398,7 +403,12 @@ mod tests {
         assert!(!ignored(&system.join("fonts"), false));
         assert!(!ignored(Path::new(same_name), false), "it is only a backup");
         let drive = if cfg!(windows) { r"E:\" } else { "/media/usb" };
-        assert!(ignored(&Path::new(drive).join(DRIVE_FOLDER), false));
+        for name in DRIVE_FOLDERS {
+            assert!(ignored(
+                &Path::new(drive).join(name.replace('*', "1000")),
+                false
+            ));
+        }
         for rule in &rules {
             assert!(rule.is_system() && rule.made_by().is_none());
             assert!(!rule.names.is_empty() && rule.names != ["C:"], "{rule:?}");

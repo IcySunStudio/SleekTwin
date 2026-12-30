@@ -3,6 +3,7 @@
 
 mod colors;
 mod copy;
+mod delete;
 mod duplicates;
 mod export;
 mod kind;
@@ -19,6 +20,18 @@ mod window;
 
 #[cfg(test)]
 mod tests;
+
+/// A new folder for a test. On Windows, the usual place is in a folder of the system, where nothing can be
+/// deleted.
+#[cfg(test)]
+fn test_folder() -> tempfile::TempDir {
+    if !cfg!(windows) {
+        return tempfile::tempdir().unwrap();
+    }
+    let target = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
+    std::fs::create_dir_all(&target).unwrap();
+    tempfile::tempdir_in(target).unwrap()
+}
 
 fn main() {
     gpui_kit::application()

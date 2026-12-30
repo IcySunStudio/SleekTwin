@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use gpui_kit::*;
 use sleektwin_core::{CopyProgress, Listed, NotCounted, ToCopy, copy, free_space};
@@ -81,7 +81,7 @@ pub struct Done {
 }
 
 /// What happened to each file.
-type Outcome = Vec<(usize, Result<PathBuf, String>)>;
+type Outcome = Vec<(usize, Result<(PathBuf, Option<SystemTime>), String>)>;
 
 impl Copying {
     pub fn count(&self) -> usize {
@@ -258,7 +258,7 @@ impl MainWindow {
     }
 
     pub fn open_copy(&mut self, of: Option<Item>, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_copy() || self.is_copying() {
+        if !self.can_copy() || self.is_busy() {
             return;
         }
         let last = self.copy_to.as_deref();
@@ -344,7 +344,15 @@ impl MainWindow {
             let progress = progress.clone();
             async move {
                 let mut outcome = Outcome::new();
-                copy(&files, &progress, |i, result| outcome.push((i, result)));
+                copy(&files, &progress, |i, result| {
+                    // Some drives do not keep the date of the original.
+                    let date = |path: &PathBuf| path.metadata().ok()?.modified().ok();
+                    let result = result.map(|path| {
+                        let modified = date(&path);
+                        (path, modified)
+                    });
+                    outcome.push((i, result));
+                });
                 outcome
             }
         });
@@ -394,14 +402,14 @@ impl MainWindow {
         let mut copies = Vec::new();
         for (i, result) in outcome {
             match result {
-                Ok(copy) => copies.push((copying.files[i].0, copy)),
+                Ok((copy, modified)) => copies.push((copying.files[i].0, copy, modified)),
                 Err(why) => done
                     .failed
                     .extend(copying.inside(i).map(|file| (file, why))),
             }
         }
         done.copied = copies.len();
-        done.first = copies.first().map(|(_, copy)| copy.clone());
+        done.first = copies.first().map(|(_, copy, _)| copy.clone());
         let folder = copying.folder.clone();
         copying.step = Step::Done(Done::default());
         if folder.add == Some(true) && !copies.is_empty() {
@@ -409,7 +417,7 @@ impl MainWindow {
         }
         // Where they really are: a link could lead them somewhere else.
         let listed = listed(&self.session);
-        copies.retain(|(_, copy)| {
+        copies.retain(|(_, copy, _)| {
             let why_not = listed.why_not(copy, true);
             done.why_not = done.why_not.or(why_not);
             why_not.is_none()
@@ -474,15 +482,15 @@ impl MainWindow {
         cx.stop_propagation();
     }
 
-    /// Whether the window can close now. If not, it closes by itself once the copy has stopped.
-    pub fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
+    /// Stops the copy because the app closes. It closes by itself once this is done.
+    pub fn close_after_copy(&mut self, cx: &mut Context<Self>) -> bool {
         if let Some(Step::Run(run)) = self.copying.as_mut().map(|copying| &mut copying.step) {
             run.is_closing = true;
             run.progress.cancel();
             cx.notify();
-            return false;
+            return true;
         }
-        true
+        false
     }
 }
 

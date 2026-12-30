@@ -1,6 +1,7 @@
 //! The window as the user sees it: real clicks, keys and drops, on real files.
 
 mod copy;
+mod delete;
 mod export;
 mod rules;
 
@@ -49,10 +50,13 @@ impl App<'_> {
         let (window, cx) =
             cx.add_window_view(|window, cx| MainWindow::new(Store::nowhere(), window, cx));
         let app = App {
-            disk: tempfile::tempdir().unwrap(),
+            disk: crate::test_folder(),
             window,
             cx,
         };
+        let bin = app.disk.path().join("data/Trash");
+        app.window
+            .update(app.cx, |window, _| window.bin = Some(bin));
         for (path, content) in PHONE {
             let path = app.path(path);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -73,6 +77,10 @@ impl App<'_> {
     fn path(&self, name: &str) -> PathBuf {
         let root = self.disk.path().canonicalize().unwrap();
         root.join(name.split('/').collect::<PathBuf>())
+    }
+
+    fn exists(&self, name: &str) -> bool {
+        self.path(name).exists()
     }
 
     fn click(&mut self, id: impl Into<ElementId>) {
@@ -1092,10 +1100,7 @@ fn one_scan_answers_both_questions(cx: &mut TestAppContext) {
     assert_eq!(app.title(), "19 bytes can be freed");
     assert!(!app.shows("sort-name") && app.shows("kind-both") && !app.shows("filter-safe"));
     // Only the files have a name of their own here: the block of the two backups is closed.
-    assert_eq!(
-        app.rows(),
-        ["twice (1).jpg", "twice (1).jpg", "twice (1).jpg"][..1]
-    );
+    assert_eq!(app.rows(), ["twice.jpg"]);
 
     // The keys go from one block to the next, over the lines that only say where they are.
     app.press("home");
@@ -1108,7 +1113,7 @@ fn one_scan_answers_both_questions(cx: &mut TestAppContext) {
     app.press("down");
     assert_eq!(app.selected(), "a.jpg");
     app.press("down");
-    assert_eq!(app.selected(), "twice (1).jpg");
+    assert_eq!(app.selected(), "twice.jpg");
     app.press("up");
     app.press("left");
     app.press("left");
@@ -1116,13 +1121,13 @@ fn one_scan_answers_both_questions(cx: &mut TestAppContext) {
     assert!(is_block);
 
     app.click("kind-cleanup");
-    assert_eq!(app.selected(), "twice (1).jpg");
-    assert_eq!(app.answer("twice (1).jpg"), "Keep one");
+    assert_eq!(app.selected(), "twice.jpg");
+    assert_eq!(app.answer("twice.jpg"), "Keep one");
     app.click("kind-reference");
     assert!(app.read(|w| w.rows.is_empty()));
     app.click("kind-all");
     app.click("as-files");
-    assert_eq!(app.rows(), ["c.jpg", "b.jpg", "a.jpg", "twice (1).jpg"]);
+    assert_eq!(app.rows(), ["c.jpg", "b.jpg", "a.jpg", "twice.jpg"]);
 
     // Each question keeps its own place.
     app.click("mode-missing");
@@ -1166,7 +1171,7 @@ fn ignoring_a_duplicate_keeps_all_its_copies(cx: &mut TestAppContext) {
     app.press("i");
     let text = app.read(|w| w.toast.as_ref().unwrap().text.clone());
     assert_eq!(text, "b.jpg and its copies are ignored for now (2 files).");
-    assert_eq!(app.rows(), ["c.jpg", "a.jpg", "twice (1).jpg"]);
+    assert_eq!(app.rows(), ["c.jpg", "a.jpg", "twice.jpg"]);
     assert_eq!(app.selected(), "a.jpg");
     assert_eq!(app.title(), "13 bytes can be freed");
     // The other question follows.

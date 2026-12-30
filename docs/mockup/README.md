@@ -25,10 +25,18 @@ when opened directly in a browser.
 | 16. After the copy | `CopyDone.dc.html` |
 | 17. Copying to a folder that is not in Reference | `CopyOutside.dc.html` |
 | 18. A file without a picture | `NoPicture.dc.html` |
+| 19. During the deletion | `DeleteRun.dc.html` |
+| 20. After the deletion | `DeleteDone.dc.html` |
+| 21. A drive without a Recycle Bin, such as a USB stick | `DeleteStick.dc.html` |
+| 22. Deleting missing files anyway | `DeleteAnyway.dc.html` |
+| 23. Duplicates, selecting automatically | `PickAuto.dc.html` |
+| 24. Duplicates, copies in the same folder | `PickSame.dc.html` |
 
 `Main.dc.html` holds the whole interface, and the other boards show it in another state. As it is long, it
-is kept in two parts: `Main.layout.html` (layout and colors) and `Main.logic.js` (sample data, texts and
-behavior). `python build.py` joins them. `canvas.json` places the boards on the canvas.
+is kept in three parts: `Main.layout.html` (layout), `Main.sample.js` (sample data and colors) and
+`Main.logic.js` (texts and behavior). `python build.py` joins them. `canvas.json` places the boards on the
+canvas.
 
-Not drawn: the warning for synced folders, the message for drives without a Recycle Bin, keyboard
-shortcuts, and the settings page.
+Drawn, and not in the app yet: boards 21, 22 and 23, and the trash icons on the right.
+
+Not drawn: the warning for synced folders, keyboard shortcuts, and the settings page.

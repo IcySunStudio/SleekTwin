@@ -331,7 +331,9 @@ fn learned(mut report: Report, files: &[(usize, ToCopy)]) -> Report {
     let mut copies = Vec::new();
     let progress = CopyProgress::default();
     copy(&to_copy, &progress, |i, result| {
-        copies.push((files[i].0, result.unwrap()));
+        let copy = result.unwrap();
+        let modified = copy.metadata().unwrap().modified().ok();
+        copies.push((files[i].0, copy, modified));
     });
     let news = report.copied(&copies);
     report.count_copies(&copies);

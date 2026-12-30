@@ -7,12 +7,16 @@ use std::cell::{OnceCell, RefCell};
 use std::cmp::{Ordering, Reverse};
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
+use std::io::ErrorKind;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use sleektwin_core::text::{files as count_files, number, several, size};
-use sleektwin_core::{Answer, Doubt, End, FileResult, News, Report, Rule, Status, Totals, Twins};
+use sleektwin_core::{
+    Answer, Doubt, End, FileResult, NewCopy, News, Report, Rule, Status, Totals, Twins,
+};
 
 use crate::duplicates::{self, Duplicates, Ground, Kind};
 use crate::session::{How, Place, Session, Side, name};
@@ -147,6 +151,56 @@ pub struct Results {
     first_ranks: Option<Ranks>,
     /// How much of the check was done, from 0 to 1, when the user paused it.
     paused_at: Option<f32>,
+    /// The folders of the system, and those of Reference that are in Cleanup. Nothing in them ever goes.
+    protected: Vec<bool>,
+    ticks: ticks::Both,
+}
+
+/// What is needed to make the results again.
+pub struct Copy {
+    checked: Session,
+    not_scanned: Vec<PathBuf>,
+    report: Report,
+    paused_at: Option<f32>,
+}
+
+impl Copy {
+    /// Some files may not have a copy any more, for these reasons.
+    pub fn doubt(&mut self, files: Vec<(usize, String)>) {
+        self.report.doubt(files);
+    }
+
+    /// Without these files, and without all that was in these folders. Slow, like [`Results::new`].
+    pub fn without(mut self, files: &HashSet<usize>, folders: &[PathBuf]) -> Results {
+        let mut files = files.clone();
+        let all = self.report.files.iter().enumerate();
+        // The files of the system went with their folder, and nothing was said of them.
+        let leftovers = all.filter(|(_, file)| matches!(file.status, Status::Leftover(_)));
+        files.extend(
+            leftovers
+                .filter(|(_, file)| is_gone(&file.path))
+                .map(|(i, _)| i),
+        );
+        self.report.remove(&files, folders);
+        let chosen = self.checked.folders(Side::Cleanup).iter();
+        let gone: Vec<usize> = chosen
+            .enumerate()
+            .filter(|(_, folder)| folders.contains(&folder.real))
+            .map(|(i, _)| i)
+            .collect();
+        for folder in gone.into_iter().rev() {
+            self.checked.remove(Side::Cleanup, folder);
+        }
+        Results {
+            not_scanned: self.not_scanned,
+            paused_at: self.paused_at,
+            ..Results::new(self.checked, self.report)
+        }
+    }
+}
+
+fn is_gone(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_err_and(|error| error.kind() == ErrorKind::NotFound)
 }
 
 /// Why the results cannot follow a change in what is ignored.
@@ -203,6 +257,8 @@ impl Results {
             away: OnceCell::new(),
             first_ranks: None,
             paused_at: None,
+            protected: Vec::new(),
+            ticks: ticks::Both::default(),
             checked,
             not_scanned: Vec::new(),
             report,
@@ -215,6 +271,7 @@ impl Results {
         for file in 0..results.report.files.len() {
             results.count(file, true);
         }
+        results.protect();
         results
     }
 
@@ -301,6 +358,7 @@ impl Results {
         for (i, sets) in groups.into_iter().enumerate() {
             has_moved |= self.duplicates.learn(ground, from + i, sets);
         }
+        self.ticks.changed();
         has_moved
     }
 
@@ -325,6 +383,7 @@ impl Results {
         }
         self.away.take();
         self.copies.get_mut().clear();
+        self.protect();
     }
 
     /// Whether this folder of Reference has files that were never compared.
@@ -333,7 +392,7 @@ impl Results {
     }
 
     /// These files, by their place here, now have a copy in Reference.
-    pub fn add_copies(&mut self, copies: &[(usize, PathBuf)]) {
+    pub fn add_copies(&mut self, copies: &[NewCopy]) {
         if copies.is_empty() {
             return;
         }
@@ -354,6 +413,66 @@ impl Results {
             holders: &self.holders,
         };
         self.duplicates.follow(ground, &[]);
+    }
+
+    /// To make other results from these ones, on another thread.
+    pub fn copy(&self) -> Copy {
+        Copy {
+            checked: self.checked.clone(),
+            not_scanned: self.not_scanned.clone(),
+            report: self.report.clone(),
+            paused_at: self.paused_at,
+        }
+    }
+
+    /// How many of these files each folder has inside, at any level, and their size.
+    pub fn count_inside(&self, files: &HashSet<usize>) -> Vec<(usize, u64)> {
+        let mut inside = vec![(0, 0); self.folders.len()];
+        for &file in files {
+            let mut around = Some(self.holders[file]);
+            while let Some(folder) = around {
+                inside[folder].0 += 1;
+                inside[folder].1 += self.report.files[file].size;
+                around = self.folders[folder].parent;
+            }
+        }
+        inside
+    }
+
+    /// The Cleanup folders, in the order of the user.
+    pub fn roots(&self) -> &[usize] {
+        &self.roots
+    }
+
+    pub fn folders_inside(&self, folder: usize) -> Vec<usize> {
+        // A folder always comes before those inside it.
+        let folders = folder + 1..self.folders.len();
+        folders
+            .filter(|child| self.folders[*child].parent == Some(folder))
+            .collect()
+    }
+
+    /// Some copies of a file, with their dates, without those that go too.
+    pub fn copies_that_stay(
+        &self,
+        file: usize,
+        goes: &HashSet<usize>,
+        most: usize,
+    ) -> Vec<(PathBuf, Option<SystemTime>)> {
+        let Some(set) = self.duplicates.set_of(file) else {
+            return Vec::new();
+        };
+        let ground = self.ground();
+        let copies = self
+            .duplicates
+            .copies(set, ground)
+            .zip(self.duplicates.modified(set, ground));
+        let stays =
+            copies.filter(|((_, _, id), _)| id.is_none_or(|id| id != file && !goes.contains(&id)));
+        stays
+            .take(most)
+            .map(|((_, path, _), date)| (path.to_path_buf(), date))
+            .collect()
     }
 
     /// The files of an item, or all of them.
@@ -420,6 +539,7 @@ impl Results {
                 around = self.folders[folder].parent;
             }
         }
+        self.ticks.changed();
     }
 
     pub fn finish(&mut self, end: End) {
@@ -541,6 +661,7 @@ impl Results {
                 holders: &self.holders,
             };
             self.duplicates.follow(ground, &changed);
+            self.ticks.changed();
         }
         self.copies.get_mut().clear();
         true
@@ -762,7 +883,8 @@ impl Results {
         is == filter || filter == Filter::All && is != Filter::Ignored
     }
 
-    pub fn rows(&self, view: &View) -> Vec<Row> {
+    /// The files that the filters let through, even in a folder that is closed.
+    fn shown_files(&self, view: &View) -> Vec<usize> {
         let text = view.name.trim().to_lowercase();
         // A folder with that name is shown with everything inside.
         let mut in_folder = vec![text.is_empty(); self.folders.len()];
@@ -774,7 +896,11 @@ impl Results {
             self.is_shown(file, view.filter)
                 && (in_folder[self.holders[file]] || self.file_names[file].contains(&text))
         };
-        let mut shown: Vec<usize> = (0..self.holders.len()).filter(|f| is_shown(*f)).collect();
+        (0..self.holders.len()).filter(|f| is_shown(*f)).collect()
+    }
+
+    pub fn rows(&self, view: &View) -> Vec<Row> {
+        let mut shown = self.shown_files(view);
         if view.as_list {
             self.sort_files(&mut shown, view);
             let row = |file| Row {
@@ -798,7 +924,7 @@ impl Results {
                 inside[parent].folders.push(folder);
             }
         }
-        let everything = view.filter == Filter::All && text.is_empty();
+        let everything = view.filter == Filter::All && view.name.trim().is_empty();
         let mut roots = self.roots.clone();
         roots.retain(|root| everything || inside[*root].count > 0);
         self.sort_folders(&mut roots, view);
@@ -1316,7 +1442,7 @@ fn folder_answer(totals: &Totals) -> (Tone, String) {
         Answer::Safe => (Tone::Safe, "✓ Safe to delete".into()),
         Answer::Nothing if totals.ignored > 0 => (Tone::Partly, "Ignored by you".into()),
         Answer::Nothing if totals.system > 0 => (Tone::Quiet, "System folders".into()),
-        Answer::Nothing => (Tone::Quiet, "No files".into()),
+        Answer::Nothing => (Tone::Quiet, "Empty".into()),
     }
 }
 
@@ -1498,6 +1624,9 @@ fn leading_number(text: &str) -> (&str, &str) {
     let end = text.find(|c: char| !c.is_ascii_digit());
     text.split_at(end.unwrap_or(text.len()))
 }
+
+mod ticks;
+pub use ticks::{Tick, Ticked};
 
 #[cfg(test)]
 mod tests;

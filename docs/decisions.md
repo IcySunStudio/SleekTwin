@@ -115,7 +115,9 @@ One scan answers both questions, and switching from one to the other does not sc
 | | `Safe to delete`, `640 files safe` | There is a copy in Reference, compared in full |
 | | `Keep one` | All the copies are in Cleanup. Nothing says yet which one to keep |
 | | `Last copy, kept` | No other copy would remain |
-| | `To Recycle Bin` | Selected for deletion |
+| | `To Recycle Bin`, `640 to Recycle Bin` | Ticked |
+| | `Kept` | Not ticked, in a block where you chose what goes |
+| | `Never deleted` | In a system folder that you added yourself |
 
 ## How files are compared
 
@@ -126,8 +128,7 @@ Names and dates never prove that two files are identical. Only the content does.
 3. Files that still look identical are read in full (BLAKE3).
 
 - Results appear after step 2, when missing files are already certain. Full reading continues in the
-  background and turns `Checking…` into `Safe to delete`, starting with the ticked items. It can be
-  paused.
+  background and turns `Checking…` into `Safe to delete`. It can be paused.
 - The files that have no copy on the other side are compared last, with those of their own side. Only
   Duplicates needs them, so the answers of Missing files do not wait.
 - There is no choice between a quick and a full check.
@@ -194,25 +195,71 @@ nothing, but frees no space. Known limit: Duplicates counts it as space to free.
 
 ## Deletion
 
-Deletion is written last and tested the most.
+Files go to the Recycle Bin, called `Trash` on Linux. SleekTwin never deletes anything for good.
 
-- Nothing is deleted before it has been read in full.
-- Just before deleting, SleekTwin checks that both files are still there with the same size and date.
-  If the result comes from the cache, both are read again.
-- The last copy of a file can never be deleted from Duplicates.
+### What can be ticked
+
+- A ticked checkbox always means "to the Recycle Bin".
+- Only what is `Safe to delete` can be ticked. A folder with missing files can be ticked too: its safe files go,
+  and the rest stays.
+- A checkbox has three states: nothing, a part (a dash), or everything that can go. One click ticks everything
+  that can go, the next one unticks it all. It is the same for a file, a folder, a block, and the whole list.
+- The checkbox above the list, and the button `Select the 3,057 safe files`, tick all that the filters let
+  through, even in closed folders. The checkbox of a folder is for the whole folder.
+- The bottom of the window always says how many files are ticked, and how many of them a filter hides.
+- Each mode has its own ticks: the reasons to delete are not the same.
+- A new scan starts without any tick. After `Pause` and `Resume`, the ticks stay on the files that are still
+  safe.
+- Nothing can be deleted during a scan, only once it is paused or finished.
+
+In Duplicates, one copy of everything always stays:
+
+- When there is one in Reference, it is this one, and all those of Cleanup can go.
+- When there is none, the first line of the block stays, unless you choose another one. The last copy cannot be
+  ticked.
+- In the same folder, the shortest name stays: `a.jpg` rather than `a (1).jpg`.
+- Copies that only look identical cannot be ticked before they are read in full.
+
+### Before moving anything
+
+- The confirmation says how many files go, from which folders, and what stays there: missing files, ignored
+  files, and those that could not be checked. It also counts the hidden files, and the system leftovers that go
+  with their folder.
+- Just before each file goes, SleekTwin looks at it again, and at its copy: both must be there, with the size
+  and the date they had during the scan. The copy must be another file, and must not be about to go too. If one
+  of these is not true, the file stays, and the window says why.
+- On memory cards and USB sticks, the dates are not reliable enough: the file and its copy are read again in
+  full. On other drives, the disk keeps its own date of the last change, so a result from the cache is as good
+  as a new one, and nothing is read again.
+
+### What goes, and what stays
+
+- A folder where nothing would stay goes in one piece, so that it can be restored in one piece.
+- When only a part of a folder goes, its subfolders that become empty are removed.
+- A chosen folder that becomes empty goes too, and leaves the list. The confirmation has a checkbox to keep it,
+  for example when it still receives files.
 - System leftovers go with their folder. Files you ignore stay where they are.
-- System and program folders are never deleted, even when they are checked.
-- Files go to the Recycle Bin.
-- Some drives have no Recycle Bin, such as most network drives and USB sticks. The confirmation says so
-  before anything happens, and shows where the files will be moved instead: a `To delete` folder next
-  to the Cleanup folder, on the same drive. It also says that space is only freed once that folder is
-  deleted by hand. Nothing is ever deleted permanently by SleekTwin.
-- The same applies to a file that the Recycle Bin refuses, for example because it is too large.
-- The confirmation says how many hidden files are included.
-- `Delete only copy…` is the one way to delete a missing file. It has its own confirmation and always
-  uses the Recycle Bin.
-- If Cleanup is inside a synced folder, a warning says that deleting there also deletes online. This
-  relies on what Windows reports, so some services and Linux are not covered.
+- Nothing goes from Reference, even when it is inside Cleanup.
+- Nothing goes from system and program folders, even when you add one of them yourself.
+- After `Stop`, what was already moved stays in the Recycle Bin.
+- The results follow without a new scan. A file that stayed because it, or its copy, has changed becomes
+  `Can't tell`: its answer is not certain any more.
+
+### Drives without a Recycle Bin
+
+Most network drives and USB sticks have none. For now, their files stay where they are, and the confirmation says
+so.
+
+### Agreed for later
+
+- On these drives, the files are moved to a folder `To delete (SleekTwin)`, on the same drive. The space is only
+  freed once it is deleted by hand, so a reminder stays on the left. The next scans do not count what is in it.
+- A trash icon next to each copy in the details, and `Move to Recycle Bin` in the right-click menu. One file goes
+  at once, with `Undo`. A folder asks first.
+- `Delete anyway…` in the right-click menu, for missing files, with its own confirmation.
+- `Select automatically…` in Duplicates, to choose which copy stays everywhere at once.
+- If Cleanup is inside a synced folder, a warning says that deleting there also deletes online. This relies on
+  what Windows reports, so some services and Linux are not covered.
 
 ## Ignored folders and files
 
@@ -261,7 +308,8 @@ next one is shown, and `Undo` brings it back.
   `ProgramData` and your `AppData`, wherever they are. On Linux, `/usr`, `/etc`, `/var` and the others. The
   window lists them all.
 - `System Volume Information` on Windows, and `lost+found` on Linux, are ignored on every drive. Only the
-  system can read them, so without this a USB stick could never be safe to delete.
+  system can read them, so without this a USB stick could never be safe to delete. The same goes for the
+  Recycle Bin of each drive, `$RECYCLE.BIN` or `.Trash-1000`: what is in it is already deleted.
 - They are not even listed, which makes the scan of a whole drive much faster. This is why the app says how
   many folders were skipped, and not how many files.
 
@@ -325,9 +373,9 @@ next one is shown, and `Undo` brings it back.
 - A file changed less than three seconds before it is read is not kept, because another change could have
   the same date.
 - Known limit: memory cards and USB sticks (FAT and exFAT) only have the date that programs can put back.
-  An edit that keeps the same size and the same date is not seen there. This is one more reason to read
-  files again before deleting them.
-- SleekTwin writes nothing in the folders it scans, except when you copy or move files there.
+  An edit that keeps the same size and the same date is not seen there. This is why their files are read
+  again before a deletion.
+- SleekTwin writes nothing in the folders it scans, except when you copy files there.
 
 ## Interface
 
