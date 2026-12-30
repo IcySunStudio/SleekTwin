@@ -221,6 +221,18 @@ In Duplicates, one copy of everything always stays:
 - In the same folder, the shortest name stays: `a.jpg` rather than `a (1).jpg`.
 - Copies that only look identical cannot be ticked before they are read in full.
 
+`Select automatically…` ticks many copies at once:
+
+- The copy in Reference always stays, and those of Cleanup are ticked. When there is none in Reference, the menu
+  asks which copy to keep: all of them, the one in a given folder of Cleanup, the oldest one, or the one with the
+  shortest path.
+- The oldest one is the one with the oldest date of modification.
+- For the shortest path, the folder counts first, then the name. So for files that are together, the copies of
+  the same folder stay, as much as possible.
+- When several copies are equal, or when there is none in the chosen folder, the one with the shortest path stays.
+- It is for all that the filters let through, even in closed blocks. The rest keeps its ticks.
+- It only ticks. Nothing moves before the usual confirmation.
+
 ### Before moving anything
 
 - The confirmation says how many files go, from which folders, and what stays there: missing files, ignored
@@ -294,7 +306,6 @@ so.
 - On these drives, the files are moved to a folder `To delete (SleekTwin)`, on the same drive. The space is
   only freed once it is deleted by hand, so a reminder stays on the left. The next scans do not count what is
   in it.
-- `Select automatically…` in Duplicates, to choose which copy stays everywhere at once.
 - If Cleanup is inside a synced folder, a warning says that deleting there also deletes online. This relies on
   what Windows reports, so some services and Linux are not covered.
 
