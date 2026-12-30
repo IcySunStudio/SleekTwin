@@ -172,7 +172,18 @@ pub struct Icons;
 // These are not used by the components.
 gpui_kit::assets::icon_assets!(
     MoreIcons,
-    [Archive, Film, Image, Lock, Music, Pause, Play, Trash]
+    [
+        Archive,
+        Film,
+        FolderInput,
+        FolderSearch,
+        Image,
+        Lock,
+        Music,
+        Pause,
+        Play,
+        Trash
+    ]
 );
 
 pub const FOLDER: &str = "app/folder.svg";
@@ -194,5 +205,49 @@ impl AssetSource for Icons {
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
         gpui_kit::assets::Assets.list(path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AssetSource, Icons};
+
+    /// An icon that is not in the app leaves an empty place, without any error.
+    #[test]
+    fn every_icon_is_in_the_app() {
+        let mut folders = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        let mut missing = std::collections::BTreeSet::new();
+        let mut count = 0;
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    folders.push(path);
+                    continue;
+                }
+                let code = std::fs::read_to_string(&path).unwrap_or_default();
+                for start in ["IconName", "IconPath"].map(|name| format!("{name}::")) {
+                    for after in code.split(&start).skip(1) {
+                        let end = after.find(|c: char| !c.is_alphanumeric());
+                        let name = &after[..end.unwrap_or(after.len())];
+                        // `FolderOpen` is in `folder-open.svg`, and `Undo2` in `undo-2.svg`.
+                        let mut file = String::new();
+                        for c in name.chars() {
+                            if !file.is_empty() && !c.is_lowercase() {
+                                file.push('-');
+                            }
+                            file.extend(c.to_lowercase());
+                        }
+                        count += 1;
+                        let is_there = Icons.load(&format!("icons/{file}.svg"));
+                        if !matches!(is_there, Ok(Some(_))) {
+                            missing.insert(name.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        assert!(count > 20, "{count}");
+        assert!(missing.is_empty(), "{missing:?}");
     }
 }
