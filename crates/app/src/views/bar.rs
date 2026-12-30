@@ -107,7 +107,7 @@ impl MainWindow {
                 .when(!self.can_delete(), |this| this.tooltip("After the scan"))
                 .on_click(cx.listener(|this, _, _, cx| this.tick_shown(cx)))
         });
-        let automatic = (self.mode == Mode::Duplicates).then(|| self.choose_button(cx));
+        let automatic = (self.mode == Mode::Duplicates).then(|| self.pick_button(cx));
         let export = (is_wide || ticks.files == 0).then(|| {
             button("export", "Export CSV")
                 .outline()

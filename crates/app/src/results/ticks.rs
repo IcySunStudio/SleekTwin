@@ -45,20 +45,21 @@ impl Ticked {
     }
 }
 
-/// Which copy stays when there is none in Reference.
+/// What a line of the menu selects. The first ones add to what is ticked. The last two decide for all the copies of
+/// each file.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Keep {
-    /// Nothing goes.
-    All,
-    /// The one in this Cleanup folder.
+pub enum Pick {
+    /// The copies of what is in Reference.
+    InReference,
+    /// Those in this Cleanup folder.
     In(PathBuf),
-    Oldest,
-    ShortestPath,
+    AllButOldest,
+    AllButShortestPath,
 }
 
-/// What there is to choose among the files that the filters show.
+/// What there is to select among the files that the filters show.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ToChoose {
+pub struct ToPick {
     /// Each content counts once.
     pub files: usize,
     /// Some have a copy in Reference, and some in Cleanup only.
@@ -66,8 +67,16 @@ pub struct ToChoose {
     pub has_only_cleanup: bool,
     /// Some are not read in full yet.
     pub is_waiting: bool,
-    /// The chosen folders of Cleanup that have copies of those that are not in Reference.
-    pub folders: Vec<PathBuf>,
+    /// How many copies each line would add.
+    pub lines: Vec<(Pick, usize)>,
+}
+
+/// The copies of one file that can be ticked, if another one stays.
+struct Copies {
+    files: Vec<usize>,
+    in_reference: bool,
+    /// All of them can go: there is one in Reference, or in a folder where nothing goes.
+    all_can_go: bool,
 }
 
 #[derive(Default)]
@@ -519,98 +528,141 @@ impl Results {
         !self.report.cleanup.iter().any(is_inside)
     }
 
-    pub fn to_choose(&self, view: &duplicates::View, name: &str) -> ToChoose {
+    pub fn to_pick(&self, view: &duplicates::View, name: &str) -> ToPick {
         let sets = self.duplicates.shown_sets(view, name);
-        let mut found = ToChoose {
+        let mut found = ToPick {
             files: sets.len(),
-            ..ToChoose::default()
+            ..ToPick::default()
         };
-        let mut folders = vec![false; self.report.cleanup.len()];
-        let may_be_in_reference = !self.report.reference.is_empty();
+        let chosen = self.report.cleanup.iter().cloned().map(Pick::In);
+        let mut lines: Vec<(Pick, usize)> = [Pick::InReference]
+            .into_iter()
+            .chain(chosen)
+            .chain([Pick::AllButOldest, Pick::AllButShortestPath])
+            .map(|pick| (pick, 0))
+            .collect();
+        let roots = self.roots_of_folders();
+        let mut has_copies: HashSet<usize> = HashSet::new();
+        let goes = self.goes(Mode::Duplicates);
+        let mut wanted = Vec::new();
         for set in sets {
-            // Nothing more to find out.
-            if found.has_reference == may_be_in_reference && folders.iter().all(|has| *has) {
-                break;
+            let Some(copies) = self.copies_to_pick(set) else {
+                found.is_waiting |= !self.duplicates.set(set).is_sure;
+                continue;
+            };
+            match copies.in_reference {
+                true => found.has_reference = true,
+                false => found.has_only_cleanup = true,
             }
-            if !self.duplicates.set(set).is_sure {
-                found.is_waiting = true;
-            } else if self.most(set) == 0 {
-                // Only in Reference, or in folders where nothing goes.
-            } else if self.duplicates.has_reference(set) {
-                found.has_reference = true;
-            } else {
-                found.has_only_cleanup = true;
-                for file in self.that_can_go(set) {
-                    let path = &self.report.files[file].path;
-                    let around = self.report.cleanup.iter();
-                    let around = around
-                        .zip(&mut folders)
-                        .filter(|(f, _)| path.starts_with(f));
-                    around.for_each(|(_, has_some)| *has_some = true);
-                }
+            has_copies.extend(copies.files.iter().map(|&file| roots[self.holders[file]]));
+            for (pick, count) in &mut lines {
+                self.pick_among(pick, &copies, &roots, &mut wanted);
+                *count += wanted.iter().filter(|file| !goes.contains(file)).count();
             }
         }
-        let cleanup = self.report.cleanup.iter().zip(folders);
-        found.folders = cleanup
-            .filter(|(_, has)| *has)
-            .map(|(f, _)| f.clone())
-            .collect();
+        let has_copies = |folder: &PathBuf| {
+            let mut roots = has_copies.iter();
+            roots.any(|&root| self.folders[root].path == *folder)
+        };
+        let folders = lines.iter();
+        let folders = folders.filter(|(pick, _)| matches!(pick, Pick::In(f) if has_copies(f)));
+        // With only one folder, all the copies are there.
+        let is_alone = folders.count() < 2;
+        lines.retain(|(pick, _)| match pick {
+            Pick::InReference => found.has_reference,
+            Pick::In(folder) => !is_alone && has_copies(folder),
+            Pick::AllButOldest | Pick::AllButShortestPath => found.has_only_cleanup,
+        });
+        found.lines = lines;
         found
     }
 
-    /// The copies of a set that can go, if another one stays.
-    fn that_can_go(&self, set: usize) -> Vec<usize> {
-        let ours = self.duplicates.files_behind(Item::Set(set), self.ground());
-        let ours = ours.into_iter().flat_map(|(_, files)| files);
-        ours.filter(|&file| self.can_go(Mode::Duplicates, file))
-            .collect()
+    /// For each folder, the chosen one around it.
+    fn roots_of_folders(&self) -> Vec<usize> {
+        let mut roots = Vec::with_capacity(self.folders.len());
+        for (i, folder) in self.folders.iter().enumerate() {
+            // Each folder comes after the one around it.
+            roots.push(folder.parent.map_or(i, |parent| roots[parent]));
+        }
+        roots
     }
 
-    /// Ticks all the copies but one, for everything that the filters show. The rest keeps its ticks.
-    pub fn choose(&mut self, keep: &Keep, view: &duplicates::View, name: &str) {
+    /// Nothing when none can go, or not yet.
+    fn copies_to_pick(&self, set: usize) -> Option<Copies> {
+        let most = self.most(set);
+        if most == 0 {
+            return None;
+        }
+        let ours = self.duplicates.files_behind(Item::Set(set), self.ground());
+        let ours = ours.into_iter().flat_map(|(_, files)| files);
+        let files: Vec<usize> = ours
+            .filter(|&file| self.can_go(Mode::Duplicates, file))
+            .collect();
+        Some(Copies {
+            in_reference: self.duplicates.has_reference(set),
+            all_can_go: most == files.len(),
+            files,
+        })
+    }
+
+    /// Ticks what a line of the menu says, for everything that the filters show. The rest keeps its ticks.
+    pub fn pick(&mut self, pick: &Pick, view: &duplicates::View, name: &str) {
         let mut ticked = self.goes(Mode::Duplicates).clone();
+        let roots = self.roots_of_folders();
+        let mut wanted = Vec::new();
         for set in self.duplicates.shown_sets(view, name) {
-            let ours = self.that_can_go(set);
-            for file in &ours {
-                ticked.remove(file);
+            if let Some(copies) = self.copies_to_pick(set) {
+                self.pick_among(pick, &copies, &roots, &mut wanted);
+                for file in &copies.files {
+                    ticked.remove(file);
+                }
+                ticked.extend(&wanted);
             }
-            if self.most(set) == 0 {
-                continue;
-            }
-            let stays = match self.duplicates.has_reference(set) {
-                true => None,
-                false if *keep == Keep::All => continue,
-                false => self.copy_to_keep(keep, &ours),
-            };
-            ticked.extend(ours.into_iter().filter(|file| Some(*file) != stays));
         }
         self.ticks.edit(Mode::Duplicates).files = ticked;
     }
 
-    fn copy_to_keep(&self, keep: &Keep, copies: &[usize]) -> Option<usize> {
-        let path = |file: usize| &self.report.files[file].path;
-        // The folder first: for files that are together, the same folder is then kept.
-        let length = |file: usize| {
-            let path = path(file);
-            let count = |text: Option<&std::ffi::OsStr>| {
-                text.map_or(0, |text| text.to_string_lossy().chars().count())
-            };
-            (
-                count(path.parent().map(|p| p.as_os_str())),
-                count(path.file_name()),
-            )
-        };
-        let copies = copies.iter().copied();
-        match keep {
-            Keep::All => None,
-            // The shortest one when there are several, or none.
-            Keep::In(folder) => copies.min_by_key(|&f| (!path(f).starts_with(folder), length(f))),
-            Keep::Oldest => copies.min_by_key(|&f| {
-                let modified = self.report.files[f].modified;
-                (modified.is_none(), modified, length(f))
+    /// The copies of one file that are ticked after this. One always stays.
+    fn pick_among(&self, pick: &Pick, copies: &Copies, roots: &[usize], wanted: &mut Vec<usize>) {
+        let goes = self.goes(Mode::Duplicates);
+        let files = copies.files.iter().copied();
+        wanted.clear();
+        let stays = match pick {
+            Pick::InReference | Pick::In(_) => {
+                let is_meant = |file: usize| match pick {
+                    Pick::In(folder) => self.folders[roots[self.holders[file]]].path == *folder,
+                    _ => copies.in_reference,
+                };
+                wanted.extend(files.filter(|&file| goes.contains(&file) || is_meant(file)));
+                if copies.all_can_go || wanted.len() < copies.files.len() {
+                    return;
+                }
+                // What was already ticked does not change.
+                let new = wanted.iter().copied().filter(|file| !goes.contains(file));
+                new.min_by_key(|&file| self.length(file))
+            }
+            _ if copies.in_reference => None,
+            Pick::AllButOldest => files.min_by_key(|&file| {
+                let modified = self.report.files[file].modified;
+                (modified.is_none(), modified, self.length(file))
             }),
-            Keep::ShortestPath => copies.min_by_key(|&f| length(f)),
-        }
+            Pick::AllButShortestPath => files.min_by_key(|&file| self.length(file)),
+        };
+        wanted.clear();
+        let files = copies.files.iter().copied();
+        wanted.extend(files.filter(|&file| Some(file) != stays));
+    }
+
+    /// The folder first: for files that are together, the same folder then stays.
+    fn length(&self, file: usize) -> (usize, usize) {
+        let path = &self.report.files[file].path;
+        let count = |text: Option<&std::ffi::OsStr>| {
+            text.map_or(0, |text| text.to_string_lossy().chars().count())
+        };
+        (
+            count(path.parent().map(|path| path.as_os_str())),
+            count(path.file_name()),
+        )
     }
 
     pub fn untick_all(&mut self, mode: Mode) {

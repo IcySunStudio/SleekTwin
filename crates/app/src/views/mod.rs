@@ -1,12 +1,12 @@
 //! What the main window looks like.
 
 mod bar;
-mod choose;
 pub mod copy;
 pub mod delete;
 mod details;
 pub mod duplicates;
 mod folders;
+mod pick;
 mod picture;
 mod rows;
 mod rules;
