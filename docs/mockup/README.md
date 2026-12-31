@@ -33,6 +33,7 @@ when opened directly in a browser.
 | 24. Duplicates, copies in the same folder | `PickSame.dc.html` |
 | 25. The same drive as board 21, afterwards | `DeleteLeft.dc.html` |
 | 26. Deleting in a synced folder | `DeleteSynced.dc.html` |
+| 27. About, with the version | `About.dc.html` |
 
 `Main.dc.html` holds the whole interface, and the other boards show it in another state. As it is long, it
 is kept in three parts: `Main.layout.html` (layout), `Main.sample.js` (sample data and colors) and
