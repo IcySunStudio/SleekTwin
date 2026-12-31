@@ -193,6 +193,22 @@
       "h": 860,
       "title": "18. A file without a picture",
       "is_interactive": true
+    },
+    "DeleteLeft.dc.html": {
+      "x": 0,
+      "y": 11760,
+      "w": 1440,
+      "h": 860,
+      "title": "25. The same, afterwards: a reminder on the left",
+      "is_interactive": true
+    },
+    "DeleteSynced.dc.html": {
+      "x": 1520,
+      "y": 11760,
+      "w": 1440,
+      "h": 860,
+      "title": "26. Deleting in a synced folder",
+      "is_interactive": true
     }
   },
   "createdOnFiles": {
@@ -228,7 +244,9 @@
     "DeleteStick.dc.html",
     "DeleteAnyway.dc.html",
     "PickAuto.dc.html",
-    "PickSame.dc.html"
+    "PickSame.dc.html",
+    "DeleteLeft.dc.html",
+    "DeleteSynced.dc.html"
   ],
   "pages": [],
   "title": "SleekTwin mockup"
