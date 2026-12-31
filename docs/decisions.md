@@ -329,10 +329,22 @@ drive, that the user deletes later.
 - Scans never look in a folder with this name, on both sides. Nothing in it is deleted again.
 - On a drive where nothing can be written, the files stay where they are, and the confirmation says so.
 
-### Agreed for later
+### Synced folders
 
-- If Cleanup is inside a synced folder, a warning says that deleting there may also delete online. This relies on
-  what Windows reports, so some services and Linux are not covered.
+A service such as OneDrive keeps some folders online too. What is deleted there may also be deleted online.
+
+- It is only a warning, as it can be exactly what the user wants. It says `may`: the service could be paused, or keep
+  the file.
+- The confirmation has it in orange, with the name that the service gives to Windows: `Phone 2026-12 is in a OneDrive
+  folder`. When only some of the files that go are concerned, or when they are in several synced folders, it says how
+  many.
+- A single file that goes without a confirmation has it in the message that follows.
+- A synced folder inside a chosen one, such as a whole drive, is found too. On network drives and USB sticks, only the
+  chosen folders are looked at: asking about each of their folders would be slow.
+- Only Windows knows these folders, and only when the service has told it. Without the warning, it is not sure that
+  nothing happens online. On Linux, there is never a warning.
+- A file that is only online never goes, even with `Delete this file anyway?`: Windows would remove it without keeping
+  it in the Recycle Bin.
 
 ## Ignored folders and files
 
