@@ -8,6 +8,7 @@ use std::time::SystemTime;
 
 use walkdir::{DirEntry, WalkDir};
 
+use crate::own_trash::OWN_TRASH;
 use crate::{Error, Progress, Rule};
 
 #[derive(Debug)]
@@ -193,6 +194,7 @@ pub(crate) fn is_recycle_bin(path: &Path) -> bool {
     ) || name.starts_with(".trash-") // Linux, on other drives
         || name.starts_with(".trashed-") // Android, one per file
         || path.ends_with(".local/share/Trash")
+        || name == OWN_TRASH.to_ascii_lowercase()
 }
 
 /// With a name that starts with a dot, or hidden by Windows.
@@ -243,10 +245,19 @@ mod tests {
             ".Trash-1000",
             ".trashed-1700000000-IMG_1.jpg",
             "home/me/.local/share/Trash",
+            "Backup/SleekTwin Trash",
         ] {
             assert!(is_recycle_bin(Path::new(name)), "{name}");
         }
-        for name in ["Trash", "Recycle", "trashed.jpg", ".hidden", "share/Trash"] {
+        for name in [
+            "Trash",
+            "Recycle",
+            "trashed.jpg",
+            ".hidden",
+            "share/Trash",
+            "SleekTwin",
+            "Old SleekTwin Trash",
+        ] {
             assert!(!is_recycle_bin(Path::new(name)), "{name}");
         }
     }

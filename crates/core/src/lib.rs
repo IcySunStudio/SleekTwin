@@ -5,7 +5,7 @@
 //! doubt (unreadable file, link, file that changes during the check), the answer is "can't tell", never
 //! "safe to delete".
 //!
-//! Only [`copy`] writes, where the user wants, and it never replaces anything.
+//! Only [`copy`] and [`delete`] write. They never replace anything, and nothing is deleted for good.
 
 mod cache;
 mod compare;
@@ -15,6 +15,7 @@ mod folders;
 mod identity;
 mod ignore;
 mod list;
+mod own_trash;
 mod read;
 mod recycle;
 mod report;
@@ -30,6 +31,7 @@ pub use delete::{DeleteProgress, Deleted, Deletion, NotMoved, ToDelete, delete};
 pub use folders::{cache_folder, create_private, settings_folder};
 pub use ignore::Rule;
 pub use list::{ONLY_ONLINE, Problem, is_online_only};
+pub use own_trash::{Destination, Left, OWN_TRASH, destination, left_in};
 pub use recycle::{BIN, InBin, has_recycle_bin};
 pub use report::{
     Answer, Copies, Doubt, FileResult, NewCopy, Removed, Report, Status, Suspect, Totals, Twin,

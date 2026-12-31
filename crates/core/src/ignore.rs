@@ -6,6 +6,7 @@ use std::path::{MAIN_SEPARATOR, MAIN_SEPARATOR_STR, Path, PathBuf};
 use std::str::Chars;
 
 use crate::display_path;
+use crate::own_trash::OWN_TRASH;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rule {
@@ -215,10 +216,10 @@ impl Rule {
     }
 }
 
-/// At the root of a drive: the one that only the system can read, and the recycle bin.
-const DRIVE_FOLDERS: [&str; 2] = match cfg!(windows) {
-    true => ["System Volume Information", "$RECYCLE.BIN"],
-    false => ["lost+found", ".Trash-*"],
+/// The one that only the system can read, the recycle bin, and what takes its place on a drive that has none.
+const DRIVE_FOLDERS: [&str; 3] = match cfg!(windows) {
+    true => ["System Volume Information", "$RECYCLE.BIN", OWN_TRASH],
+    false => ["lost+found", ".Trash-*", OWN_TRASH],
 };
 
 /// They are not always in `C:`.
