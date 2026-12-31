@@ -5,6 +5,7 @@
 use std::fs;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::SystemTime;
 
 use sleektwin_core::{
@@ -22,6 +23,9 @@ use windows_sys::Win32::Storage::FileSystem::FILE_BASIC_INFO;
 fn wide(text: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
     text.as_ref().encode_wide().chain([0]).collect()
 }
+
+/// One at a time: Windows fails when two folders are declared at once for the first time.
+static TURN: Mutex<()> = Mutex::new(());
 
 /// Until the end of the test, Windows believes that this folder is synced.
 struct Cloud(PathBuf);
@@ -47,15 +51,25 @@ impl Cloud {
             },
             ..CF_SYNC_POLICIES::default()
         };
-        // SAFETY: all the texts end with a zero, and everything lives until the end of the call.
-        let result = unsafe {
-            CfRegisterSyncRoot(
-                path.as_ptr(),
-                &registration,
-                &policies,
-                CF_REGISTER_FLAG_NONE,
-            )
-        };
+        let _turn = TURN.lock();
+        let mut result = -1;
+        for attempt in 1..=5 {
+            // SAFETY: all the texts end with a zero, and everything lives until the end of the call.
+            result = unsafe {
+                CfRegisterSyncRoot(
+                    path.as_ptr(),
+                    &registration,
+                    &policies,
+                    CF_REGISTER_FLAG_NONE,
+                )
+            };
+            let text = format!("TIMING attempt {attempt}: {result:#x}\n");
+            std::io::Write::write_all(&mut std::io::stderr(), text.as_bytes()).unwrap();
+            if result >= 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
         assert!(result >= 0, "{result:#x}");
         Cloud(folder.to_path_buf())
     }
