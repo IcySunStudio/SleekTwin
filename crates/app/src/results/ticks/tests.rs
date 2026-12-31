@@ -6,6 +6,7 @@ use sleektwin_core::{Doubt, FileResult, Report};
 use super::super::tests::{Disk, run};
 use super::super::{Filter, place};
 use super::*;
+use crate::duplicates::Kind;
 use crate::session::{Session, Side};
 
 const FILES: [(&str, &str); 12] = [
@@ -437,6 +438,7 @@ impl Random {
 /// nothing, and the results after a deletion are those of a new scan.
 #[test]
 fn any_clicks_then_a_deletion() {
+    let mut chosen = 0;
     let mut deleted = 0;
     for seed in 0..60 {
         let mut random = Random(seed);
@@ -466,6 +468,10 @@ fn any_clicks_then_a_deletion() {
             let (item, is_inside) = rows[random.below(rows.len())];
             results.toggle(item, is_inside);
             check_rules(&results, seed);
+            if mode == Mode::Duplicates && random.below(3) == 0 {
+                chosen += pick_and_check(&mut results, &disk, &mut random);
+                check_rules(&results, seed);
+            }
         }
         for (item, is_inside) in clickable(&results, mode, &mut random) {
             let before = results.goes(mode).clone();
@@ -535,6 +541,202 @@ fn any_clicks_then_a_deletion() {
         assert_eq!(twins(&after), twins(&again), "{seed}");
     }
     assert!(deleted > 100, "{deleted}");
+    assert!(chosen > 50, "{chosen}");
+}
+
+/// One copy of each file stays, what the filters hide does not change, and the menu has said how many copies it
+/// would add. Returns this number.
+fn pick_and_check(results: &mut Results, disk: &Disk, random: &mut Random) -> usize {
+    let view = duplicates::View {
+        kind: [None, Some(Kind::Both), Some(Kind::Cleanup)][random.below(3)],
+        ..duplicates::View::default()
+    };
+    let name = ["", "07", "a"][random.below(3)];
+    let lines = results.to_pick(&view, name).lines;
+    if lines.is_empty() {
+        return 0;
+    }
+    let (pick, count) = lines[random.below(lines.len())].clone();
+    let before = results.goes(Mode::Duplicates).clone();
+    results.pick(&pick, &view, name);
+    let after = results.goes(Mode::Duplicates);
+    assert_eq!(after.difference(&before).count(), count, "{pick:?}");
+
+    let shown = results.duplicates.shown_sets(&view, name);
+    let set = |file: &usize| results.duplicates.set_of(*file).unwrap();
+    let others = |files: &HashSet<usize>| -> HashSet<usize> {
+        let files = files.iter().filter(|file| !shown.contains(&set(file)));
+        files.copied().collect()
+    };
+    assert_eq!(others(&before), others(after));
+    for &shown in &shown {
+        let count = after.iter().filter(|file| set(file) == shown).count();
+        let has_reference = results.duplicates.has_reference(shown);
+        match &pick {
+            Pick::InReference if !has_reference => {}
+            Pick::In(folder) => {
+                // All those of the folder, but the last copy.
+                let left = results.copies_to_pick(shown).into_iter();
+                let left = left.flat_map(|copies| copies.files).filter(|file| {
+                    results.report.files[*file].path.starts_with(folder) && !after.contains(file)
+                });
+                let left = left.count();
+                assert!(
+                    left == 0 || left == 1 && count == results.most(shown),
+                    "{pick:?}"
+                );
+            }
+            _ => assert_eq!(count, results.most(shown), "{pick:?}"),
+        }
+    }
+    if matches!(pick, Pick::InReference | Pick::In(_)) {
+        assert!(before.is_subset(after), "{pick:?}");
+    }
+    // The same line again changes nothing.
+    let again = results.to_pick(&view, name).lines;
+    let again = again.iter().find(|(other, _)| *other == pick);
+    assert_eq!(again.unwrap().1, 0, "{pick:?}");
+    assert!(disk.path("Photos").exists());
+    count
+}
+
+#[test]
+fn a_line_of_the_menu_selects_what_it_says() {
+    let disk = Disk::new(&[
+        ("Photos/sorted.jpg", "sorted"),
+        ("Backup/sorted.jpg", "sorted"),
+        ("Phone/sorted.jpg", "sorted"),
+        ("Backup/Camera/a.jpg", "in both"),
+        ("Phone/a.jpg", "in both"),
+        ("Backup/b.jpg", "twice there"),
+        ("Backup/Camera/b.jpg", "twice there"),
+        ("Phone/Old/b.jpg", "twice there"),
+        ("Phone/Camera/c.jpg", "not in Backup"),
+        ("Phone/Camera/c (1).jpg", "not in Backup"),
+        // Without any copy: there is no line for this folder.
+        ("Tablet/d.jpg", "only there"),
+    ]);
+    for (path, days) in [
+        ("Backup/Camera/a.jpg", 20_000),
+        ("Phone/a.jpg", 20_100),
+        ("Backup/b.jpg", 20_300),
+        ("Backup/Camera/b.jpg", 20_200),
+        ("Phone/Old/b.jpg", 20_200),
+        ("Phone/Camera/c.jpg", 20_300),
+        ("Phone/Camera/c (1).jpg", 20_100),
+    ] {
+        let file = fs::File::options().write(true).open(disk.path(path));
+        let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(days * 86_400);
+        file.unwrap().set_modified(time).unwrap();
+    }
+    let session = disk.session(&["Backup", "Phone", "Tablet"], &["Photos"]);
+    let mut results = run(&session);
+    let all = duplicates::View::default();
+    let backup = Pick::In(disk.path("Backup"));
+    let phone = Pick::In(disk.path("Phone"));
+    let names = |results: &Results| {
+        let mut names = results.names(&session, Mode::Duplicates);
+        names.sort_unstable();
+        names
+    };
+    for (pick, goes) in [
+        (
+            &Pick::InReference,
+            vec!["Backup/sorted.jpg", "Phone/sorted.jpg"],
+        ),
+        (
+            &backup,
+            vec![
+                "Backup/Camera/a.jpg",
+                "Backup/Camera/b.jpg",
+                "Backup/b.jpg",
+                "Backup/sorted.jpg",
+            ],
+        ),
+        (
+            &phone,
+            // There is no copy of `c.jpg` elsewhere: one stays.
+            vec![
+                "Phone/Camera/c (1).jpg",
+                "Phone/Old/b.jpg",
+                "Phone/a.jpg",
+                "Phone/sorted.jpg",
+            ],
+        ),
+        (
+            &Pick::AllButOldest,
+            // Two copies of `b.jpg` have the same date: the shortest path stays.
+            vec![
+                "Backup/Camera/b.jpg",
+                "Backup/b.jpg",
+                "Backup/sorted.jpg",
+                "Phone/Camera/c.jpg",
+                "Phone/a.jpg",
+                "Phone/sorted.jpg",
+            ],
+        ),
+        (
+            &Pick::AllButShortestPath,
+            vec![
+                "Backup/Camera/a.jpg",
+                "Backup/Camera/b.jpg",
+                "Backup/sorted.jpg",
+                "Phone/Camera/c (1).jpg",
+                "Phone/Old/b.jpg",
+                "Phone/sorted.jpg",
+            ],
+        ),
+    ] {
+        results.untick_all(Mode::Duplicates);
+        results.pick(pick, &all, "");
+        assert_eq!(names(&results), goes, "{pick:?}");
+    }
+
+    // One folder, then the other: they add up, and the last copies stay.
+    results.untick_all(Mode::Duplicates);
+    results.pick(&backup, &all, "");
+    let counts: Vec<usize> = results
+        .to_pick(&all, "")
+        .lines
+        .iter()
+        .map(|l| l.1)
+        .collect();
+    // The last two lines would change what is ticked: they decide for all the copies.
+    assert_eq!(counts, [1, 0, 2, 3, 3]);
+    results.pick(&phone, &all, "");
+    assert_eq!(
+        names(&results),
+        [
+            "Backup/Camera/a.jpg",
+            "Backup/Camera/b.jpg",
+            "Backup/b.jpg",
+            "Backup/sorted.jpg",
+            "Phone/Camera/c (1).jpg",
+            "Phone/sorted.jpg",
+        ]
+    );
+
+    // Only what the filters show.
+    results.untick_all(Mode::Duplicates);
+    results.pick(&Pick::AllButShortestPath, &all, "a.jpg");
+    assert_eq!(names(&results), ["Backup/Camera/a.jpg"]);
+    let both = duplicates::View {
+        kind: Some(Kind::Both),
+        ..all.clone()
+    };
+    results.pick(&phone, &both, "");
+    assert_eq!(names(&results), ["Backup/Camera/a.jpg", "Phone/sorted.jpg"]);
+
+    let there = |view: &duplicates::View, name: &str| results.to_pick(view, name);
+    let picks = |there: ToPick| -> Vec<Pick> { there.lines.into_iter().map(|l| l.0).collect() };
+    let found = there(&all, "");
+    assert_eq!((found.files, found.is_waiting), (4, false));
+    assert!(found.has_reference && found.has_only_cleanup);
+    assert_eq!(picks(found).len(), 5);
+    assert_eq!(picks(there(&both, "")), [Pick::InReference, backup, phone]);
+    // All its copies are in the same folder.
+    let last = [Pick::AllButOldest, Pick::AllButShortestPath];
+    assert_eq!(picks(there(&all, "c.jpg")), last);
 }
 
 /// The rows that have a checkbox. In Duplicates, the blocks are opened or not.

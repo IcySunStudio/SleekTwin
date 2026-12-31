@@ -221,6 +221,25 @@ In Duplicates, one copy of everything always stays:
 - In the same folder, the shortest name stays: `a.jpg` rather than `a (1).jpg`.
 - Copies that only look identical cannot be ticked before they are read in full.
 
+`Select automatically…` ticks many copies at once. Each line of its menu says what it ticks, not what it keeps,
+because the checkboxes are about what goes:
+
+- `Of what Reference already has`: all the copies of the files that are in Reference.
+- `In Phone 2026-08`: the copies in this folder. There is one line for each folder of Cleanup that has some.
+- `All but the oldest`, by date of modification, and `All but the shortest path`. For the shortest path, the folder
+  counts first, then the name, so that files that are together stay together as much as possible.
+
+How it works:
+
+- One copy always stays. When Reference has one, it is that one.
+- When all the copies of a file are in the folder of a line, or when the others are already ticked, the one with the
+  shortest path is not ticked.
+- The lines add up: a click on one folder, then on another one, ticks both. The two `All but` lines decide for all
+  the copies of each file, so they can also untick some.
+- Each line has the number of copies that it would add. When there is none, it is greyed out.
+- It is for all that the filters let through, even in closed blocks. The rest keeps its ticks.
+- It only ticks. Nothing moves before the usual confirmation.
+
 ### Before moving anything
 
 - The confirmation says how many files go, from which folders, and what stays there: missing files, ignored
@@ -294,7 +313,6 @@ so.
 - On these drives, the files are moved to a folder `To delete (SleekTwin)`, on the same drive. The space is
   only freed once it is deleted by hand, so a reminder stays on the left. The next scans do not count what is
   in it.
-- `Select automatically…` in Duplicates, to choose which copy stays everywhere at once.
 - If Cleanup is inside a synced folder, a warning says that deleting there also deletes online. This relies on
   what Windows reports, so some services and Linux are not covered.
 

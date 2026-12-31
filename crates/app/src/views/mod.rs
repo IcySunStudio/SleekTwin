@@ -6,6 +6,7 @@ pub mod delete;
 mod details;
 pub mod duplicates;
 mod folders;
+mod pick;
 mod picture;
 mod rows;
 mod rules;

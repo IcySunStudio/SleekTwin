@@ -4,6 +4,7 @@ use gpui_kit::SharedString;
 
 use super::*;
 use crate::delete::{Deleting, Done, Step};
+use crate::duplicates::Kind;
 use crate::results::{Tick, Ticked};
 
 impl App<'_> {
@@ -42,7 +43,11 @@ impl App<'_> {
 
     pub fn delete_done<R>(&mut self, read: impl FnOnce(&Done) -> R) -> R {
         self.deleting(|deleting| match &deleting.step {
-            Step::Done(done) => read(done),
+            Step::Done(done) => {
+                // Only shown when the test fails.
+                println!("not moved: {:?}", done.failed);
+                read(done)
+            }
             _ => panic!("the deletion is not finished"),
         })
     }
@@ -563,4 +568,74 @@ fn everything_fits_in_a_small_window(cx: &mut TestAppContext) {
     }
     app.click("untick-all");
     assert!(app.shows("export"));
+}
+
+#[gpui_kit::test]
+fn copies_can_be_selected_all_at_once(cx: &mut TestAppContext) {
+    let mut app = App::open(cx);
+    for folder in ["Phone/Old", "Phone/New", "Tablet"] {
+        app.add_file(&format!("{folder}/1.jpg"), "the same");
+        app.add_file(&format!("{folder}/2.jpg"), "the same too");
+    }
+    app.drop_on("cleanup", &["Phone", "Tablet"]);
+    app.drop_on("reference", &["Photos"]);
+    app.click("scan");
+    assert!(!app.shows("pick"));
+    app.click("mode-duplicates");
+    app.click("pick");
+    assert!(app.shows("popup-menu"));
+    app.press("escape");
+    let lines = |app: &mut App| -> Vec<(String, usize)> {
+        let choices = app.read(|w| w.choices().unwrap());
+        let lines = choices.lines.into_iter();
+        lines.map(|line| (line.label, line.count)).collect()
+    };
+    let expect = |lines: [(&str, usize); 5]| lines.map(|(label, n)| (label.to_string(), n));
+    let pick = |app: &mut App, line: usize| {
+        let window = app.window.clone();
+        window.update(app.cx, |window, cx| {
+            let pick = window.choices().unwrap().lines.remove(line).pick;
+            window.pick_copies(&pick, cx);
+        });
+        app.cx.run_until_parked();
+        app.count()
+    };
+    // `c.jpg` and `d.jpg` are the same file, which is in Reference. The two others have three copies.
+    assert_eq!(
+        lines(&mut app),
+        expect([
+            ("Of what Reference already has", 2),
+            ("In Phone", 6),
+            ("In Tablet", 2),
+            ("All but the oldest", 6),
+            ("All but the shortest path", 6),
+        ])
+    );
+    assert_eq!(pick(&mut app, 0), 2);
+    assert_eq!(pick(&mut app, 2), 4);
+    assert_eq!(lines(&mut app)[1], ("In Phone".into(), 2));
+    app.click("untick-all");
+
+    let window = app.window.clone();
+    window.update(app.cx, |window, cx| {
+        window.change_duplicates(cx, |view| view.kind = Some(Kind::Both));
+    });
+    let choices = app.read(|w| w.choices().unwrap());
+    assert_eq!(choices.scope.unwrap(), "Only for the file of the filter.");
+    assert_eq!(pick(&mut app, 0), 2);
+    window.update(app.cx, |window, cx| {
+        window.change_duplicates(cx, |view| view.kind = None);
+    });
+    // What the filter was hiding is added.
+    assert_eq!(pick(&mut app, 1), 6);
+    app.click("delete-ticked");
+    app.click("start-delete");
+    assert_eq!(app.delete_done(|d| (d.moved, d.failed.len())), (6, 0));
+    app.click("close-delete");
+    assert!(app.exists("Tablet/1.jpg") && app.exists("Tablet/2.jpg"));
+    assert!(!app.exists("Phone/Old") && !app.exists("Phone/New"));
+    assert!(!app.exists("Phone/Camera/c.jpg") && app.exists("Phone/Camera/a.jpg"));
+    // Nothing exists twice any more.
+    app.click("pick");
+    assert!(!app.shows("popup-menu"));
 }

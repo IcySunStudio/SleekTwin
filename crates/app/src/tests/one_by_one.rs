@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::delete::{Lost, What};
-use crate::results::Tick;
+use crate::results::{Pick, Tick};
 use crate::window::Offer;
 
 impl App<'_> {
@@ -446,7 +446,22 @@ fn the_icon_waits_for_the_scan(cx: &mut TestAppContext) {
     app.go_to("Phone/Old/d.jpg");
     app.click("bin-Cleanup");
     assert!(app.exists("Phone/Old/d.jpg") && !app.shows("delete"));
+    let pick = |app: &mut App| {
+        let window = app.window.clone();
+        window.update(app.cx, |window, cx| {
+            window.pick_copies(&Pick::InReference, cx)
+        });
+        app.read(|w| w.results.as_ref().unwrap().goes(Mode::Duplicates).len())
+    };
+    assert_eq!(pick(&mut app), 0);
     app.click("pause");
+    // `c.jpg` and `d.jpg` are already known. Nothing is selected in what is not.
+    assert_eq!(pick(&mut app), 2);
+    let is_waiting = app.read(|w| {
+        let results = w.results.as_ref().unwrap();
+        results.to_pick(&Default::default(), "").is_waiting
+    });
+    assert!(is_waiting);
     app.go_to("Phone/Old/d.jpg");
     // The video is not read in full yet: nothing can be said of the whole folder.
     let phone = app.window.read_with(app.cx, |w, _| {
