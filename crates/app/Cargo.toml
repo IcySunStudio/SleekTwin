@@ -12,9 +12,11 @@ publish.workspace = true
 gpui-kit.workspace = true
 image.workspace = true
 jiff.workspace = true
+rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sleektwin-core.workspace = true
+ureq.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 md-5.workspace = true
