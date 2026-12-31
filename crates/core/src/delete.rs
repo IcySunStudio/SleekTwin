@@ -16,7 +16,7 @@ use crate::Rule;
 use crate::identity::{identify, is_same_place};
 use crate::list::{ONLY_ONLINE, is_online_only, is_recycle_bin};
 use crate::own_trash;
-use crate::recycle::{Bin, InBin};
+use crate::recycle::{BIN, Bin, InBin};
 
 /// How many files are moved at once. The system is much faster that way, but cannot be stopped in between.
 const TOGETHER: usize = 50;
@@ -337,6 +337,11 @@ impl<'a, T: FnMut(usize, Result<(), NotMoved>)> Work<'a, T> {
         }
         if file.path.ancestors().skip(1).any(is_recycle_bin) {
             return Err(NotMoved::Refused("it is already in a recycle bin".into()));
+        }
+        // Windows would remove it from this computer without the bin, and warn that it is for good.
+        if is_online_only(&metadata) {
+            let why = format!("it is only online, so the {BIN} cannot keep it");
+            return Err(NotMoved::Refused(why));
         }
         if file.size == 0 || file.is_anyway {
             return Ok(());

@@ -19,6 +19,7 @@ mod own_trash;
 mod read;
 mod recycle;
 mod report;
+mod synced;
 pub mod text;
 
 use std::fmt;
@@ -37,6 +38,7 @@ pub use report::{
     Answer, Copies, Doubt, FileResult, NewCopy, Removed, Report, Status, Suspect, Totals, Twin,
     Twins,
 };
+pub use synced::{Service, synced_by};
 
 pub struct Options {
     /// The folders you would like to empty.
