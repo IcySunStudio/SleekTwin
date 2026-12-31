@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, SystemTime};
 use gpui_kit::*;
 use sleektwin_core::{CopyProgress, Listed, NotCounted, ToCopy, copy, free_space};
 
+use crate::crash;
 use crate::results::{Item, Results};
 use crate::session::{How, Place, Session, Side, name};
 use crate::time_left::Speed;
@@ -342,7 +343,7 @@ impl MainWindow {
         let files: Vec<ToCopy> = copying.files.iter().map(|(_, file)| file.clone()).collect();
         let work = cx.background_spawn({
             let progress = progress.clone();
-            async move {
+            let run = move || {
                 let mut outcome = Outcome::new();
                 copy(&files, &progress, |i, result| {
                     // Some drives do not keep the date of the original.
@@ -354,12 +355,21 @@ impl MainWindow {
                     outcome.push((i, result));
                 });
                 outcome
-            }
+            };
+            async move { crash::during("a copy", run) }
         });
         let end = cx.spawn_in(window, async move |this, cx| {
             let outcome = work.await;
-            this.update_in(cx, |this, window, cx| this.end_copy(outcome, window, cx))
-                .ok();
+            this.update_in(cx, |this, window, cx| match outcome {
+                Ok(outcome) => this.end_copy(outcome, window, cx),
+                Err(report) => {
+                    this.copying = None;
+                    let text =
+                        "The copy stopped by itself. Scan again to see what is still missing.";
+                    this.say_stopped(*report, text, cx);
+                }
+            })
+            .ok();
         });
         let show = cx.spawn(async move |this, cx| {
             loop {

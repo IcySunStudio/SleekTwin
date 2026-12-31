@@ -19,6 +19,7 @@ PROPS = (
     '"startPick":{"editor":"boolean"},'
     '"startSame":{"editor":"boolean"},'
     '"startAbout":{"editor":"boolean"},'
+    '"startCrash":{"editor":"enum","options":["","next","report"],"default":""},'
     '"startFocus":{"editor":"text"},'
     '"$preview":{"width":1440,"height":860}}'
 )

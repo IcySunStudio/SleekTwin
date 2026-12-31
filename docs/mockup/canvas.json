@@ -217,6 +217,22 @@
       "h": 860,
       "title": "27. About, with the version",
       "is_interactive": true
+    },
+    "Crash.dc.html": {
+      "x": 1520,
+      "y": 12740,
+      "w": 1440,
+      "h": 860,
+      "title": "28. After a crash, at the next start",
+      "is_interactive": true
+    },
+    "CrashReport.dc.html": {
+      "x": 0,
+      "y": 13720,
+      "w": 1440,
+      "h": 860,
+      "title": "29. The report of a crash",
+      "is_interactive": true
     }
   },
   "createdOnFiles": {
@@ -255,7 +271,9 @@
     "PickSame.dc.html",
     "DeleteLeft.dc.html",
     "DeleteSynced.dc.html",
-    "About.dc.html"
+    "About.dc.html",
+    "Crash.dc.html",
+    "CrashReport.dc.html"
   ],
   "pages": [],
   "title": "SleekTwin mockup"

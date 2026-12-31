@@ -4,12 +4,14 @@
 mod about;
 mod colors;
 mod copy;
+mod crash;
 mod delete;
 mod duplicates;
 mod export;
 mod kind;
 mod panels;
 mod preview;
+mod report;
 mod results;
 mod rules;
 mod session;
@@ -37,10 +39,12 @@ fn test_folder() -> tempfile::TempDir {
 }
 
 fn main() {
+    crash::watch(sleektwin_core::cache_folder());
     gpui_kit::application()
         .with_assets(colors::Icons)
         .run(|cx| {
             gpui_kit::init(cx);
             window::open(cx);
         });
+    crash::end();
 }

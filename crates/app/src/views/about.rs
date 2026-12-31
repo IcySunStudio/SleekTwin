@@ -63,7 +63,9 @@ impl MainWindow {
                     .child(format!("Version {VERSION}"))
                     .child("Copyright © 2026 IcySun Studio"),
             );
-        let lines = [
+        let last = self.reported.last.as_ref();
+        let last = last.map(|report| (None, "Last problem", report.when(), "See the report"));
+        let pages = [
             (
                 Page::Versions,
                 "New versions",
@@ -83,14 +85,28 @@ impl MainWindow {
                 "Open the file",
             ),
         ];
+        let pages = pages.map(|(page, title, note, action)| {
+            let note = note.to_string();
+            (Some(page), title, note, action)
+        });
+        let mut lines = Vec::from(pages);
+        // After how to report a problem.
+        lines.splice(2..2, last);
         let lines = lines.into_iter().enumerate();
         let lines = lines.map(|(i, (page, title, note, action))| {
-            let open = button(("open-page", i), action)
+            let id: ElementId = match page {
+                Some(page) => ("open-page", page as usize).into(),
+                None => "open-last-report".into(),
+            };
+            let open = button(id, action)
                 .outline()
                 .h(px(32.))
                 // So that they all have the same width.
                 .w(px(118.))
-                .on_click(cx.listener(move |this, _, _, cx| this.open_page(page, cx)));
+                .on_click(cx.listener(move |this, _, window, cx| match page {
+                    Some(page) => this.open_page(page, cx),
+                    None => this.open_report(window, cx),
+                }));
             div()
                 .py(px(11.))
                 .flex()
