@@ -2,6 +2,7 @@
 
 mod about;
 mod copy;
+mod crash;
 mod delete;
 mod export;
 mod one_by_one;
@@ -580,7 +581,7 @@ fn slow_scan(app: &mut App) -> (Sender<Message>, Results, Vec<(usize, Status)>) 
         let minute = cx.background_executor().timer(Duration::from_secs(60));
         let work = cx.background_spawn(async move {
             minute.await;
-            end
+            Ok(end)
         });
         window.follow_scan(Arc::default(), news, work, cx);
     });

@@ -1,7 +1,6 @@
 //! The pictures of the files, read in the background.
 
 use std::fs;
-use std::panic::catch_unwind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,6 +10,7 @@ use image::metadata::Orientation;
 use image::{DynamicImage, Frame, ImageDecoder, ImageReader, ImageResult, RgbaImage};
 use sleektwin_core::is_online_only;
 
+use crate::crash::expected;
 use crate::thumbnail::thumbnail;
 use crate::window::MainWindow;
 
@@ -50,7 +50,7 @@ impl Picture {
             return None;
         }
         // A damaged file must not close the app.
-        let own = catch_unwind(|| decode(path)).ok().flatten();
+        let own = expected(|| decode(path)).flatten();
         let (picture, size) = match own {
             Some((picture, size)) => (picture, Some(size)),
             None => (thumbnail(shown)?, None),
@@ -196,7 +196,7 @@ impl Previews {
                 cx.background_executor().timer(PAUSE).await;
                 let picture = cx.background_spawn({
                     let path = path.clone();
-                    async move { Picture::read(&path, &shown) }
+                    async move { expected(|| Picture::read(&path, &shown)).flatten() }
                 });
                 let picture = picture.await;
                 this.update(cx, |this, cx| {

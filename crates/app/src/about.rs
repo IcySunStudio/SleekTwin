@@ -5,6 +5,7 @@ use std::{fs, io};
 use gpui_kit::*;
 use sleektwin_core::create_private;
 
+use crate::crash::PAGE;
 use crate::window::{MainWindow, Offer};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -23,6 +24,7 @@ pub enum Page {
 impl MainWindow {
     pub fn open_about(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.is_about = true;
+        self.reported.is_open = false;
         // The shortcuts of the window wait, even when the user was typing.
         self.focus.focus(window, cx);
         cx.notify();
@@ -36,7 +38,7 @@ impl MainWindow {
     pub fn open_page(&mut self, page: Page, cx: &mut Context<Self>) {
         match page {
             Page::Versions => cx.open_url(&format!("{PROJECT}/releases")),
-            Page::Problem => cx.open_url(&format!("{PROJECT}/issues/new")),
+            Page::Problem => cx.open_url(PAGE),
             Page::Licenses => {
                 if let Err(error) = self.open_licenses(cx) {
                     let text = format!("The licenses could not be opened: {error}");

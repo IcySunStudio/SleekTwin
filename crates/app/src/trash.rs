@@ -7,6 +7,7 @@ use gpui_kit::{AppContext, Context, Task};
 use serde::{Deserialize, Serialize};
 use sleektwin_core::{BIN, Destination, Left, OWN_TRASH, display_path, left_in};
 
+use crate::crash;
 use crate::session::Chosen;
 use crate::window::MainWindow;
 
@@ -168,12 +169,15 @@ impl MainWindow {
             return;
         }
         let places = self.trashes.places.clone();
-        let work = cx.background_spawn(async move {
+        let run = move || {
             let found = places.into_iter().map(|trash| (look(&trash), trash));
             found.collect::<Vec<_>>()
-        });
+        };
+        let work =
+            cx.background_spawn(async move { crash::during("a look at SleekTwin Trash", run) });
         self.trashes.counting = Some(cx.spawn(async move |this, cx| {
-            let found = work.await;
+            // Without an answer, it does not say anything about these files.
+            let found = work.await.unwrap_or_default();
             this.update(cx, |this, cx| this.end_count(found, cx)).ok();
         }));
     }

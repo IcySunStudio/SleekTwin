@@ -58,7 +58,7 @@
 <div style="flex:1"></div>
 <sc-if value="{{waiting}}"><div style="padding:10px 12px;border-radius:8px;background:var(--dropBg);color:var(--orInk);font-size:12px"><div style="font-size:13px;font-weight:600">{{waitSize}} not freed yet</div>Delete this folder yourself:
 <div style="{{row}};gap:8px;margin-top:8px;color:var(--ink)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="var(--or)" style="flex-shrink:0"><path d="{{folderIcon}}"/></svg><div style="{{body}}"><div style="{{cut}};font-size:13px;font-weight:600">{{dlTo}}</div><div style="{{cut}};color:var(--mut)">E:\Backup</div><div style="{{cut}};color:var(--mut)">{{waitText}}</div></div><button title="Show in folder" style="{{btn}};font-size:12px;padding:3px 9px;border-radius:6px">Show</button></div></div></sc-if>
-<button onClick="{{rescan}}" disabled="{{empty}}" style="{{btn}};font-weight:600;padding:10px 0;border-radius:8px;opacity:{{scanFade}};display:flex;justify-content:center;gap:8px"><sc-if value="{{scanIcon}}"><svg aria-hidden="true" width="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="{{scanIcon}}"/></svg></sc-if>{{scanLabel}}</button>
+<button onClick="{{rescan}}" disabled="{{noScan}}" style="{{btn}};font-weight:600;padding:10px 0;border-radius:8px;opacity:{{scanFade}};display:flex;justify-content:center;gap:8px"><sc-if value="{{scanIcon}}"><svg aria-hidden="true" width="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="{{scanIcon}}"/></svg></sc-if>{{scanLabel}}</button>
 <div style="{{hint}};text-align:center;height:18px">{{scanNote}}</div>
 </div>
 
@@ -78,8 +78,8 @@
 
 <sc-if value="{{empty}}"><div style="{{row}};flex:1;justify-content:center;border-top:1px solid var(--line)"><div style="{{col}};width:460px;padding-bottom:60px;gap:22px">
 <div style="font-size:22px;font-weight:600">Can I delete this folder?</div>
-<div style="display:flex;gap:14px"><span style="{{disc}};background:#B45309">1</span><div><div style="font-size:15px;font-weight:600;color:var(--orInk)">Cleanup</div><div style="color:var(--mut2)">Add the folders you would like to empty.</div></div></div>
-<div style="display:flex;gap:14px"><span style="{{disc}};background:#1D5FBF">2</span><div><div style="font-size:15px;font-weight:600;color:var(--blInk)">Reference</div><div style="color:var(--mut2)">Add the folders where these files should already be.</div></div></div>
+<div style="display:flex;gap:14px"><span style="{{disc}};background:#B45309">{{step1}}</span><div><div style="font-size:15px;font-weight:600;color:var(--orInk)">Cleanup</div><div style="color:var(--mut2)">Add the folders you would like to empty.</div></div></div>
+<div style="display:flex;gap:14px"><span style="{{disc}};background:#1D5FBF">{{step2}}</span><div><div style="font-size:15px;font-weight:600;color:var(--blInk)">Reference</div><div style="color:var(--mut2)">Add the folders where these files should already be.</div></div></div>
 <div style="display:flex;gap:14px"><span style="{{disc}};background:#4A5260">3</span><div><div style="font-size:15px;font-weight:600;color:var(--ink)">Scan</div><div style="color:var(--mut2)">Files are compared by content, whatever their names and folders.</div></div></div>
 <div style="color:var(--mut)">Nothing is changed or deleted until you confirm.</div>
 </div></div></sc-if>
@@ -269,6 +269,10 @@
 <div role="status" style="{{low}};{{row}};left:296px;bottom:76px;gap:14px;padding:9px 14px;border-radius:8px;background:var(--prim);color:var(--primInk)">{{toast}}<button onClick="{{undo}}" style="{{plain}};font-weight:600;color:inherit;text-decoration:underline;text-underline-offset:3px">{{toastAct}}</button></div>
 </sc-if>
 
+<sc-if value="{{crashSaid}}">
+<div role="status" style="{{low}};{{row}};left:296px;bottom:76px;gap:14px;padding:9px 8px 9px 14px;border-radius:8px;background:var(--prim);color:var(--primInk)">SleekTwin closed unexpectedly last time.<button onClick="{{openCrash}}" style="{{plain}};font-weight:600;color:inherit;text-decoration:underline;text-underline-offset:3px">See the report</button><button onClick="{{closeCrash}}" aria-label="Close" style="{{small}};color:inherit">×</button></div>
+</sc-if>
+
 <sc-if value="{{dropping}}">
 <div style="{{low}};{{row}};left:182px;top:440px;gap:8px;padding:7px 12px;border:1px solid var(--ctl);border-radius:8px;background:var(--pop);pointer-events:none">
 <svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="var(--mut)"><path d="{{folderIcon}}"/></svg><span style="font-weight:500">WhatsApp Images</span>
@@ -421,9 +425,20 @@
 <div>
 <div style="{{row}};gap:12px;padding:11px 0"><div style="{{body}}"><div style="font-weight:500">New versions</div><div style="{{hint}}">SleekTwin never connects to the internet, so it cannot tell you about them.</div></div><button style="{{btn}};flex-shrink:0;width:118px;padding:6px 0;border-radius:6px">Open the page</button></div>
 <div style="{{row}};gap:12px;padding:11px 0;border-top:1px solid var(--line)"><div style="{{body}}"><div style="font-weight:500">Report a problem</div><div style="{{hint}}">GitHub opens in your browser. Nothing is sent without you.</div></div><button style="{{btn}};flex-shrink:0;width:118px;padding:6px 0;border-radius:6px">Open the page</button></div>
+<sc-if value="{{crashKept}}"><div style="{{row}};gap:12px;padding:11px 0;border-top:1px solid var(--line)"><div style="{{body}}"><div style="font-weight:500">Last problem</div><div style="{{hint}}">{{crashWhen}}</div></div><button onClick="{{openCrash}}" style="{{btn}};flex-shrink:0;width:118px;padding:6px 0;border-radius:6px">See the report</button></div></sc-if>
 <div style="{{row}};gap:12px;padding:11px 0;border-top:1px solid var(--line)"><div style="{{body}}"><div style="font-weight:500">Licenses</div><div style="{{hint}}">SleekTwin is free software (GPL 3.0), made with the work of many others.</div></div><button style="{{btn}};flex-shrink:0;width:118px;padding:6px 0;border-radius:6px">Open the file</button></div>
 </div>
 <div style="display:flex;justify-content:flex-end"><button onClick="{{closeAbout}}" style="{{main}};padding:9px 20px">Close</button></div>
+</div>
+</div>
+</sc-if>
+<sc-if value="{{crashOpen}}">
+<div style="{{shade}}">
+<div role="dialog" aria-modal="true" aria-labelledby="crash-title" style="{{col}};width:520px;box-sizing:border-box;padding:24px;border-radius:12px;background:var(--pop);gap:16px">
+<div><div id="crash-title" style="font-size:18px;font-weight:600">SleekTwin closed unexpectedly</div><div style="color:var(--mut)">{{crashWhen}}</div></div>
+<div style="padding:12px 14px;border-radius:8px;background:var(--soft);font:12px/1.6 Consolas,'DejaVu Sans Mono',monospace;user-select:text"><sc-for list="{{crashLines}}" as="l"><div>{{l.t}}</div></sc-for></div>
+<div><b style="font-weight:600">Nothing has been sent:</b> this report stays on this computer. To help fix the problem, paste it on GitHub and say what you were doing. Read it first: it can contain the name of a file.</div>
+<div style="{{row}};justify-content:flex-end;gap:10px"><div style="{{hint}};flex:1">{{crashNow}}</div><button onClick="{{closeCrash}}" style="{{btn}};padding:8px 16px;border-radius:8px">Close</button><button onClick="{{copyCrash}}" style="{{main}};padding:9px 16px">Copy and open GitHub</button></div>
 </div>
 </div>
 </sc-if>

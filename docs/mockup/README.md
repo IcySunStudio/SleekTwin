@@ -34,6 +34,8 @@ when opened directly in a browser.
 | 25. The same drive as board 21, afterwards | `DeleteLeft.dc.html` |
 | 26. Deleting in a synced folder | `DeleteSynced.dc.html` |
 | 27. About, with the version | `About.dc.html` |
+| 28. After a crash, at the next start | `Crash.dc.html` |
+| 29. The report of a crash | `CrashReport.dc.html` |
 
 `Main.dc.html` holds the whole interface, and the other boards show it in another state. As it is long, it
 is kept in three parts: `Main.layout.html` (layout), `Main.sample.js` (sample data and colors) and
