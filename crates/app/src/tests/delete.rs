@@ -43,7 +43,11 @@ impl App<'_> {
 
     pub fn delete_done<R>(&mut self, read: impl FnOnce(&Done) -> R) -> R {
         self.deleting(|deleting| match &deleting.step {
-            Step::Done(done) => read(done),
+            Step::Done(done) => {
+                // Only shown when the test fails.
+                println!("not moved: {:?}", done.failed);
+                read(done)
+            }
             _ => panic!("the deletion is not finished"),
         })
     }
