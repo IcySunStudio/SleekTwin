@@ -15,6 +15,7 @@ mod session;
 mod store;
 mod thumbnail;
 mod time_left;
+mod trash;
 mod views;
 mod window;
 

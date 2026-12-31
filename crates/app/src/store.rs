@@ -8,6 +8,7 @@ use sleektwin_core::{cache_folder, create_private, settings_folder};
 
 use crate::panels::Widths;
 use crate::session::Session;
+use crate::trash::Trash;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -17,6 +18,8 @@ pub struct Settings {
     pub widths: Widths,
     /// The last folder that the user chose for the copies.
     pub copy_to: Option<PathBuf>,
+    /// What takes the place of the Recycle Bin on some drives, and is left to delete by hand.
+    pub trashes: Vec<Trash>,
     #[serde(flatten)]
     pub session: Session,
 }
@@ -45,6 +48,14 @@ impl Store {
         }
     }
 
+    #[cfg(test)]
+    pub fn at(file: PathBuf) -> Store {
+        Store {
+            file: Some(file),
+            cache: None,
+        }
+    }
+
     /// Without the settings, the app opens as it did the first time.
     pub fn load(&self) -> Settings {
         let text = self.file.as_ref().and_then(|f| fs::read(f).ok());
@@ -60,6 +71,12 @@ impl Store {
         let settings = Settings {
             session: settings.session.as_text(),
             copy_to: settings.copy_to.clone().filter(|p| p.to_str().is_some()),
+            trashes: {
+                let is_text = |trash: &&Trash| {
+                    trash.shown.to_str().is_some() && trash.real.to_str().is_some()
+                };
+                settings.trashes.iter().filter(is_text).cloned().collect()
+            },
             ..*settings
         };
         // The old file stays complete until the new one is.
@@ -78,10 +95,7 @@ mod tests {
     #[test]
     fn the_last_folders_come_back() {
         let folder = tempfile::tempdir().unwrap();
-        let store = Store {
-            file: Some(folder.path().join("new folder").join("settings.json")),
-            cache: None,
-        };
+        let store = Store::at(folder.path().join("new folder").join("settings.json"));
         assert_eq!(store.load(), Settings::default());
 
         let mut settings = Settings {
@@ -94,6 +108,10 @@ mod tests {
         settings.session.always.added.push("*.tmp".into());
         settings.session.always.hidden = false;
         settings.copy_to = Some(folder.path().join("To sort"));
+        settings.trashes = vec![Trash {
+            shown: "K:\\SleekTwin Trash".into(),
+            real: folder.path().join("SleekTwin Trash"),
+        }];
         for _ in 0..2 {
             store.save(&settings).unwrap();
             assert_eq!(store.load(), settings);

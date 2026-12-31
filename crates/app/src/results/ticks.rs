@@ -9,10 +9,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use sleektwin_core::text::number;
-use sleektwin_core::{BIN, Rule, Status};
+use sleektwin_core::{Rule, Status};
 
 use super::{Item, Results, Tone, View, is_left_out};
 use crate::duplicates;
+use crate::trash::Goal;
 use crate::window::Mode;
 
 /// What a checkbox shows.
@@ -97,6 +98,7 @@ impl Both {
         for ticks in &mut self.0 {
             ticks.goes.take();
             ticks.counts.get_mut().clear();
+            ticks.goals.get_mut().clear();
             ticks.safe.get_mut().clear();
             ticks.lines.get_mut().clear();
         }
@@ -110,6 +112,8 @@ struct Ticks {
     /// Those that can.
     goes: OnceCell<HashSet<usize>>,
     counts: RefCell<HashMap<(Item, bool), Ticked>>,
+    /// Where the files of a row go: those that are ticked, or else those that are safe.
+    goals: RefCell<HashMap<(Item, bool), Goal>>,
     /// How many files of a row can go at once.
     safe: RefCell<HashMap<Item, usize>>,
     /// For each block, the files of the lines that have something ticked.
@@ -286,9 +290,12 @@ impl Results {
                 }
                 _ => false,
             };
-            let text = match is_one && ticked.files == 1 && !is_twice {
-                true => format!("✓ To {BIN}"),
-                false => format!("✓ {} to {BIN}", number(ticked.files as u64)),
+            let goal = self.goal_of(item, true);
+            let count = number(ticked.files as u64);
+            let text = match (goal, is_one && ticked.files == 1 && !is_twice) {
+                (Goal::Both, _) => format!("✓ {count} selected"),
+                (_, true) => format!("✓ To {}", goal.name()),
+                (_, false) => goal.on_button(format!("✓ {count}")),
             };
             return Some((Tone::Safe, text));
         }
@@ -320,6 +327,32 @@ impl Results {
             _ if protected == count => kept("Never deleted"),
             _ => kept("Last copy, kept"),
         }
+    }
+
+    /// Where the files of a row go: those that are ticked, or else those that are safe. Known after the first
+    /// time, because a block can have many files.
+    pub fn goal_of(&self, item: Item, is_ticked: bool) -> Goal {
+        if let Item::Folder(_) | Item::File(_) = item {
+            return Goal::of([self.destination(self.path(item))]);
+        }
+        let goals = &self.ticks.of(Mode::Duplicates).goals;
+        if let Some(goal) = goals.borrow().get(&(item, is_ticked)) {
+            return *goal;
+        }
+        let goal = self.goal(|| match is_ticked {
+            true => self.ticked_files(item),
+            false => self.safe_files(item),
+        });
+        goals.borrow_mut().insert((item, is_ticked), goal);
+        goal
+    }
+
+    /// Those of a line of Duplicates that go.
+    fn ticked_files(&self, item: Item) -> Vec<usize> {
+        let goes = self.goes(Mode::Duplicates);
+        let behind = self.duplicates.files_behind(item, self.ground());
+        let files = behind.into_iter().flat_map(|(_, files)| files);
+        files.filter(|file| goes.contains(file)).collect()
     }
 
     fn mode_of(item: Item) -> Mode {
