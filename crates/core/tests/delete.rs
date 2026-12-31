@@ -105,7 +105,7 @@ fn deleted_files_stay_on_their_memory_card() {
                 said.push(result)
             });
             assert_eq!(said, [Ok(()), Ok(())], "{format}");
-            assert_eq!(deleted.folders, [phone.clone()]);
+            assert_eq!(deleted.folders, std::slice::from_ref(&phone));
             let expected = Left {
                 files: 2 * time,
                 bytes: 10 * time,
