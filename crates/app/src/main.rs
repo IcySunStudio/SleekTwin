@@ -13,6 +13,7 @@ mod results;
 mod rules;
 mod session;
 mod store;
+mod synced;
 mod thumbnail;
 mod time_left;
 mod trash;

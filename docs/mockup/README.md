@@ -39,6 +39,4 @@ is kept in three parts: `Main.layout.html` (layout), `Main.sample.js` (sample da
 `Main.logic.js` (texts and behavior). `python build.py` joins them. `canvas.json` places the boards on the
 canvas.
 
-Drawn, and not in the app yet: board 26.
-
 Not drawn: files that go to two places at once, keyboard shortcuts, and the settings page.

@@ -24,6 +24,7 @@ use crate::colors::{Colors, FOLDER};
 use crate::delete::{Deleting, Done, Lost, Run, Stays, Step, To, What, goal, lost};
 use crate::results::{Item, place};
 use crate::session::{Side, name};
+use crate::synced::warning;
 use crate::trash::Goal;
 use crate::window::{MainWindow, Mode};
 
@@ -132,6 +133,7 @@ impl MainWindow {
                     parts.push(head(title.into(), String::new(), colors));
                     parts.extend(self.what_goes(item, deleting, colors).map(from));
                     parts.extend(to);
+                    parts.extend(online(deleting, colors));
                     parts.push(lost_files(lost, count, goal, colors));
                 }
                 _ => {
@@ -140,6 +142,7 @@ impl MainWindow {
                     parts.push(head(title, note, colors));
                     parts.push(from(places(deleting, colors)));
                     parts.extend(to);
+                    parts.extend(online(deleting, colors));
                 }
             }
             let notes = notes(deleting).into_iter().map(|note| {
@@ -519,6 +522,39 @@ fn copies_note(deleting: &Deleting) -> &'static str {
         (Mode::Duplicates, 1) => "Another copy stays.",
         (Mode::Duplicates, _) => "At least one copy of each one stays.",
     }
+}
+
+/// For the files of a folder that a service such as OneDrive keeps online too.
+fn online(deleting: &Deleting, colors: &Colors) -> Option<AnyElement> {
+    let title = warning(&deleting.online, deleting.count())?;
+    let cloud = Icon::empty().path(IconName::Cloud.path()).size(px(22.));
+    let block = div()
+        .id("online")
+        .test_support()
+        .p(px(12.))
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .rounded(px(8.))
+        .bg(colors.orange_soft)
+        .text_color(colors.orange_ink)
+        .child(
+            div()
+                .flex_shrink_0()
+                .child(cloud.text_color(colors.orange_ink)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                .child(
+                    small(colors)
+                        .text_color(colors.orange_ink)
+                        .child("What you delete there may also be deleted online."),
+                ),
+        );
+    Some(block.into_any_element())
 }
 
 /// The files that go without a copy.
