@@ -1,5 +1,6 @@
 //! What the main window looks like.
 
+mod about;
 mod bar;
 pub mod copy;
 pub mod delete;
@@ -86,7 +87,8 @@ impl Render for MainWindow {
                     .children(self.large(&colors, cx))
                     .children(self.rules_window(&colors, cx))
                     .children(self.copy_window(&colors, cx))
-                    .children(self.delete_window(&colors, cx)),
+                    .children(self.delete_window(&colors, cx))
+                    .children(self.about_window(&colors, cx)),
             )
     }
 }
@@ -162,6 +164,14 @@ impl MainWindow {
             true => (IconName::Sun, "Light colors"),
             false => (IconName::Moon, "Dark colors"),
         };
+        let button_with = |id, icon, hint| {
+            let button = Button::new(id).ghost().icon(icon).small();
+            button.tooltip(hint).accessibility_label(hint)
+        };
+        let about = button_with("open-about", IconName::Info, "About SleekTwin")
+            .on_click(cx.listener(|this, _, window, cx| this.open_about(window, cx)));
+        let flip = button_with("colors", icon, hint)
+            .on_click(cx.listener(|this, _, window, cx| this.flip_colors(window, cx)));
         TitleBar::new()
             .h(px(44.))
             .pl(px(16.))
@@ -178,7 +188,7 @@ impl MainWindow {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child("SleekTwin"))
+                    .child(self.app_name(colors, cx))
                     .when(!self.session.is_empty(), |this| {
                         let start_over = button("start-over", "Start over")
                             .ghost()
@@ -196,19 +206,13 @@ impl MainWindow {
                     .children(self.last_change_line(colors, cx)),
             )
             .child(
-                div().flex_shrink_0().px(px(12.)).child(
-                    clickable().child(
-                        Button::new("colors")
-                            .ghost()
-                            .icon(icon)
-                            .small()
-                            .tooltip(hint)
-                            .accessibility_label(hint)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.flip_colors(window, cx)),
-                            ),
-                    ),
-                ),
+                div()
+                    .flex_shrink_0()
+                    .px(px(12.))
+                    .flex()
+                    .gap(px(6.))
+                    .child(clickable().child(about))
+                    .child(clickable().child(flip)),
             )
     }
 

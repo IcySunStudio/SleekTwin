@@ -453,6 +453,7 @@ next one is shown, and `Undo` brings it back.
 | Cache | `%LOCALAPPDATA%\SleekTwin` | `~/.cache/sleektwin` |
 
 - The cache holds the path, size, dates and fingerprint of each file. It never holds their content.
+- The text of the licenses is written next to it when you open it.
 - The cache can be deleted at any time: files are simply read again. The settings show its size and
   offer to clear it.
 - Files that no longer exist are removed from the cache the next time their folder is checked.
@@ -534,6 +535,17 @@ The [mockup](mockup) is the model.
 - There is one icon for photos, videos, audio, documents, archives, and everything else. They are gray:
   the colors already mean Cleanup, Reference and the answers.
 - The type of a file is only for display, and never changes an answer. It comes from the extension.
+
+### About
+
+- The logo at the top left and the `i` button at the top right open the same window. It has the version, the
+  copyright, and what a user can need: new versions, how to report a problem, and the licenses.
+- SleekTwin never connects to the internet, not even to look for a new version. The buttons open the browser, and
+  nothing is sent by itself.
+- The licenses are those of everything that the app and the command line use. The list is made at each build from the
+  components of this very build, so nothing can be forgotten. A component whose license is not known stops the build.
+- They are in a text file, that the usual text editor opens: it is long, and easier to search there. A page would not
+  open in the browsers that cannot read hidden folders, as on Ubuntu.
 
 ## Technology
 

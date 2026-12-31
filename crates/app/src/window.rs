@@ -84,6 +84,8 @@ pub struct MainWindow {
     pub has_picture: bool,
     /// The selected file is shown in large, over everything else.
     pub is_large: bool,
+    /// The window about the app is open.
+    pub is_about: bool,
     /// The window for what is always ignored, when it is open.
     pub rules: Option<Rules>,
     /// The window for the copy of the missing files, when it is open.
@@ -109,7 +111,7 @@ pub struct MainWindow {
     pub trashes: Trashes,
     pub putting_back: Option<Task<()>>,
     dark: Option<bool>,
-    store: Store,
+    pub store: Store,
     _subscriptions: [Subscription; 3],
 }
 
@@ -309,6 +311,7 @@ impl MainWindow {
             previews: Previews::default(),
             has_picture: false,
             is_large: false,
+            is_about: false,
             rules: None,
             copying: None,
             deleting: None,
@@ -1272,6 +1275,13 @@ impl MainWindow {
 
     pub fn press(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) {
         let modifiers = key.modifiers;
+        // It can be over all the others.
+        if self.is_about {
+            if key.key == "escape" {
+                self.close_about(cx);
+            }
+            return;
+        }
         if self.copying.is_some() {
             return self.press_in_copy(key, window, cx);
         }

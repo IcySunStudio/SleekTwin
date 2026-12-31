@@ -187,13 +187,23 @@ gpui_kit::assets::icon_assets!(
     ]
 );
 
+/// The folder behind, then the one in front.
+pub const LOGO: [&str; 2] = ["app/logo-back.svg", "app/logo-front.svg"];
+/// Its own drawing for 16 px, aligned on the pixels.
+pub const SMALL_LOGO: [&str; 2] = ["app/small-logo-back.svg", "app/small-logo-front.svg"];
 pub const FOLDER: &str = "app/folder.svg";
 pub const START_OVER: &str = "app/start-over.svg";
 pub const TREE: &str = "app/tree.svg";
 
 impl AssetSource for Icons {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        let logo = include_str!("../../../assets/brand/sleektwin.svg");
+        let small = include_str!("../../../assets/brand/sleektwin-16.svg");
         match path {
+            _ if path == LOGO[0] => Ok(Some(folder_of(logo, 0))),
+            _ if path == LOGO[1] => Ok(Some(folder_of(logo, 1))),
+            _ if path == SMALL_LOGO[0] => Ok(Some(folder_of(small, 0))),
+            _ if path == SMALL_LOGO[1] => Ok(Some(folder_of(small, 1))),
             FOLDER => Ok(Some(include_bytes!("../assets/folder.svg").into())),
             START_OVER => Ok(Some(include_bytes!("../assets/start-over.svg").into())),
             TREE => Ok(Some(include_bytes!("../assets/tree.svg").into())),
@@ -209,9 +219,32 @@ impl AssetSource for Icons {
     }
 }
 
+/// A part of the logo has a single color, like all the icons here. Each folder has its own line in the file.
+fn folder_of(logo: &str, folder: usize) -> Cow<'static, [u8]> {
+    let mut place = 0;
+    let lines = logo.lines().filter(|line| {
+        let is_folder = line.starts_with("<path");
+        place += usize::from(is_folder);
+        !is_folder || place == folder + 1
+    });
+    lines.collect::<String>().into_bytes().into()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{AssetSource, Icons};
+    use super::{AssetSource, Icons, LOGO, SMALL_LOGO};
+
+    #[test]
+    fn the_logo_has_two_folders() {
+        for [back, front] in [LOGO, SMALL_LOGO] {
+            let load = |file| String::from_utf8(Icons.load(file).unwrap().unwrap().into()).unwrap();
+            let (back, front) = (load(back), load(front));
+            for (file, color) in [(back, "#D97706"), (front, "#2F7BDE")] {
+                assert!(file.contains(color) && file.matches("<path").count() == 1);
+                assert!(file.starts_with("<svg") && file.ends_with("</svg>"));
+            }
+        }
+    }
 
     /// An icon that is not in the app leaves an empty place, without any error.
     #[test]

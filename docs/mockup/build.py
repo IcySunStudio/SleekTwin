@@ -18,6 +18,7 @@ PROPS = (
     '"startDel":{"editor":"enum","options":["","run","done","stick","left","sync","anyway"],"default":""},'
     '"startPick":{"editor":"boolean"},'
     '"startSame":{"editor":"boolean"},'
+    '"startAbout":{"editor":"boolean"},'
     '"startFocus":{"editor":"text"},'
     '"$preview":{"width":1440,"height":860}}'
 )

@@ -11,7 +11,7 @@ Each step is made of small pull requests. The order puts the engine first, and d
 | 2. Missing files window (done) | Choosing folders and results, then preview of images, then answers that appear during the scan |
 | 3. Duplicates (done) | Duplicates window, then the window for what is always ignored |
 | 4. Actions (done) | CSV export (done), copy of missing files (done), deletion with checkboxes (done), deletion of one row at a time (done), automatic selection in Duplicates (done), drives without a Recycle Bin (done), warning for synced folders (done) |
-| 5. First release | Portable app, installer, icon in the Linux menu, screenshots |
+| 5. First release | Version and licenses in the app (done), then the app alone, installer, icon in the Linux menu, screenshots |
 
 ## How changes are made
 
