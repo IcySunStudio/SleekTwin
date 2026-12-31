@@ -11,7 +11,7 @@ Each step is made of small pull requests. The order puts the engine first, and d
 | 2. Missing files window (done) | Choosing folders and results, then preview of images, then answers that appear during the scan |
 | 3. Duplicates (done) | Duplicates window, then the window for what is always ignored |
 | 4. Actions (done) | CSV export (done), copy of missing files (done), deletion with checkboxes (done), deletion of one row at a time (done), automatic selection in Duplicates (done), drives without a Recycle Bin (done), warning for synced folders (done) |
-| 5. First release | Version and licenses in the app (done), report when the app fails (done), then the app alone, installer, icon in the Linux menu, screenshots |
+| 5. First release (done) | Version and licenses in the app, report when the app fails, then the installer, the `.deb`, the notice of a new version, the button that prepares a version, and the pictures |
 
 ## How changes are made
 
@@ -24,6 +24,17 @@ Each step is made of small pull requests. The order puts the engine first, and d
 - Every rule in [decisions.md](decisions.md) that protects files comes with tests. Deletion comes
   last and gets the most.
 - When a decision changes, `decisions.md` changes in the same pull request.
+
+## Publishing a version
+
+1. If the number of the version in `Cargo.toml` is already published, change it in a pull request, and merge it.
+2. Wait for the checks of `main`. They make the four files, and try them.
+3. On GitHub, open **Actions**, then **Release**, and press **Run workflow**. It takes these four files and prepares a
+   draft, that nobody else sees.
+4. Open the draft on the page of the versions. Read the text, shorten the list of changes, and press **Publish
+   release**. The apps that are already installed show it when they open, a day later at most.
+
+The files of the checks are kept for 30 days. After that, run the checks of `main` again before step 3.
 
 ## Dependencies
 

@@ -1,6 +1,7 @@
 //! The logo, and the window about the app.
 
 use gpui_kit::component::button::ButtonVariants;
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -64,14 +65,33 @@ impl MainWindow {
                     .child("Copyright © 2026 IcySun Studio"),
             );
         let last = self.reported.last.as_ref();
-        let last = last.map(|report| (None, "Last problem", report.when(), "See the report"));
-        let pages = [
-            (
-                Page::Versions,
-                "New versions",
-                "SleekTwin never connects to the internet, so it cannot tell you about them.",
-                "Open the page",
+        let last = last.map(|report| {
+            let title = "Last problem".to_string();
+            (None, title, report.when(), "See the report")
+        });
+        let newer = self.updates.newer();
+        let versions = match (&newer, self.updates.is_off) {
+            (Some(newer), _) => (
+                format!("SleekTwin {newer} is available"),
+                "The page says what is new. Your folders and settings stay when you install it.",
             ),
+            (None, false) => (
+                "New versions".to_string(),
+                "SleekTwin asks GitHub once a day at most. It says nothing about you or your files.",
+            ),
+            (None, true) => (
+                "New versions".to_string(),
+                "SleekTwin never connects to the internet, so it cannot tell you about them.",
+            ),
+        };
+        let tell = Checkbox::new("tell-updates")
+            .checked(!self.updates.is_off)
+            .label("Tell me about new versions")
+            .on_click(cx.listener(|this, _, _, cx| this.flip_updates(cx)));
+        // It goes under the first line.
+        let mut tell = Some(div().pt(px(6.)).child(tell));
+        let pages = [
+            (Page::Versions, &versions.0[..], versions.1, "Open the page"),
             (
                 Page::Problem,
                 "Report a problem",
@@ -86,8 +106,7 @@ impl MainWindow {
             ),
         ];
         let pages = pages.map(|(page, title, note, action)| {
-            let note = note.to_string();
-            (Some(page), title, note, action)
+            (Some(page), title.to_string(), note.to_string(), action)
         });
         let mut lines = Vec::from(pages);
         // After how to report a problem.
@@ -99,7 +118,10 @@ impl MainWindow {
                 None => "open-last-report".into(),
             };
             let open = button(id, action)
-                .outline()
+                .map(|this| match newer.is_some() && i == 0 {
+                    true => this.primary(),
+                    false => this.outline(),
+                })
                 .h(px(32.))
                 // So that they all have the same width.
                 .w(px(118.))
@@ -118,7 +140,8 @@ impl MainWindow {
                         .flex_1()
                         .min_w_0()
                         .child(div().font_weight(FontWeight::MEDIUM).child(title))
-                        .child(small(colors).child(note)),
+                        .child(small(colors).child(note))
+                        .children(tell.take()),
                 )
                 .child(div().flex_shrink_0().child(open))
         });

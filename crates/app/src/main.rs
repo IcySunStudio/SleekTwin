@@ -20,6 +20,7 @@ mod synced;
 mod thumbnail;
 mod time_left;
 mod trash;
+mod updates;
 mod views;
 mod window;
 
