@@ -1727,6 +1727,8 @@ fn options(cx: &App) -> WindowOptions {
 pub fn open(cx: &mut App) {
     let options = options(cx);
     let window = gpui_kit::open_window(options, cx, |window, cx| {
+        #[cfg(target_os = "linux")]
+        crate::processor::draw_with_opengl(window, cx);
         cx.new(|cx| MainWindow::new(Store::of_the_user(), window, cx))
     });
     cx.spawn(async move |_| {
