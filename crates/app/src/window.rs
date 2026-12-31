@@ -19,12 +19,14 @@ use sleektwin_core::{End, Error, News, Options, Phase, Progress, Status, Twins, 
 
 use crate::colors;
 use crate::copy::Copying;
+use crate::crash::{self, Report};
 use crate::delete::{Deleting, PutBack};
 use crate::duplicates;
 use crate::export::{Shown, Table, separator};
 use crate::kind::Kind;
 use crate::panels::{Layout, Panel, Widths};
 use crate::preview::{Preview, Previews};
+use crate::report::Reported;
 use crate::results::{Filter, Item, Results, Row, Sort, Ticked, View};
 use crate::rules::Rules;
 use crate::session::{Effect, How, Place, Session, Side, name};
@@ -86,6 +88,7 @@ pub struct MainWindow {
     pub is_large: bool,
     /// The window about the app is open.
     pub is_about: bool,
+    pub reported: Reported,
     /// The window for what is always ignored, when it is open.
     pub rules: Option<Rules>,
     /// The window for the copy of the missing files, when it is open.
@@ -232,6 +235,7 @@ pub enum Offer {
     Nothing,
     Undo,
     Show(PathBuf),
+    Report,
 }
 
 /// The side that the mouse is making larger or smaller.
@@ -267,7 +271,15 @@ impl MainWindow {
             let may_close = this.update(cx, |this, cx| this.may_close(cx));
             may_close.unwrap_or(true)
         });
-        cx.defer_in(window, |this, _, cx| this.count_trash(cx));
+        window.on_next_frame(|_, _| crash::has_window());
+        let (report, is_new) = store.cache.as_deref().and_then(crash::last).unzip();
+        cx.defer_in(window, move |this, _, cx| {
+            this.count_trash(cx);
+            if is_new == Some(true) {
+                let text = "SleekTwin closed unexpectedly last time.";
+                this.show_toast(text, Offer::Report, false, cx);
+            }
+        });
         Self {
             _subscriptions: [
                 // Follow the system when it switches between light and dark while the app is open.
@@ -312,6 +324,10 @@ impl MainWindow {
             has_picture: false,
             is_large: false,
             is_about: false,
+            reported: Reported {
+                last: report,
+                ..Reported::default()
+            },
             rules: None,
             copying: None,
             deleting: None,
@@ -700,7 +716,7 @@ impl MainWindow {
         let (tell, news) = channel();
         let work = cx.background_spawn({
             let progress = progress.clone();
-            async move { scan(&session, cache, &progress, &tell) }
+            async move { crash::during("a scan", || scan(&session, cache, &progress, &tell)) }
         });
         self.follow_scan(progress, news, work, cx);
     }
@@ -709,12 +725,20 @@ impl MainWindow {
         &mut self,
         progress: Arc<Progress>,
         news: Receiver<Message>,
-        work: Task<Result<End, Error>>,
+        work: Task<Result<Result<End, Error>, Box<Report>>>,
         cx: &mut Context<Self>,
     ) {
         let end = cx.spawn(async move |this, cx| {
             let outcome = work.await;
-            this.update(cx, |this, cx| this.end_scan(outcome, cx)).ok();
+            this.update(cx, |this, cx| match outcome {
+                Ok(outcome) => this.end_scan(outcome, cx),
+                Err(report) => {
+                    // What it had already found is right.
+                    this.stop_scan(cx);
+                    this.say_stopped(*report, "The scan stopped by itself.", cx);
+                }
+            })
+            .ok();
         });
         let show = cx.spawn(async move |this, cx| {
             loop {
@@ -1275,7 +1299,13 @@ impl MainWindow {
 
     pub fn press(&mut self, key: &Keystroke, window: &mut Window, cx: &mut Context<Self>) {
         let modifiers = key.modifiers;
-        // It can be over all the others.
+        // These two can be over all the others.
+        if self.reported.is_open {
+            if key.key == "escape" {
+                self.close_report(cx);
+            }
+            return;
+        }
         if self.is_about {
             if key.key == "escape" {
                 self.close_about(cx);
@@ -1549,13 +1579,16 @@ impl MainWindow {
             };
             let rows = several(table.rows, "row");
             let file = name(&path);
-            let saved = cx.background_spawn(async move { table.save(path) }).await;
+            let saved =
+                cx.background_spawn(async move { crash::during("an export", || table.save(path)) });
+            let saved = saved.await;
             this.update(cx, |this, cx| match saved {
-                Ok(path) => {
+                Err(report) => this.say_stopped(*report, "The export stopped by itself.", cx),
+                Ok(Ok(path)) => {
                     let text = format!("{rows} saved in {}.", name(&path));
                     this.show_toast(text, Offer::Show(path), true, cx);
                 }
-                Err(error) => {
+                Ok(Err(error)) => {
                     let text = format!("{file} could not be saved: {error}");
                     this.show_toast(text, Offer::Nothing, true, cx);
                 }
@@ -1687,8 +1720,14 @@ fn options(cx: &App) -> WindowOptions {
 
 pub fn open(cx: &mut App) {
     let options = options(cx);
-    gpui_kit::open_window(options, cx, |window, cx| {
+    let window = gpui_kit::open_window(options, cx, |window, cx| {
         cx.new(|cx| MainWindow::new(Store::of_the_user(), window, cx))
+    });
+    cx.spawn(async move |_| {
+        if let Err(error) = window.await {
+            // For example, without the driver of the graphics card. The app would stay there, without a window.
+            panic!("The window could not be opened: {error:#}");
+        }
     })
-    .detach_and_log_err(cx);
+    .detach();
 }
