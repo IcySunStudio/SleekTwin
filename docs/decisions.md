@@ -477,6 +477,8 @@ next one is shown, and `Undo` brings it back.
   the user changes it. `SleekTwin Trash` folders are never touched: they have the user's files.
 - The `.deb` works from Ubuntu 22.04, Zorin 17 and Debian 12. Each pull request installs it on Ubuntu 22.04 and
   Debian 12, opens the app and removes it, and does the same with the installer on Windows.
+- Without a graphics card, for example in a virtual machine, the processor draws the window. On X11, the Vulkan driver
+  of older systems then leaves it black, so the app starts again with OpenGL as soon as it opens.
 - Known limit: nothing is signed, so Windows shows a warning before the installer starts.
 
 ## Interface
