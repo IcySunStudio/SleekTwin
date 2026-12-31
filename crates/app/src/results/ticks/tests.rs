@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use sleektwin_core::{Doubt, FileResult, Report};
+use sleektwin_core::{BIN, Doubt, FileResult, Report};
 
 use super::super::tests::{Disk, run};
 use super::super::{Filter, place};

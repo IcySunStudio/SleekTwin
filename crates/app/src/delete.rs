@@ -1,7 +1,8 @@
-//! Moving files to the Recycle Bin: what goes, how far it is, what is left, and how to put a file back.
+//! Moving files to the Recycle Bin, or to what takes its place: what goes, how far it is, what is left, and how to
+//! put a file back.
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -9,12 +10,13 @@ use std::time::{Duration, Instant};
 use gpui_kit::*;
 use sleektwin_core::text::files;
 use sleektwin_core::{
-    BIN, DeleteProgress, Deleted, Deletion, InBin, NotMoved, Removed, Rule, Status, ToDelete,
-    delete, has_recycle_bin,
+    BIN, DeleteProgress, Deleted, Deletion, Destination, InBin, NotMoved, Removed, Rule, Status,
+    ToDelete, delete,
 };
 
 use crate::results::{Item, Results, Tick, place};
 use crate::session::{Session, Side, name};
+use crate::trash::{Goal, Trash};
 use crate::window::{MainWindow, Mode, Offer, Undo};
 
 /// One good copy is enough. The others are only there in case it has changed.
@@ -55,17 +57,29 @@ pub struct Deleting {
     pub emptied: Vec<(PathBuf, String)>,
     /// Whether they go too.
     pub with_folders: bool,
-    /// The files that stay because their drive has no Recycle Bin, and one of the folders.
-    pub without_bin: Option<(usize, String)>,
+    /// Where they go.
+    pub to: Vec<To>,
+    /// The files that stay because nothing can be written on their drive, and one of the folders.
+    pub stuck: Option<(usize, String)>,
     /// What is lost once the Recycle Bin is emptied.
     pub lost: Option<Lost>,
     pub step: Step,
+    pub scroll: ScrollHandle,
 }
 
 /// Where some of the files are.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Where {
     pub folder: String,
+    pub files: usize,
+    pub bytes: u64,
+}
+
+/// Where some of the files go.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct To {
+    /// The folder of SleekTwin, or nothing for the Recycle Bin.
+    pub trash: Option<Trash>,
     pub files: usize,
     pub bytes: u64,
 }
@@ -107,6 +121,8 @@ pub struct Run {
 pub struct Done {
     pub moved: usize,
     pub bytes: u64,
+    /// Where they are now.
+    pub to: Vec<To>,
     /// The files that are still there, and why.
     pub failed: Vec<(String, String)>,
     pub is_stopped: bool,
@@ -172,11 +188,68 @@ impl Deleting {
             leftovers: 0,
             emptied: Vec::new(),
             with_folders: true,
-            without_bin: None,
+            to: Vec::new(),
+            stuck: None,
             lost: None,
             step: Step::Ask,
+            scroll: ScrollHandle::new(),
         }
     }
+
+    pub fn goal(&self) -> Goal {
+        goal(&self.to)
+    }
+}
+
+pub fn goal(to: &[To]) -> Goal {
+    let own = to.iter().filter(|to| to.trash.is_some()).count();
+    match own {
+        0 => Goal::RecycleBin,
+        n if n == to.len() => Goal::OwnTrash,
+        _ => Goal::Both,
+    }
+}
+
+/// Where these files go. The Recycle Bin comes first.
+fn places_to(
+    results: &Results,
+    session: &Session,
+    files: impl IntoIterator<Item = usize>,
+) -> Vec<To> {
+    let mut all: Vec<To> = Vec::new();
+    // The files of a folder follow each other.
+    let mut last: Option<(&Path, usize)> = None;
+    for file in files {
+        let file = results.file(file);
+        let place = match last {
+            Some((folder, place)) if file.path.starts_with(folder) => place,
+            _ => {
+                let mut chosen = session.folders(Side::Cleanup).iter();
+                let chosen = chosen.find(|folder| file.path.starts_with(&folder.real));
+                let trash = match (results.destination(&file.path), chosen) {
+                    (Destination::OwnTrash(trash), Some(chosen)) => Some(Trash::of(chosen, trash)),
+                    _ => None,
+                };
+                let real = |to: &To| to.trash.as_ref().map(|trash| trash.real.clone());
+                let wanted = trash.as_ref().map(|trash| trash.real.clone());
+                let known = all.iter().position(|to| real(to) == wanted);
+                let place = known.unwrap_or_else(|| {
+                    all.push(To {
+                        trash,
+                        files: 0,
+                        bytes: 0,
+                    });
+                    all.len() - 1
+                });
+                last = chosen.map(|chosen| (chosen.real.as_path(), place));
+                place
+            }
+        };
+        all[place].files += 1;
+        all[place].bytes += file.size;
+    }
+    all.sort_by_key(|to| to.trash.is_some());
+    all
 }
 
 impl Run {
@@ -193,16 +266,16 @@ fn plan(results: &Results, session: &Session, mode: Mode, what: What) -> Deletin
         What::Anyway(item) => results.all_files(item),
     };
     files.sort_unstable();
-    let mut without_bin = None;
+    let mut stuck = None;
     for folder in session.folders(Side::Cleanup) {
-        if has_recycle_bin(&folder.real.join("file")) {
+        if *results.destination(&folder.real) != Destination::Nowhere {
             continue;
         }
         let before = files.len();
         files.retain(|&file| !results.file(file).path.starts_with(&folder.real));
         let more = before - files.len();
         if more > 0 {
-            let (count, _) = without_bin.get_or_insert((0, folder.shown.display().to_string()));
+            let (count, _) = stuck.get_or_insert((0, folder.shown.display().to_string()));
             *count += more;
         }
     }
@@ -225,9 +298,11 @@ fn plan(results: &Results, session: &Session, mode: Mode, what: What) -> Deletin
         leftovers: 0,
         emptied: Vec::new(),
         with_folders: true,
-        without_bin,
+        to: places_to(results, session, files.iter().copied()),
+        stuck,
         lost: matches!(what, What::Anyway(_)).then(|| lost(results, &files)),
         step: Step::Ask,
+        scroll: ScrollHandle::new(),
         files,
     };
     if deleting.is_one_file() {
@@ -244,6 +319,11 @@ fn plan(results: &Results, session: &Session, mode: Mode, what: What) -> Deletin
         .filter(|root| inside[*root].0 > 0 && is_whole(*root))
     {
         let path = &results.folder(root).path;
+        // It is not empty when the deleted files stay inside.
+        if matches!(results.destination(path), Destination::OwnTrash(trash) if trash.starts_with(path))
+        {
+            continue;
+        }
         deleting
             .emptied
             .push((path.clone(), name(&session.shown(path))));
@@ -420,6 +500,14 @@ fn deletion(results: &Results, session: &Session, deleting: &Deleting) -> Deleti
             .cloned()
             .collect(),
         system: Rule::system().iter().map(Rule::resolved).collect(),
+        own_trash: {
+            let places = results.destinations().iter();
+            let own = places.filter_map(|(folder, place)| match place {
+                Destination::OwnTrash(trash) => Some((folder.clone(), trash.clone())),
+                _ => None,
+            });
+            own.collect()
+        },
         bin: None,
     }
 }
@@ -476,7 +564,7 @@ impl MainWindow {
             return;
         };
         let deleting = plan(results, &self.session, self.mode, what);
-        if !deleting.can_start() && deleting.without_bin.is_none() {
+        if !deleting.can_start() && deleting.stuck.is_none() {
             return;
         }
         let is_now = deleting.is_one_file() && deleting.lost.is_none();
@@ -514,6 +602,12 @@ impl MainWindow {
             ..deletion(results, &self.session, deleting)
         };
         let places = deleting.files.clone();
+        // Remembered first: the app could be stopped before the end.
+        let trashes: Vec<Trash> = deleting
+            .to
+            .iter()
+            .filter_map(|to| to.trash.clone())
+            .collect();
         let mut before = results.copy();
         let progress = Arc::new(DeleteProgress::default());
         let work = cx.background_spawn({
@@ -565,6 +659,12 @@ impl MainWindow {
             is_closing: false,
             _tasks: [end, show],
         });
+        if !trashes.is_empty() {
+            trashes
+                .into_iter()
+                .for_each(|trash| self.trashes.add(trash));
+            self.save(cx);
+        }
         cx.notify();
     }
 
@@ -591,6 +691,7 @@ impl MainWindow {
         };
         if deleting.is_one_file() {
             self.end_one_file(outcome, cx);
+            self.count_trash(cx);
             if is_closing {
                 window.remove_window();
             }
@@ -600,10 +701,12 @@ impl MainWindow {
             is_stopped: outcome.said.len() < deleting.files.len(),
             ..Done::default()
         };
-        for (file, result) in outcome.said {
-            let file = before.file(file);
+        let mut moved = Vec::new();
+        for (id, result) in outcome.said {
+            let file = before.file(id);
             match result {
                 Ok(()) => {
+                    moved.push(id);
                     done.moved += 1;
                     done.bytes += file.size;
                 }
@@ -613,6 +716,7 @@ impl MainWindow {
                 }
             }
         }
+        done.to = places_to(before, &self.session, moved);
         let folders = outcome.deleted.folders.iter();
         done.folders = folders
             .map(|path| name(&self.session.shown(path)))
@@ -622,12 +726,18 @@ impl MainWindow {
         let gone = (done.moved > 0).then(|| {
             let only = deleting.only.clone();
             let what = only.unwrap_or_else(|| files(done.moved));
-            format!("{what} moved to the {BIN}")
+            let said = goal(&done.to).in_sentence(format!("{what} moved"));
+            // The Recycle Bin is enough when there are several places: the left side has the other ones.
+            let trash = match &done.to[..] {
+                [To { trash, .. }] => trash.as_ref().map(|trash| trash.shown.clone()),
+                _ => None,
+            };
+            (said, trash)
         });
         deleting.step = Step::Done(done);
         self.forget(outcome.results, &outcome.deleted.folders, None, cx);
-        if let Some(gone) = gone {
-            self.end_undo(gone);
+        if let Some((said, trash)) = gone {
+            self.end_undo(said, trash);
         }
         if let Some(results) = &mut self.results
             && is_over
@@ -636,6 +746,7 @@ impl MainWindow {
             results.untick_all(mode);
         }
         self.count_ticks();
+        self.count_trash(cx);
         if is_closing {
             window.remove_window();
         }
@@ -644,6 +755,7 @@ impl MainWindow {
     /// A message says what happened. The window was not there, or only during the work.
     fn end_one_file(&mut self, mut outcome: Outcome, cx: &mut Context<Self>) {
         let deleting = self.deleting.take();
+        let goal = deleting.as_ref().map(Deleting::goal).unwrap_or_default();
         let name = deleting.and_then(|deleting| deleting.only);
         let (Some(name), Some((_, result))) = (name, outcome.said.pop()) else {
             // Stopped before the file has moved.
@@ -654,7 +766,7 @@ impl MainWindow {
             Ok(()) => {
                 let in_bin = std::mem::take(&mut outcome.deleted.in_bin);
                 let undo = (!in_bin.is_empty()).then(|| Undo {
-                    said: format!("{name} moved to the {BIN}"),
+                    said: goal.in_sentence(format!("{name} moved")),
                     session: self.session.clone(),
                     results: None,
                     selected: self.selected,
@@ -664,7 +776,7 @@ impl MainWindow {
                         removed: outcome.removed,
                     }),
                 });
-                (format!("{name} moved to the {BIN}."), undo)
+                (goal.in_sentence(format!("{name} moved")) + ".", undo)
             }
             Err(NotMoved::Gone) => (format!("{name} is not there any more."), None),
             Err(why) => (format!("{name} stays where it is: {why}."), None),
@@ -709,6 +821,7 @@ impl MainWindow {
                     }
                 };
                 this.show_toast(text, Offer::Nothing, true, cx);
+                this.count_trash(cx);
             })
             .ok();
         }));
