@@ -6,6 +6,7 @@ mod export;
 mod one_by_one;
 mod own_trash;
 mod rules;
+mod synced;
 
 use std::fs;
 use std::path::PathBuf;
