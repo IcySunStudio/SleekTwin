@@ -1,11 +1,15 @@
-//! The window that moves files to the Recycle Bin: before, during and after.
+//! The window that moves files to the Recycle Bin, or to what takes its place: before, during and after.
+//!
+//! A gray card is always the place where they go.
 
+use std::path::Path;
 use std::sync::atomic::Ordering::Relaxed;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::progress::Progress as Bar;
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::component::{Disableable, Icon, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -13,16 +17,45 @@ use sleektwin_core::BIN;
 use sleektwin_core::text::{files, number, several, size};
 
 use super::button;
-use super::copy::{buttons, failures, head};
+use super::copy::{buttons, failures, folder_name, head};
 use super::folders::{icon, small};
 use super::rows::file_icon;
 use crate::colors::{Colors, FOLDER};
-use crate::delete::{Deleting, Done, Lost, Run, Stays, Step, What, lost};
+use crate::delete::{Deleting, Done, Lost, Run, Stays, Step, To, What, goal, lost};
 use crate::results::{Item, place};
 use crate::session::{Side, name};
+use crate::trash::Goal;
 use crate::window::{MainWindow, Mode};
 
 impl MainWindow {
+    /// What was moved to one place, and how to see it.
+    fn after_card(&self, to: &To, colors: &Colors, cx: &mut Context<Self>) -> AnyElement {
+        let free = |how: &str| match to.bytes {
+            0 => String::new(),
+            bytes => format!("{how} to free {}", size(bytes)),
+        };
+        let (note, open) = match &to.trash {
+            Some(trash) => {
+                let folder = trash.shown.clone();
+                let show = button("show-trash", "Show in folder");
+                (
+                    free("Delete this folder"),
+                    show.on_click(cx.listener(move |_, _, _, cx| cx.reveal_path(&folder))),
+                )
+            }
+            None => {
+                let open = button("open-bin", format!("Open {BIN}"));
+                (
+                    free("Empty it"),
+                    open.on_click(cx.listener(|this, _, _, cx| this.open_recycle_bin(cx))),
+                )
+            }
+        };
+        card(to, note, colors)
+            .child(open.outline().h(px(32.)))
+            .into_any_element()
+    }
+
     pub fn delete_window(&self, colors: &Colors, cx: &mut Context<Self>) -> Option<AnyElement> {
         let deleting = self
             .deleting
@@ -72,10 +105,24 @@ impl MainWindow {
         let count = deleting.count();
         let what = deleting.only.clone().unwrap_or_else(|| files(count));
         let mut parts = Vec::new();
-        if let Some((_, folder)) = deleting.without_bin.as_ref().filter(|_| count == 0) {
+        let goal = deleting.goal();
+        if let Some((_, folder)) = deleting.stuck.as_ref().filter(|_| count == 0) {
             let title = "These files cannot be moved".to_string();
-            parts.push(head(title, no_bin(folder), colors));
+            parts.push(head(title, stuck(folder), colors));
         } else {
+            // For the Recycle Bin, the title is enough.
+            let has_places = goal != Goal::RecycleBin;
+            let from = |content| match has_places {
+                true => labelled("From", content, colors),
+                false => content,
+            };
+            let to = has_places.then(|| {
+                let several = deleting.to.len() > 1;
+                let cards = deleting.to.iter();
+                let cards = cards.map(|to| card(to, before_note(to, several), colors));
+                let cards = div().flex().flex_col().gap(px(8.)).children(cards);
+                labelled("To", cards.into_any_element(), colors)
+            });
             match (&deleting.lost, deleting.what) {
                 (Some(lost), What::Anyway(item)) => {
                     let title = match item {
@@ -83,13 +130,16 @@ impl MainWindow {
                         _ => "Delete this file anyway?",
                     };
                     parts.push(head(title.into(), String::new(), colors));
-                    parts.extend(self.what_goes(item, deleting, colors));
-                    parts.push(lost_files(lost, count, colors));
+                    parts.extend(self.what_goes(item, deleting, colors).map(from));
+                    parts.extend(to);
+                    parts.push(lost_files(lost, count, goal, colors));
                 }
                 _ => {
                     let note = format!("{}. {}", size(deleting.bytes), copies_note(deleting));
-                    parts.push(head(format!("Move {what} to the {BIN}?"), note, colors));
-                    parts.push(places(deleting, colors));
+                    let title = goal.in_sentence(format!("Move {what}")) + "?";
+                    parts.push(head(title, note, colors));
+                    parts.push(from(places(deleting, colors)));
+                    parts.extend(to);
                 }
             }
             let notes = notes(deleting).into_iter().map(|note| {
@@ -101,16 +151,50 @@ impl MainWindow {
             });
             let notes = div().flex().flex_col().gap(px(7.)).children(notes);
             parts.push(notes.into_any_element());
-            if let Some((left, folder)) = &deleting.without_bin {
-                let stay = if *left == 1 { "stays" } else { "stay" };
-                let text = format!("{} {stay} where they are. {}", files(*left), no_bin(folder));
-                let note = div().id("without-bin").test_support().child(text);
+            if let Some((left, folder)) = &deleting.stuck {
+                let are = if *left == 1 {
+                    "file stays"
+                } else {
+                    "files stay"
+                };
+                let left = number(*left as u64);
+                let text = format!("{left} other {are} there. {}", stuck(folder));
+                let note = div().id("stuck").test_support().child(text);
                 parts.push(note.text_color(colors.orange_ink).into_any_element());
             }
             parts.extend(self.emptied(deleting, colors, cx));
+            // In a small window, the title and the buttons stay in sight, and the bar says that there is more.
+            let all = div()
+                .flex()
+                .flex_col()
+                .gap(px(16.))
+                .children(parts.split_off(1));
+            let all = div()
+                .min_h_0()
+                .relative()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .id("delete-content")
+                        .test_support()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .track_scroll(&deleting.scroll)
+                        .child(all),
+                )
+                .child(
+                    // In the margin of the window.
+                    div().absolute().inset_0().right(px(-18.)).child(
+                        Scrollbar::vertical(&deleting.scroll)
+                            .mode(ScrollbarMode::Always)
+                            .viewport_from_layout(),
+                    ),
+                );
+            parts.push(all.into_any_element());
         }
         let go = match deleting.lost {
-            Some(_) => format!("Move to {BIN}"),
+            Some(_) => goal.on_button("Move"),
             None => format!("Move {}", files(count)),
         };
         parts.push(
@@ -165,13 +249,9 @@ impl MainWindow {
             div()
                 .id("what-goes")
                 .test_support()
-                .px(px(12.))
-                .py(px(10.))
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .rounded(px(8.))
-                .bg(colors.soft)
                 .child(div().flex_shrink_0().child(icon))
                 .child(
                     div()
@@ -266,7 +346,14 @@ impl MainWindow {
             false => "Stop",
         };
         vec![
-            head(format!("Moving {what}"), format!("To the {BIN}"), colors),
+            head(
+                format!("Moving {what}"),
+                match deleting.goal() {
+                    Goal::Both => String::new(),
+                    goal => goal.in_sentence("").trim().replacen("to", "To", 1),
+                },
+                colors,
+            ),
             div()
                 .flex()
                 .flex_col()
@@ -306,36 +393,11 @@ impl MainWindow {
         let (title, note) = summary(deleting, done);
         let mut parts = vec![head(title, note, colors)];
         if done.moved > 0 {
-            let free = format!("Empty it to free {}", size(done.bytes));
-            let bin = div()
-                .p(px(12.))
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .rounded(px(8.))
-                .bg(colors.soft)
-                .child(
-                    Icon::empty()
-                        .path(IconName::Trash.path())
-                        .size(px(22.))
-                        .text_color(colors.muted),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child(BIN))
-                        .when(done.bytes > 0, |this| this.child(small(colors).child(free))),
-                )
-                .child(
-                    button("open-bin", format!("Open {BIN}"))
-                        .outline()
-                        .h(px(32.))
-                        .on_click(cx.listener(|this, _, _, cx| this.open_recycle_bin(cx))),
-                );
-            parts.push(bin.into_any_element());
-            let them = if done.moved == 1 { "it" } else { "them" };
-            let back = format!("To put {them} back, select {them} in the {BIN}, then Restore.");
+            let cards = done.to.iter().map(|to| self.after_card(to, colors, cx));
+            let cards: Vec<AnyElement> = cards.collect();
+            let cards = div().flex().flex_col().gap(px(8.)).children(cards);
+            parts.push(cards.into_any_element());
+            let back = back(goal(&done.to), done.moved);
             parts.push(div().child(back).into_any_element());
         }
         if !done.failed.is_empty() {
@@ -356,11 +418,97 @@ impl MainWindow {
     }
 }
 
-fn no_bin(folder: &str) -> String {
+/// What goes, or where, with a word above.
+fn labelled(label: &'static str, content: AnyElement, colors: &Colors) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .child(small(colors).font_weight(FontWeight::SEMIBOLD).child(label))
+        .child(content)
+        .into_any_element()
+}
+
+/// What to know of a place before the files go there. Their number is only useful when there are several.
+fn before_note(to: &To, is_counted: bool) -> String {
+    let count = format!("{}, {}", files(to.files), size(to.bytes));
+    let own = to.trash.as_ref().map(|trash| {
+        let drive = drive(&trash.shown);
+        format!("{drive} has no {BIN}. Delete this folder yourself to free the space.")
+    });
+    let count = is_counted.then_some(count);
+    let parts: Vec<String> = count.into_iter().chain(own).collect();
+    parts.join(". ")
+}
+
+fn card(to: &To, note: String, colors: &Colors) -> Div {
+    let (picture, title) = match &to.trash {
+        Some(trash) => (
+            icon(FOLDER, colors.orange).size(px(22.)).into_any_element(),
+            folder_name(&trash.shown, colors).into_any_element(),
+        ),
+        None => (
+            Icon::empty()
+                .path(IconName::Trash.path())
+                .size(px(22.))
+                .text_color(colors.muted)
+                .into_any_element(),
+            div()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(BIN)
+                .into_any_element(),
+        ),
+    };
+    div()
+        .p(px(12.))
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .rounded(px(8.))
+        .bg(colors.soft)
+        .child(div().flex_shrink_0().child(picture))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(title)
+                .when(!note.is_empty(), |this| {
+                    this.child(small(colors).child(note))
+                }),
+        )
+}
+
+/// `E:`, when the drive has a letter.
+fn drive(path: &Path) -> String {
+    let text = path.display().to_string();
+    match text.as_bytes() {
+        [letter, b':', ..] if letter.is_ascii_alphabetic() => text[..2].to_string(),
+        _ => "This drive".into(),
+    }
+}
+
+fn stuck(folder: &str) -> String {
     format!(
-        "The drive of {folder} has no {BIN}, so SleekTwin cannot delete anything there yet. Nothing is ever \
-         deleted for good."
+        "The drive of {folder} has no {BIN}, and SleekTwin cannot make a folder there. Nothing is ever deleted for \
+         good."
     )
+}
+
+/// How to put the files back.
+fn back(goal: Goal, count: usize) -> String {
+    let (them, are) = match count {
+        1 => ("it", "It is"),
+        _ => ("them", "They are"),
+    };
+    match goal {
+        Goal::RecycleBin => {
+            format!("To put {them} back, select {them} in the {BIN}, then Restore.")
+        }
+        Goal::OwnTrash => format!(
+            "To put {them} back, move {them} out of this folder. {are} in the same subfolders as before."
+        ),
+        Goal::Both => format!("To put {them} back, {}.", goal.back(them)),
+    }
 }
 
 fn copies_note(deleting: &Deleting) -> &'static str {
@@ -374,7 +522,7 @@ fn copies_note(deleting: &Deleting) -> &'static str {
 }
 
 /// The files that go without a copy.
-fn lost_files(lost: &Lost, count: usize, colors: &Colors) -> AnyElement {
+fn lost_files(lost: &Lost, count: usize, goal: Goal, colors: &Colors) -> AnyElement {
     let more = lost.count() - lost.names.len();
     div()
         .id("lost")
@@ -389,7 +537,7 @@ fn lost_files(lost: &Lost, count: usize, colors: &Colors) -> AnyElement {
         .child(
             div()
                 .font_weight(FontWeight::MEDIUM)
-                .child(lost_words(lost, count)),
+                .child(lost_words(lost, count, goal)),
         )
         .children(
             lost.names
@@ -418,19 +566,22 @@ fn why_lost(lost: &Lost, count: usize) -> String {
     }
 }
 
-fn lost_words(lost: &Lost, count: usize) -> String {
+fn lost_words(lost: &Lost, count: usize, goal: Goal) -> String {
     let what = why_lost(lost, count);
     let them = if lost.count() == 1 { "it" } else { "them" };
-    format!("{what}. To get {them} back, restore {them} from the {BIN}.")
+    format!("{what}. To get {them} back, {}.", goal.back(them))
 }
 
 /// Where the files are, and how many.
 fn places(deleting: &Deleting, colors: &Colors) -> AnyElement {
     const LINES: usize = 4;
-    let lines = deleting.places.iter().take(LINES).map(|line| {
+    let lines = deleting.places.iter().take(LINES).enumerate();
+    let lines = lines.map(|(i, line)| {
         div()
+            .py(px(7.))
             .flex()
             .gap(px(12.))
+            .when(i > 0, |this| this.border_t_1().border_color(colors.line))
             .child(
                 div()
                     .flex_1()
@@ -448,15 +599,16 @@ fn places(deleting: &Deleting, colors: &Colors) -> AnyElement {
     });
     let more = deleting.places.len().saturating_sub(LINES);
     div()
-        .p(px(12.))
         .flex()
         .flex_col()
-        .gap(px(5.))
-        .rounded(px(8.))
-        .bg(colors.soft)
         .children(lines)
         .when(more > 0, |this| {
-            this.child(small(colors).child(format!("And {}", several(more, "more folder"))))
+            let more = format!("And {}", several(more, "more folder"));
+            let line = small(colors)
+                .py(px(7.))
+                .border_t_1()
+                .border_color(colors.line);
+            this.child(line.child(more))
         })
         .into_any_element()
 }
@@ -554,7 +706,7 @@ fn summary(deleting: &Deleting, done: &Done) -> (String, String) {
         _ => {
             let what = deleting.only.clone().unwrap_or_else(|| files(count));
             (
-                format!("✓ {what} moved to the {BIN}"),
+                goal(&done.to).in_sentence(format!("✓ {what} moved")),
                 copies_note(deleting).into(),
             )
         }
@@ -563,7 +715,11 @@ fn summary(deleting: &Deleting, done: &Done) -> (String, String) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Deleting, Done, Lost, Mode, Stays, Step, lost_words, notes, summary};
+    use super::{
+        BIN, Deleting, Done, Goal, Lost, Mode, Stays, Step, To, back, before_note, lost_words,
+        notes, summary,
+    };
+    use crate::trash::Trash;
 
     fn deleting(files: usize) -> Deleting {
         let mut deleting = Deleting::for_words(files);
@@ -610,6 +766,38 @@ mod tests {
     }
 
     #[test]
+    fn each_place_says_what_there_is_to_do() {
+        let to = |folder: &str| To {
+            trash: (!folder.is_empty()).then(|| Trash {
+                shown: folder.into(),
+                real: folder.into(),
+            }),
+            files: 310,
+            bytes: 5,
+        };
+        let yourself = "Delete this folder yourself to free the space.";
+        let stick = to(r"E:\Backup\SleekTwin Trash");
+        let alone = format!("E: has no {BIN}. {yourself}");
+        assert_eq!(before_note(&stick, false), alone);
+        assert!(before_note(&stick, true).starts_with("310 files, "));
+        assert!(before_note(&stick, true).ends_with(&format!(". {alone}")));
+        let share = to(r"\\nas\photos\SleekTwin Trash");
+        assert_eq!(
+            before_note(&share, false),
+            format!("This drive has no {BIN}. {yourself}")
+        );
+        assert_eq!(before_note(&to(""), false), "");
+        assert!(before_note(&to(""), true).starts_with("310 files, "));
+
+        assert_eq!(
+            back(Goal::OwnTrash, 1),
+            "To put it back, move it out of this folder. It is in the same subfolders as before."
+        );
+        let both = format!("restore them from the {BIN}, or move them out of SleekTwin Trash");
+        assert_eq!(back(Goal::Both, 2), format!("To put them back, {both}."));
+    }
+
+    #[test]
     fn a_file_of_reference_is_not_a_missing_file() {
         let mut some = deleting(3);
         some.stays = Stays {
@@ -632,9 +820,9 @@ mod tests {
                 unknown,
                 names,
             };
-            let words = lost_words(&lost, count);
+            let words = lost_words(&lost, count, Goal::RecycleBin);
             let (what, back) = words.split_once(" To get ").unwrap();
-            let bin = format!(" from the {}.", super::BIN);
+            let bin = format!(" from the {BIN}.");
             (what.to_string(), back.replace(&bin, ""))
         };
         let it = "it back, restore it".to_string();

@@ -39,7 +39,81 @@ impl MainWindow {
                         .overflow_y_scrollbar(),
                 ),
             )
+            // Not with the folders: in a small window, it would be out of sight.
+            .children(self.trash_card(colors, cx))
             .child(self.scan_button(colors, cx))
+    }
+
+    /// What is left to delete by hand. The drive has no more room until this is done.
+    fn trash_card(&self, colors: &Colors, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let left = &self.trashes.left;
+        if left.is_empty() {
+            return None;
+        }
+        let bytes = left.iter().map(|(_, left)| left.bytes).sum();
+        let these = if left.len() == 1 {
+            "this folder"
+        } else {
+            "these folders"
+        };
+        let folders = left.iter().enumerate().map(|(i, (trash, left))| {
+            let around = trash.shown.parent().unwrap_or(&trash.shown);
+            let shown = trash.shown.clone();
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_color(colors.ink)
+                .child(icon(FOLDER, colors.orange))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .truncate()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(name(&trash.shown)),
+                        )
+                        .child(small(colors).truncate().child(around.display().to_string()))
+                        .child(small(colors).truncate().child(files(left.files as usize))),
+                )
+                .child(
+                    button(("show-left", i), "Show")
+                        .outline()
+                        .tooltip("Show in folder")
+                        .on_click(cx.listener(move |_, _, _, cx| cx.reveal_path(&shown))),
+                )
+        });
+        let card = div()
+            .id("trash-left")
+            .test_support()
+            .mx(px(16.))
+            .mt(px(8.))
+            .px(px(12.))
+            .py(px(10.))
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .rounded(px(8.))
+            .bg(colors.orange_soft)
+            .text_color(colors.orange_ink)
+            .child(
+                div()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(format!("{} not freed yet", size(bytes))),
+                    )
+                    .child(
+                        small(colors)
+                            .text_color(colors.orange_ink)
+                            .child(format!("Delete {these} yourself:")),
+                    ),
+            )
+            .children(folders);
+        Some(card.into_any_element())
     }
 
     fn side(
