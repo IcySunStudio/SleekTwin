@@ -16,6 +16,7 @@ use sleektwin_core::{
 
 use crate::results::{Item, Results, Tick, place};
 use crate::session::{Session, Side, name};
+use crate::synced::Online;
 use crate::trash::{Goal, Trash};
 use crate::window::{MainWindow, Mode, Offer, Undo};
 
@@ -61,6 +62,8 @@ pub struct Deleting {
     pub to: Vec<To>,
     /// The files that stay because nothing can be written on their drive, and one of the folders.
     pub stuck: Option<(usize, String)>,
+    /// Those that may also be deleted online.
+    pub online: Vec<Online>,
     /// What is lost once the Recycle Bin is emptied.
     pub lost: Option<Lost>,
     pub step: Step,
@@ -190,6 +193,7 @@ impl Deleting {
             with_folders: true,
             to: Vec::new(),
             stuck: None,
+            online: Vec::new(),
             lost: None,
             step: Step::Ask,
             scroll: ScrollHandle::new(),
@@ -300,6 +304,7 @@ fn plan(results: &Results, session: &Session, mode: Mode, what: What) -> Deletin
         with_folders: true,
         to: places_to(results, session, files.iter().copied()),
         stuck,
+        online: Vec::new(),
         lost: matches!(what, What::Anyway(_)).then(|| lost(results, &files)),
         step: Step::Ask,
         scroll: ScrollHandle::new(),
@@ -312,6 +317,15 @@ fn plan(results: &Results, session: &Session, mode: Mode, what: What) -> Deletin
 
     // How many of these files are inside each folder, at any level.
     let inside = results.count_inside(&goes);
+    let synced = results.synced().filter(|(folder, _)| inside[*folder].0 > 0);
+    let online = synced.map(|(folder, synced)| Online {
+        files: inside[folder].0,
+        folder: synced
+            .is_inside
+            .then(|| name(&session.shown(&synced.folder))),
+        service: synced.service.clone(),
+    });
+    deleting.online = online.collect();
     let is_whole = |folder: usize| results.is_whole(folder, inside[folder].0);
     let roots = results.roots().iter().copied();
     for root in roots
@@ -756,6 +770,7 @@ impl MainWindow {
     fn end_one_file(&mut self, mut outcome: Outcome, cx: &mut Context<Self>) {
         let deleting = self.deleting.take();
         let goal = deleting.as_ref().map(Deleting::goal).unwrap_or_default();
+        let is_online = deleting.as_ref().is_some_and(|d| !d.online.is_empty());
         let name = deleting.and_then(|deleting| deleting.only);
         let (Some(name), Some((_, result))) = (name, outcome.said.pop()) else {
             // Stopped before the file has moved.
@@ -776,7 +791,12 @@ impl MainWindow {
                         removed: outcome.removed,
                     }),
                 });
-                (goal.in_sentence(format!("{name} moved")) + ".", undo)
+                let online = match is_online {
+                    true => " It may also be deleted online.",
+                    false => "",
+                };
+                let moved = goal.in_sentence(format!("{name} moved"));
+                (format!("{moved}.{online}"), undo)
             }
             Err(NotMoved::Gone) => (format!("{name} is not there any more."), None),
             Err(why) => (format!("{name} stays where it is: {why}."), None),
