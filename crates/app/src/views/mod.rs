@@ -9,6 +9,7 @@ pub mod duplicates;
 mod folders;
 mod pick;
 mod picture;
+mod report;
 mod rows;
 mod rules;
 pub mod scan;
@@ -88,7 +89,8 @@ impl Render for MainWindow {
                     .children(self.rules_window(&colors, cx))
                     .children(self.copy_window(&colors, cx))
                     .children(self.delete_window(&colors, cx))
-                    .children(self.about_window(&colors, cx)),
+                    .children(self.about_window(&colors, cx))
+                    .children(self.report_window(&colors, cx)),
             )
     }
 }
@@ -571,6 +573,10 @@ fn toast(toast: &Toast, colors: &Colors, cx: &mut Context<MainWindow>) -> impl I
                 this.show_in_folder(&path, cx);
             })))
         }
+        Offer::Report => {
+            let open = link("open-report", "See the report");
+            Some(open.on_click(cx.listener(|this, _, window, cx| this.open_report(window, cx))))
+        }
     };
     div()
         .id("toast")
@@ -590,6 +596,21 @@ fn toast(toast: &Toast, colors: &Colors, cx: &mut Context<MainWindow>) -> impl I
         .occlude()
         .child(div().min_w_0().child(toast.text.clone()))
         .children(offer)
+        // The others leave by themselves, or can be undone.
+        .when(matches!(toast.offer, Offer::Report), |this| {
+            let close = div()
+                .id("close-toast")
+                .test_support()
+                .flex_shrink_0()
+                .size(px(18.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .child(Icon::new(IconName::Close).size(px(14.)))
+                .on_click(cx.listener(|this, _, _, cx| this.close_toast(cx)));
+            this.child(close)
+        })
 }
 
 fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
