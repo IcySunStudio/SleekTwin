@@ -14,6 +14,7 @@ use sleektwin_core::{
     ToDelete, delete,
 };
 
+use crate::crash::{self, Report};
 use crate::results::{Item, Results, Tick, place};
 use crate::session::{Session, Side, name};
 use crate::synced::Online;
@@ -628,7 +629,7 @@ impl MainWindow {
             let progress = progress.clone();
             async move {
                 // Windows wants a thread of its own for the Recycle Bin.
-                let work = std::thread::spawn(move || {
+                let run = move || {
                     let mut said = Vec::new();
                     let tell = |i: usize, result| said.push((places[i], result));
                     let deleted = delete(&deletion, &progress, tell);
@@ -648,8 +649,9 @@ impl MainWindow {
                         results,
                         removed,
                     }
-                });
-                work.join().ok()
+                };
+                let work = std::thread::spawn(|| crash::during("a deletion", run));
+                work.join().expect("its failures are caught")
             }
         });
         let end = cx.spawn_in(window, async move |this, cx| {
@@ -684,7 +686,7 @@ impl MainWindow {
 
     fn end_delete(
         &mut self,
-        outcome: Option<Outcome>,
+        outcome: Result<Outcome, Box<Report>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -695,13 +697,16 @@ impl MainWindow {
             return;
         };
         let is_closing = run.is_closing;
-        let Some(outcome) = outcome else {
-            // It has never happened. Only a new scan can say what is left.
-            self.deleting = None;
-            self.results = None;
-            self.refresh(cx);
-            let text = "The deletion stopped by itself. Scan again to see what is left.";
-            return self.show_toast(text, Offer::Nothing, false, cx);
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(report) => {
+                // Only a new scan can say what is left.
+                self.deleting = None;
+                self.results = None;
+                self.refresh(cx);
+                let text = "The deletion stopped by itself. Scan again to see what is left.";
+                return self.say_stopped(*report, text, cx);
+            }
         };
         if deleting.is_one_file() {
             self.end_one_file(outcome, cx);
@@ -817,17 +822,28 @@ impl MainWindow {
             removed,
         } = back;
         let before = self.results.as_ref().map(Results::copy);
-        let work = cx.background_spawn(async move {
+        let run = move || -> std::io::Result<Option<Results>> {
             for item in &in_bin {
                 item.put_back()?;
             }
             Ok(before.map(|results| results.with(removed)))
-        });
+        };
+        let work = cx.background_spawn(async move { crash::during("an undo", run) });
         self.toast = None;
         self.putting_back = Some(cx.spawn(async move |this, cx| {
-            let result: std::io::Result<Option<Results>> = work.await;
+            let result = work.await;
             this.update(cx, |this, cx| {
                 this.putting_back = None;
+                let result = match result {
+                    Ok(result) => result,
+                    Err(report) => {
+                        this.forget_deletions();
+                        let text = format!(
+                            "The undo stopped by itself. Scan again to see whether {name} is back."
+                        );
+                        return this.say_stopped(*report, text, cx);
+                    }
+                };
                 let text = match result {
                     Ok(results) => {
                         if let Some(results) = results {

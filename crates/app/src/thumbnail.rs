@@ -14,7 +14,7 @@ pub fn thumbnail(path: &Path) -> Option<DynamicImage> {
     let path = HSTRING::from(path);
     // Windows wants each thread that asks for a picture to be prepared for it. With a thread of its own,
     // the others are not affected.
-    let asked = std::thread::spawn(move || {
+    let ask = move || {
         #[allow(unsafe_code)] // Each start has its end, after everything made in between is gone.
         unsafe {
             CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok()?;
@@ -22,8 +22,9 @@ pub fn thumbnail(path: &Path) -> Option<DynamicImage> {
             CoUninitialize();
             picture
         }
-    });
-    asked.join().ok()?
+    };
+    let asked = std::thread::spawn(|| crate::crash::expected(ask));
+    asked.join().ok()??
 }
 
 #[cfg(windows)]
