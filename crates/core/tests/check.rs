@@ -216,7 +216,11 @@ fn hidden_files_are_checked() {
 
 #[test]
 fn copies_in_a_recycle_bin_do_not_count() {
-    for bin in ["$RECYCLE.BIN/S-1-5/$R1.jpg", "@Recycle/a.jpg"] {
+    for bin in [
+        "$RECYCLE.BIN/S-1-5/$R1.jpg",
+        "@Recycle/a.jpg",
+        "SleekTwin Trash/Phone/a.jpg",
+    ] {
         let disk = Disk::new();
         disk.write("cleanup/a.jpg", "photo");
         disk.write(&format!("reference/{bin}"), "photo");
