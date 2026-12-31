@@ -1,0 +1,31 @@
+# Temporary: why is the window empty on Ubuntu 22.04?
+name: Diagnosis
+on:
+  push:
+    branches: [feat/first-release]
+    paths: [.github/workflows/diag.yml, .github/scripts/diag.sh]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  look:
+    name: Look (${{ matrix.system }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ["ubuntu:22.04", "debian:12", "ubuntu:24.04"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          run-id: 53045888625
+          github-token: ${{ github.token }}
+          pattern: SleekTwin-*.deb
+          path: packages
+          merge-multiple: true
+          skip-decompress: true
+      - run: ls -l packages && docker run --rm --volume "$PWD/packages:/packages:ro" --volume "$PWD/.github/scripts:/scripts:ro" "${{ matrix.system }}" bash /scripts/diag.sh
