@@ -14,7 +14,6 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use sleektwin_core::BIN;
 use sleektwin_core::text::{files, number, several, size};
 
 use super::button;
@@ -25,6 +24,7 @@ use crate::kind::Kind;
 use crate::panels::{Layout, Panel};
 use crate::results::{Filter, Item, Results, Row, Sort, Tone, before, place};
 use crate::session::{Side, name};
+use crate::trash::Goal;
 use crate::window::{MainWindow, Mode};
 
 /// Every row has the same height, so that only those on the screen are drawn.
@@ -291,7 +291,7 @@ impl MainWindow {
                 let bytes = (totals.files > 0).then_some(totals.bytes);
                 let note = match ticked.files {
                     0 => note,
-                    n => format!("{} to the {BIN}", files(n)),
+                    n => Goal::of([results.destination(path)]).in_sentence(files(n)),
                 };
                 (("folder", folder), note, bytes, None)
             }

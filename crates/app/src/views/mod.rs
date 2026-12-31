@@ -25,7 +25,7 @@ use crate::colors::{Colors, START_OVER};
 use crate::panels::Panel;
 use crate::results::{Results, Tick, Ticked};
 use crate::session::Side;
-use crate::window::{MainWindow, Mode, Offer, Toast};
+use crate::window::{Change, MainWindow, Mode, Offer, Toast};
 
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -214,24 +214,31 @@ impl MainWindow {
 
     /// The message about it goes away after a few seconds. This stays until something else is done.
     fn last_change_line(&self, colors: &Colors, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (said, can_undo) = self.last_change()?;
+        let (said, change) = self.last_change()?;
         let action = |id, label: String, icon: IconPath| {
             button(id, label)
                 .ghost()
                 .icon(Icon::empty().path(icon.path()).size(px(15.)))
         };
-        let action = match can_undo {
-            true => action("undo-last", "Undo".into(), IconPath::Undo2)
+        let action = match change {
+            Change::CanUndo => action("undo-last", "Undo".into(), IconPath::Undo2)
                 .tooltip("Ctrl+Z")
                 .disabled(self.is_busy())
                 .on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
-            false => action(
+            Change::InBin => action(
                 "open-bin-last",
                 format!("Open {BIN}"),
                 IconPath::ExternalLink,
             )
             .tooltip("Restore the files from there")
             .on_click(cx.listener(|this, _, _, cx| this.open_recycle_bin(cx))),
+            Change::InTrash(trash) => action(
+                "show-trash-last",
+                "Show in folder".into(),
+                IconPath::ExternalLink,
+            )
+            .tooltip("Move the files out of this folder to put them back")
+            .on_click(cx.listener(move |_, _, _, cx| cx.reveal_path(&trash))),
         };
         Some(
             div()
