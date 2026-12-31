@@ -481,7 +481,7 @@ pub fn buttons() -> Div {
 }
 
 /// The end of the path stays when there is not enough room.
-fn folder_name(path: &std::path::Path, colors: &Colors) -> impl IntoElement {
+pub fn folder_name(path: &std::path::Path, colors: &Colors) -> impl IntoElement {
     let around = path.parent().map(|_| {
         let full = path.display().to_string();
         full.strip_suffix(&name(path)).map(String::from)
