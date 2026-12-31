@@ -24,7 +24,7 @@ fn wide(text: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
     text.as_ref().encode_wide().chain([0]).collect()
 }
 
-/// One at a time: Windows fails when two folders are declared at once for the first time.
+/// Windows can refuse the first folder of a drive when another one is declared at the same time.
 static TURN: Mutex<()> = Mutex::new(());
 
 /// Until the end of the test, Windows believes that this folder is synced.
@@ -52,24 +52,15 @@ impl Cloud {
             ..CF_SYNC_POLICIES::default()
         };
         let _turn = TURN.lock();
-        let mut result = -1;
-        for attempt in 1..=5 {
-            // SAFETY: all the texts end with a zero, and everything lives until the end of the call.
-            result = unsafe {
-                CfRegisterSyncRoot(
-                    path.as_ptr(),
-                    &registration,
-                    &policies,
-                    CF_REGISTER_FLAG_NONE,
-                )
-            };
-            let text = format!("TIMING attempt {attempt}: {result:#x}\n");
-            std::io::Write::write_all(&mut std::io::stderr(), text.as_bytes()).unwrap();
-            if result >= 0 {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(300));
-        }
+        // SAFETY: all the texts end with a zero, and everything lives until the end of the call.
+        let result = unsafe {
+            CfRegisterSyncRoot(
+                path.as_ptr(),
+                &registration,
+                &policies,
+                CF_REGISTER_FLAG_NONE,
+            )
+        };
         assert!(result >= 0, "{result:#x}");
         Cloud(folder.to_path_buf())
     }
@@ -178,18 +169,6 @@ fn windows_knows_the_synced_folders() {
 
     drop(service);
     assert_eq!(synced_by(&phone), None);
-
-    // Only to know how long it takes. To remove.
-    let folders: Vec<PathBuf> = (0..1000)
-        .map(|i| disk.join(format!("many/{}/{i}", i % 10)))
-        .collect();
-    folders
-        .iter()
-        .for_each(|folder| fs::create_dir_all(folder).unwrap());
-    let start = std::time::Instant::now();
-    assert!(folders.iter().all(|folder| synced_by(folder).is_none()));
-    let text = format!("TIMING 1000 folders: {:?}", start.elapsed());
-    std::io::Write::write_all(&mut std::io::stderr(), text.as_bytes()).unwrap();
 }
 
 /// Windows does not keep such a file in the Recycle Bin.
