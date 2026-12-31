@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use walkdir::WalkDir;
 
+use crate::Rule;
 use crate::copy::numbered;
 use crate::recycle::{has_recycle_bin, rename_without_replacing};
 
@@ -56,6 +57,7 @@ fn trash_for(
 /// What is left to delete by hand.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Left {
+    /// Without those of the system, such as `Thumbs.db`: they are not in the numbers of the deletion either.
     pub files: u64,
     pub bytes: u64,
 }
@@ -64,9 +66,13 @@ pub struct Left {
 pub fn left_in(trash: &Path) -> Option<Left> {
     fs::symlink_metadata(trash).ok().filter(|m| m.is_dir())?;
     let mut left = Left::default();
+    let leftovers = Rule::leftovers();
     for entry in WalkDir::new(trash).into_iter().flatten() {
         if !entry.file_type().is_dir() {
-            left.files += 1;
+            let is_leftover = leftovers
+                .iter()
+                .any(|rule| rule.matches(entry.path(), true));
+            left.files += u64::from(!is_leftover);
             left.bytes += entry.metadata().map_or(0, |m| m.len());
         }
     }
@@ -238,6 +244,10 @@ mod tests {
         assert_eq!(disk.read("SleekTwin Trash/Phone/Ski/b.jpg"), "ski");
         assert!(!file.exists() && !folder.exists());
         assert_eq!(left_in(&trash), Some(Left { files: 2, bytes: 8 }));
+        // It takes some space, but the user has never heard of it.
+        disk.write("SleekTwin Trash/Phone/Ski/Thumbs.db", "12");
+        let left = left_in(&trash).unwrap();
+        assert_eq!((left.files, left.bytes), (2, 10));
         assert_eq!(left_in(&disk.path("Not there")), None);
     }
 
