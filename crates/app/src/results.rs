@@ -21,7 +21,8 @@ use sleektwin_core::{
 
 use crate::duplicates::{self, Duplicates, Ground, Kind};
 use crate::session::{How, Place, Session, Side, name};
-use crate::trash::{Goal, destination};
+use crate::synced::{self, Synced};
+use crate::trash::destination;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Item {
@@ -157,6 +158,7 @@ pub struct Results {
     protected: Vec<bool>,
     /// Where the files of each Cleanup folder go when they are deleted.
     destinations: Vec<(PathBuf, Destination)>,
+    synced: Vec<Synced>,
     ticks: ticks::Both,
 }
 
@@ -167,6 +169,7 @@ pub struct Copy {
     report: Report,
     paused_at: Option<f32>,
     destinations: Vec<(PathBuf, Destination)>,
+    synced: Vec<Synced>,
 }
 
 impl Copy {
@@ -209,6 +212,7 @@ impl Copy {
         Results {
             not_scanned: self.not_scanned,
             paused_at: self.paused_at,
+            synced: self.synced,
             ..Results::with(self.checked, self.report, self.destinations)
         }
     }
@@ -254,7 +258,13 @@ impl Results {
         let cleanup = checked.folders(Side::Cleanup).iter();
         let destinations = cleanup.map(|folder| (folder.real.clone(), destination(&folder.real)));
         let destinations = destinations.collect();
-        Results::with(checked, report, destinations)
+        let mut results = Results::with(checked, report, destinations);
+        // Not over the network, nor on a stick.
+        let is_fast = |path: &Path| *results.destination(path) == Destination::RecycleBin;
+        let folders = results.folders.iter();
+        let folders = folders.map(|folder| (folder.path.as_path(), folder.parent));
+        results.synced = synced::find(folders, is_fast);
+        results
     }
 
     fn with(
@@ -285,6 +295,7 @@ impl Results {
             paused_at: None,
             protected: Vec::new(),
             destinations,
+            synced: Vec::new(),
             ticks: ticks::Both::default(),
             checked,
             not_scanned: Vec::new(),
@@ -450,28 +461,7 @@ impl Results {
             report: self.report.clone(),
             paused_at: self.paused_at,
             destinations: self.destinations.clone(),
-        }
-    }
-
-    /// Where the files of each Cleanup folder go.
-    pub fn destinations(&self) -> &[(PathBuf, Destination)] {
-        &self.destinations
-    }
-
-    pub fn destination(&self, path: &Path) -> &Destination {
-        let mut destinations = self.destinations.iter();
-        let found = destinations.find(|(folder, _)| path.starts_with(folder));
-        found.map_or(&Destination::RecycleBin, |(_, place)| place)
-    }
-
-    /// How to call the place where these files go. They are only looked for when it depends on them.
-    pub fn goal(&self, files: impl FnOnce() -> Vec<usize>) -> Goal {
-        match Goal::of(self.destinations.iter().map(|(_, place)| place)) {
-            Goal::Both => {
-                let files = files();
-                Goal::of(files.iter().map(|f| self.destination(&self.file(*f).path)))
-            }
-            goal => goal,
+            synced: self.synced.clone(),
         }
     }
 
@@ -1689,6 +1679,7 @@ fn leading_number(text: &str) -> (&str, &str) {
     text.split_at(end.unwrap_or(text.len()))
 }
 
+mod places;
 mod ticks;
 pub use ticks::{Pick, Tick, Ticked, ToPick};
 
