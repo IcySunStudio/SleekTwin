@@ -32,6 +32,9 @@ features = [
 gpui-kit = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true
 
+[build-dependencies]
+serde_json.workspace = true
+
 [target.'cfg(windows)'.build-dependencies]
 ico.workspace = true
 resvg.workspace = true
