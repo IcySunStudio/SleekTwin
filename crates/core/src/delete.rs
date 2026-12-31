@@ -1,4 +1,5 @@
-//! Moves files of Cleanup to the Recycle Bin, once it is sure again that each one has a copy that stays.
+//! Moves files of Cleanup to the Recycle Bin, or to what takes its place, once it is sure again that each one has
+//! a copy that stays.
 //!
 //! A folder goes in one piece when nothing would be left in it, so that it can be put back in one piece.
 
@@ -14,6 +15,7 @@ use std::time::SystemTime;
 use crate::Rule;
 use crate::identity::{identify, is_same_place};
 use crate::list::{ONLY_ONLINE, is_online_only, is_recycle_bin};
+use crate::own_trash;
 use crate::recycle::{Bin, InBin};
 
 /// How many files are moved at once. The system is much faster that way, but cannot be stopped in between.
@@ -44,6 +46,9 @@ pub struct Deletion {
     pub leftovers: Vec<Rule>,
     /// The folders of the system and of the programs. Nothing in them ever goes.
     pub system: Vec<Rule>,
+    /// For the chosen folders on a drive without a bin: where their files go, as in
+    /// [`Destination::OwnTrash`](crate::Destination::OwnTrash). Without it, their files stay.
+    pub own_trash: Vec<(PathBuf, PathBuf)>,
     /// Another bin than the one of the user, for the tests. Windows has no other one.
     pub bin: Option<PathBuf>,
 }
@@ -102,7 +107,7 @@ impl DeleteProgress {
     }
 }
 
-/// Moves these files to the Recycle Bin, and tells for each one whether it is gone, or why it is still
+/// Moves these files away, and tells for each one whether it is gone, or why it is still
 /// there. After [`DeleteProgress::cancel`], nothing is said of the files that are left.
 pub fn delete(
     deletion: &Deletion,
@@ -399,11 +404,38 @@ impl<'a, T: FnMut(usize, Result<(), NotMoved>)> Work<'a, T> {
         }
     }
 
-    fn is_in(&mut self, path: &Path, place: Option<PathBuf>) {
-        self.in_bin.extend(place.map(|place| InBin {
-            path: path.to_path_buf(),
-            place,
-        }));
+    /// The folder that takes the place of the bin for this path, if its drive has none.
+    fn own_trash(&self, path: &Path) -> Option<&'a Path> {
+        let mut folders = self.deletion.own_trash.iter();
+        let (_, trash) = folders.find(|(folder, _)| path.starts_with(folder))?;
+        Some(trash)
+    }
+
+    /// Moves each of them, or says why it is still there.
+    fn take(&mut self, paths: &[PathBuf]) -> Vec<io::Result<()>> {
+        let own: Vec<_> = paths.iter().map(|path| self.own_trash(path)).collect();
+        let others = paths.iter().zip(&own).filter(|(_, own)| own.is_none());
+        let others: Vec<PathBuf> = others.map(|(path, _)| path.clone()).collect();
+        let mut others = match others.is_empty() {
+            true => Vec::new(),
+            false => self.bin.take(&others),
+        }
+        .into_iter();
+        let mut results = Vec::with_capacity(paths.len());
+        for (path, own) in paths.iter().zip(own) {
+            let place = match own {
+                Some(trash) => own_trash::take(trash, path).map(Some),
+                None => others.next().unwrap_or(Ok(None)),
+            };
+            results.push(place.map(|place| {
+                self.in_bin.extend(place.map(|place| InBin {
+                    path: path.clone(),
+                    place,
+                    own_trash: own.map(Path::to_path_buf),
+                }));
+            }));
+        }
+        results
     }
 
     fn move_files(&mut self, files: &[usize]) {
@@ -411,10 +443,9 @@ impl<'a, T: FnMut(usize, Result<(), NotMoved>)> Work<'a, T> {
             .iter()
             .map(|i| self.deletion.files[*i].path.clone())
             .collect();
-        let results = self.bin.take(&paths);
+        let results = self.take(&paths);
         for ((&i, path), result) in files.iter().zip(&paths).zip(results) {
             self.planned.remove(path.as_path());
-            let result = result.map(|place| self.is_in(path, place));
             self.done(
                 i,
                 result.map_err(|error| NotMoved::Refused(error.to_string())),
@@ -437,26 +468,55 @@ impl<'a, T: FnMut(usize, Result<(), NotMoved>)> Work<'a, T> {
         }
         // The folder may have to stay now, because of one of its files or of something new.
         for piece in self.pieces(&good) {
+            if self.progress.is_cancelled() {
+                break;
+            }
             match piece {
                 Piece::File(i) => self.move_files(&[i]),
                 Piece::Folder(folder, files) => {
-                    let result = self.bin.take(std::slice::from_ref(&folder)).pop();
-                    if let Some(Ok(place)) = result {
-                        self.is_in(&folder, place);
+                    let result = self.take(std::slice::from_ref(&folder)).pop();
+                    if let Some(Ok(())) = result {
                         for i in files {
                             self.planned.remove(&*self.deletion.files[i].path);
                             self.done(i, Ok(()));
                         }
                     } else {
-                        // One of its files may be in use. The others can still go.
-                        files
-                            .chunks(TOGETHER)
-                            .for_each(|files| self.move_files(files));
+                        // One of its files may be in use. The others can still go. Or the folder that takes the
+                        // place of the bin has already some of its files, and gets the others.
+                        for files in files.chunks(TOGETHER) {
+                            if self.progress.is_cancelled() {
+                                break;
+                            }
+                            self.move_files(files);
+                        }
+                        let trash = self.own_trash(&folder);
+                        if let Some(trash) = trash.filter(|_| !self.progress.is_cancelled()) {
+                            self.move_leftovers(&folder, trash);
+                        }
                     }
                 }
             }
         }
         self.tidy(folder);
+    }
+
+    /// Once the files of a folder have gone one by one. Nothing happens when something else is left in it.
+    fn move_leftovers(&mut self, folder: &Path, trash: &Path) {
+        if !self.would_be_empty(folder, &mut HashMap::new()) {
+            return;
+        }
+        let Ok(entries) = fs::read_dir(folder) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                self.move_leftovers(&path, trash);
+            } else if self.is_leftover(&path) {
+                // It has no content to lose: if it stays, its folder does too, and that is all.
+                let _ = own_trash::take(trash, &path);
+            }
+        }
     }
 
     /// Removes the folders that are empty after all. Only possible for an empty one, so nothing can be lost.
