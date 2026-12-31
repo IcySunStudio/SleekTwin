@@ -9,6 +9,7 @@ mod one_by_one;
 mod own_trash;
 mod rules;
 mod synced;
+mod updates;
 
 use std::fs;
 use std::path::PathBuf;

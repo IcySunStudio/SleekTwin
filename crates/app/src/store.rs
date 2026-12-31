@@ -20,6 +20,8 @@ pub struct Settings {
     pub copy_to: Option<PathBuf>,
     /// What takes the place of the Recycle Bin on some drives, and is left to delete by hand.
     pub trashes: Vec<Trash>,
+    /// The user does not want to know about the new versions.
+    pub no_updates: bool,
     #[serde(flatten)]
     pub session: Session,
 }
@@ -112,6 +114,7 @@ mod tests {
             shown: "K:\\SleekTwin Trash".into(),
             real: folder.path().join("SleekTwin Trash"),
         }];
+        settings.no_updates = true;
         for _ in 0..2 {
             store.save(&settings).unwrap();
             assert_eq!(store.load(), settings);

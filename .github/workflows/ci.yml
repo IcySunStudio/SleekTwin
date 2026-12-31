@@ -57,9 +57,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: Windows, os: windows-latest, exe: .exe }
+          - { name: Windows, os: windows-latest, folder: windows, make: packaging/windows/build.ps1, installer: "*-setup.exe", alone: "*.zip" }
           # Not the latest: an app built on a new Linux does not start on the older ones.
-          - { name: Linux, os: ubuntu-24.04, exe: "" }
+          - { name: Linux, os: ubuntu-24.04, folder: linux, make: bash packaging/linux/build.sh, installer: "*.deb", alone: "*.tar.gz" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,29 +72,43 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build
         run: cargo build --release --locked
-      # Nobody opens the app by hand for every change, so check that its window really appears.
-      - name: Open and close the app
+      # The files that users download. Release.yml takes them from here.
+      - name: Make the packages
+        run: ${{ matrix.make }} packages
+      # Nobody installs the app by hand for every change, so check that it works and that its window really appears.
+      - name: Try the installer
         if: runner.os == 'Windows'
-        run: .github/scripts/open-app.ps1 target/release/sleektwin.exe window.png
-      - name: Attach a picture of the window
-        if: runner.os == 'Windows' && !cancelled()
+        run: .github/scripts/try-installer.ps1 (Resolve-Path packages/*-setup.exe)
+      - name: Try the .deb on the oldest systems
+        if: runner.os == 'Linux'
+        run: |
+          for system in ubuntu:22.04 debian:12; do
+            pictures="$PWD/pictures/${system%:*}"
+            mkdir -p "$pictures"
+            docker run --rm --volume "$PWD/packages:/packages:ro" --volume "$PWD/.github/scripts:/scripts:ro" \
+              --volume "$pictures:/pictures" "$system" bash /scripts/try-deb.sh /packages /pictures
+          done
+      - name: Attach the pictures of these trials
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          path: window.png
-          archive: false
+          name: pictures-${{ matrix.folder }}
+          path: pictures
           if-no-files-found: warn
           retention-days: 30
-      - name: Attach the app to this run
+      - name: Attach the installer
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          path: target/release/sleektwin${{ matrix.exe }}
+          path: packages/${{ matrix.installer }}
           archive: false
           if-no-files-found: error
           retention-days: 30
-      - name: Attach the command line to this run
+      - name: Attach the app without the installer
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          path: target/release/sleektwin-cli${{ matrix.exe }}
+          path: packages/${{ matrix.alone }}
           archive: false
           if-no-files-found: error
           retention-days: 30
