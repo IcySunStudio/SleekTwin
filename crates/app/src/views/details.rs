@@ -11,7 +11,7 @@ use gpui_kit::component::{Disableable, Icon, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use sleektwin_core::text::{files, number, several, size};
-use sleektwin_core::{BIN, Doubt, ONLY_ONLINE, Status, Suspect};
+use sleektwin_core::{Doubt, ONLY_ONLINE, Status, Suspect};
 
 use super::button;
 use super::folders::{icon, small};
@@ -118,6 +118,9 @@ impl MainWindow {
                     }
                     Status::Ignored(_) => "Not checked, may be your only copy.",
                     Status::Leftover(_) => "Made by the system, goes with its folder.",
+                    Status::System(_) if results.is_own_trash(item) => {
+                        "Not checked. Delete this folder yourself to free the space."
+                    }
                     Status::System(_) => "Not checked, and never deleted.",
                     Status::Empty => "Empty, nothing to lose.",
                     Status::Safe(_) => "",
@@ -131,7 +134,12 @@ impl MainWindow {
                 }
                 if let Status::System(_) = &file.status {
                     let picture = icon(FOLDER, colors.muted).size(px(24.)).into_any_element();
-                    return Some(self.system_details(path, picture, note, colors, cx));
+                    let kind = match results.is_own_trash(item) {
+                        true => "Files that you have deleted",
+                        false => "System folder",
+                    };
+                    let title = title(picture, name(path), kind.into(), colors);
+                    return Some(self.system_details(path, title, note, colors, cx));
                 }
                 let kind = path.extension().map(|e| e.to_string_lossy().to_uppercase());
                 let mut kind = kind.map_or("File".into(), |kind| format!("{kind} file"));
@@ -254,28 +262,34 @@ impl MainWindow {
         let Some(results) = &self.results else {
             return String::new();
         };
-        match what {
-            What::Ticked => format!("Move to {BIN}…"),
+        let goal = match what {
+            What::Ticked => self.ticks.goal,
+            // `Anyway` is only for a folder or a file.
+            What::Safe(item) | What::Anyway(item) => results.goal_of(item, false),
+        };
+        let (words, dots) = match what {
+            What::Ticked | What::Anyway(Item::File(_)) => ("Move".into(), "…"),
             What::Safe(item) => {
                 let count = results.safe_count(item);
                 match item {
                     Item::Folder(folder) if results.is_whole(folder, count) => {
-                        format!("Move the folder to {BIN}…")
+                        ("Move the folder".into(), "…")
                     }
-                    Item::Folder(_) => format!("Move {} to {BIN}…", several(count, "safe file")),
-                    _ if count > 1 => format!("Move {} to {BIN}…", files(count)),
-                    _ => format!("Move to {BIN}"),
+                    Item::Folder(_) => (format!("Move {}", several(count, "safe file")), "…"),
+                    _ if count > 1 => (format!("Move {}", files(count)), "…"),
+                    _ => ("Move".into(), ""),
                 }
             }
             What::Anyway(Item::Folder(folder)) => {
                 let count = results.all_files(Item::Folder(folder)).len();
                 match results.is_whole(folder, count) {
-                    true => format!("Move the whole folder to {BIN}…"),
-                    false => format!("Move all {} to {BIN}…", files(count)),
+                    true => ("Move the whole folder".into(), "…"),
+                    false => (format!("Move all {}", files(count)), "…"),
                 }
             }
-            What::Anyway(_) => format!("Move to {BIN}…"),
-        }
+            What::Anyway(_) => ("Move".into(), "…"),
+        };
+        goal.on_button(words) + dots
     }
 
     /// The icon of a file is larger when it has no picture above.
@@ -318,7 +332,7 @@ impl MainWindow {
     fn system_details(
         &self,
         path: &Path,
-        picture: AnyElement,
+        title: AnyElement,
         note: String,
         colors: &Colors,
         cx: &mut Context<Self>,
@@ -333,10 +347,7 @@ impl MainWindow {
             path: Some(path.to_path_buf()),
             bin: None,
         };
-        vec![
-            title(picture, name(path), "System folder".into(), colors),
-            here.draw(self, colors, cx),
-        ]
+        vec![title, here.draw(self, colors, cx)]
     }
 
     pub fn ignore_button(&self, item: Item, cx: &mut Context<Self>) -> Option<AnyElement> {
