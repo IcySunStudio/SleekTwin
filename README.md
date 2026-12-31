@@ -31,7 +31,8 @@ It also finds duplicates: files and folders that exist more than once.
 - **No guessing**: a file is only called safe to delete once its whole content has been compared.
 - **Copy of missing files**: they go to the folder of your choice, and each copy is read again to be sure
   that it is identical. Nothing is ever replaced.
-- **Careful deletion**: files go to the Recycle Bin, after a last check that a copy stays.
+- **Careful deletion**: files go to the Recycle Bin, or to a folder on drives that have none, after a last check that
+  a copy stays.
 - **CSV export**: the list on screen, for a spreadsheet.
 
 It runs on Windows and Linux.

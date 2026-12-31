@@ -5,6 +5,7 @@ use std::time::Duration;
 use tempfile::TempDir;
 
 use super::*;
+use crate::own_trash::OWN_TRASH;
 
 struct Disk {
     folder: TempDir,
@@ -455,6 +456,202 @@ fn many_files_are_told_one_by_one() {
     assert_eq!(fs::read_dir(disk.path("Phone")).unwrap().count(), 1);
 }
 
+/// As on a USB stick: the files of `Phone` go to a folder next to it.
+fn without_bin(disk: &Disk, mut deletion: Deletion) -> Deletion {
+    deletion.own_trash = vec![(disk.path("Phone"), disk.path(OWN_TRASH))];
+    deletion
+}
+
+#[test]
+fn a_drive_without_a_bin_has_a_folder_instead() {
+    let disk = Disk::new();
+    let deletion = disk.deletion(&[
+        ("Phone/Camera/a.jpg", &["Photos/a.jpg"]),
+        ("Phone/Camera/07/b.jpg", &["Photos/b.jpg"]),
+        ("Phone/c.jpg", &["Photos/c.jpg"]),
+    ]);
+    disk.write("Phone/Camera/Thumbs.db", "made by Windows");
+    let (said, gone) = disk.delete(&without_bin(&disk, deletion));
+    assert_eq!(said, [GONE, GONE, GONE]);
+    assert_eq!(gone, [disk.path("Phone")]);
+    let trash = disk.path("SleekTwin Trash/Phone");
+    for name in ["Camera/a.jpg", "Camera/07/b.jpg", "c.jpg"] {
+        assert_eq!(fs::read_to_string(trash.join(name)).unwrap(), "photo");
+    }
+    assert!(trash.join("Camera/Thumbs.db").exists());
+    // It went in one piece, and not to the bin.
+    assert_eq!((disk.in_bin.take().len(), disk.in_bin("Phone")), (1, 0));
+}
+
+/// Moving `Phone` out of the trash once is enough to put everything back.
+#[test]
+fn a_folder_joins_its_files_that_are_already_there() {
+    let disk = Disk::new();
+    let first = disk.deletion(&[("Phone/Camera/a.jpg", &["Photos/a.jpg"])]);
+    disk.write("Phone/Camera/only here.jpg", "only here");
+    assert_eq!(disk.delete(&without_bin(&disk, first)).0, [GONE]);
+    fs::remove_file(disk.path("Phone/Camera/only here.jpg")).unwrap();
+
+    let second = disk.deletion(&[
+        ("Phone/Camera/a.jpg", &["Photos/a.jpg"]),
+        ("Phone/Camera/b.jpg", &["Photos/b.jpg"]),
+        ("Phone/Camera/07/c.jpg", &["Photos/c.jpg"]),
+    ]);
+    disk.write("Phone/Camera/07/Thumbs.db", "made by Windows");
+    let (said, gone) = disk.delete(&without_bin(&disk, second));
+    assert_eq!(said, [GONE, GONE, GONE]);
+    assert_eq!(gone, [disk.path("Phone")]);
+    let trash = disk.path("SleekTwin Trash/Phone/Camera");
+    for name in ["a.jpg", "a (2).jpg", "b.jpg", "07/c.jpg", "07/Thumbs.db"] {
+        assert!(trash.join(name).exists(), "{name}");
+    }
+    assert_eq!(
+        fs::read_dir(disk.path("SleekTwin Trash")).unwrap().count(),
+        1
+    );
+}
+
+/// The same, when something in the folder has to stay.
+#[test]
+fn what_is_not_known_stays_out_of_the_trash() {
+    let disk = Disk::new();
+    let first = disk.deletion(&[("Phone/Camera/a.jpg", &["Photos/a.jpg"])]);
+    let only_here = disk.write("Phone/Camera/only here.jpg", "only here");
+    assert_eq!(disk.delete(&without_bin(&disk, first)).0, [GONE]);
+    let second = disk.deletion(&[
+        ("Phone/Camera/b.jpg", &["Photos/b.jpg"]),
+        ("Phone/Camera/07/c.jpg", &["Photos/c.jpg"]),
+    ]);
+    let leftover = disk.write("Phone/Camera/Thumbs.db", "made by Windows");
+    // It appears while the files are moved, one by one.
+    let progress = DeleteProgress::default();
+    let new = disk.path("Phone/Camera/07/new.jpg");
+    fs::create_dir_all(disk.path("SleekTwin Trash/Phone/Camera/07")).unwrap();
+    let (said, gone) = disk.delete_until(&without_bin(&disk, second), &progress, |i| {
+        // `c.jpg` is the first one, and its folder is about to be tidied.
+        if i == 1 {
+            fs::write(&new, "new").unwrap();
+        }
+    });
+    assert_eq!(said, [GONE, GONE]);
+    assert!(gone.is_empty() && only_here.exists() && leftover.exists() && new.exists());
+}
+
+#[test]
+fn files_that_go_one_by_one_can_be_stopped() {
+    let disk = Disk::new();
+    let names: Vec<String> = (0..120).map(|i| format!("Phone/A/{i:03}.jpg")).collect();
+    let files: Vec<(&str, &[&str])> = names
+        .iter()
+        .map(|name| (name.as_str(), &["Photos/a.jpg"][..]))
+        .collect();
+    let deletion = without_bin(&disk, disk.deletion(&files));
+    let leftover = disk.write("Phone/A/Thumbs.db", "made by Windows");
+    // Its name is already taken there.
+    fs::create_dir_all(disk.path("SleekTwin Trash/Phone/A")).unwrap();
+    let progress = DeleteProgress::default();
+    let (said, gone) = disk.delete_until(&deletion, &progress, |_| progress.cancel());
+    let moved = said.iter().filter(|said| **said == GONE).count();
+    assert_eq!((moved, gone.len()), (TOGETHER, 0));
+    assert!(said[TOGETHER..].iter().all(Option::is_none) && leftover.exists());
+}
+
+#[test]
+fn a_whole_drive_has_the_folder_inside() {
+    let disk = Disk::new();
+    let mut deletion = disk.deletion(&[
+        ("Phone/Camera/a.jpg", &["Photos/a.jpg"]),
+        ("Phone/b.jpg", &["Photos/b.jpg"]),
+    ]);
+    let trash = disk.path("Phone").join(OWN_TRASH);
+    deletion.own_trash = vec![(disk.path("Phone"), trash.clone())];
+    for _ in 0..2 {
+        let (said, gone) = disk.delete(&deletion);
+        assert_eq!(said, [GONE, GONE]);
+        assert!(gone.is_empty());
+        assert!(trash.join("Camera/a.jpg").exists() && trash.join("b.jpg").exists());
+        assert_eq!(fs::read_dir(disk.path("Phone")).unwrap().count(), 1);
+        // What is there never goes again, even when it was chosen with the rest.
+        let files = [("Phone/SleekTwin Trash/b.jpg", &["Photos/b.jpg"][..])];
+        let again = disk.deletion(&files);
+        assert!(stays(&disk.delete(&again).0[0], "in a recycle bin"));
+        deletion = Deletion {
+            own_trash: deletion.own_trash,
+            ..disk.deletion(&[
+                ("Phone/Camera/a.jpg", &["Photos/a.jpg"]),
+                ("Phone/b.jpg", &["Photos/b.jpg"]),
+            ])
+        };
+    }
+    assert!(trash.join("Camera/a (2).jpg").exists() && trash.join("b (2).jpg").exists());
+}
+
+#[test]
+fn each_drive_has_its_own_way() {
+    let disk = Disk::new();
+    let mut deletion = disk.deletion(&[
+        ("Laptop/a.jpg", &["Photos/a.jpg"]),
+        ("Laptop/b.jpg", &["Photos/b.jpg"]),
+        ("Phone/c.jpg", &["Photos/c.jpg"]),
+        ("Phone/d.jpg", &["Photos/d.jpg"]),
+    ]);
+    // So that they go one by one, and all together.
+    for name in ["Laptop", "Phone"] {
+        disk.write(&format!("{name}/only here.jpg"), "only here");
+    }
+    deletion.folders.push(disk.path("Laptop"));
+    let (said, _) = disk.delete(&without_bin(&disk, deletion));
+    assert_eq!(said, [GONE, GONE, GONE, GONE]);
+    assert_eq!(
+        (disk.in_bin("Laptop/a.jpg"), disk.in_bin("Laptop/b.jpg")),
+        (1, 1)
+    );
+    assert_eq!(
+        (disk.in_bin("Phone/c.jpg"), disk.in_bin("Phone/d.jpg")),
+        (0, 0)
+    );
+    let trash = disk.path("SleekTwin Trash");
+    assert!(trash.join("Phone/c.jpg").exists() && trash.join("Phone/d.jpg").exists());
+    assert!(!trash.join("Laptop").exists());
+}
+
+#[test]
+fn a_file_comes_back_from_the_folder_too() {
+    let disk = Disk::new();
+    let deletion = disk.deletion(&[
+        ("Phone/Camera/a.jpg", &["Photos/a.jpg"]),
+        ("Phone/b.jpg", &["Photos/b.jpg"]),
+    ]);
+    disk.write("Phone/Camera/only here.jpg", "only here");
+    disk.write("Phone/only here.jpg", "only here");
+    let deletion = without_bin(&disk, deletion);
+    assert_eq!(disk.delete(&deletion).0, [GONE, GONE]);
+    let trash = disk.path("SleekTwin Trash");
+    let in_bin = disk.in_bin.take();
+    let new = disk.write("Phone/Camera/a.jpg", "new");
+    let back = |name: &str| {
+        let item = in_bin.iter().find(|item| item.path == disk.path(name));
+        item.unwrap().put_back().map_err(|error| error.to_string())
+    };
+    assert!(
+        back("Phone/Camera/a.jpg")
+            .unwrap_err()
+            .contains("something else has its name")
+    );
+    assert_eq!(fs::read_to_string(&new).unwrap(), "new");
+    back("Phone/b.jpg").unwrap();
+    assert!(disk.path("Phone/b.jpg").exists() && trash.join("Phone/Camera/a.jpg").exists());
+    assert!(
+        back("Phone/b.jpg")
+            .unwrap_err()
+            .contains("not in SleekTwin Trash any more")
+    );
+    // Nothing is left to delete by hand after the last one.
+    fs::remove_file(new).unwrap();
+    back("Phone/Camera/a.jpg").unwrap();
+    assert!(!trash.exists());
+}
+
 #[cfg(unix)]
 #[test]
 fn a_link_keeps_its_folder() {
@@ -475,6 +672,7 @@ fn a_link_keeps_its_folder() {
 #[cfg(windows)]
 mod windows {
     use super::*;
+    use crate::Destination;
 
     /// `C:\folder` seen through the network, as `\\localhost\C$\folder`.
     fn through_the_network(path: &Path) -> PathBuf {
@@ -500,6 +698,27 @@ mod windows {
             assert!(stays(&said, "no Recycle Bin"), "{said:?}");
         }
         assert!(crate::has_recycle_bin(&disk.path("Phone/a.jpg")));
+
+        // With the folder that takes its place.
+        let phone = &deletion.folders[0];
+        let trash = through_the_network(&disk.path(OWN_TRASH));
+        assert_eq!(
+            crate::destination(phone),
+            Destination::OwnTrash(trash.clone())
+        );
+        assert!(!trash.exists());
+        deletion.own_trash = vec![(phone.clone(), trash.clone())];
+        let (said, gone) = disk.delete(&deletion);
+        assert_eq!((said, gone), (vec![GONE, GONE], deletion.folders.clone()));
+        assert!(trash.join("Phone").join("B").join("b.jpg").exists());
+        assert_eq!(disk.in_bin("Phone"), 0);
+        for item in disk.in_bin.take() {
+            item.put_back().unwrap();
+        }
+        assert!(!trash.exists() && deletion.files.iter().all(|file| file.path.exists()));
+        // The whole share.
+        let share = trash.ancestors().last().unwrap().to_path_buf();
+        assert_ne!(crate::destination(&share), Destination::RecycleBin);
     }
 
     #[test]

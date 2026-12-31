@@ -4,6 +4,7 @@ mod copy;
 mod delete;
 mod export;
 mod one_by_one;
+mod own_trash;
 mod rules;
 
 use std::fs;
@@ -47,9 +48,12 @@ const PHONE: [(&str, &str); 6] = [
 
 impl App<'_> {
     fn open(cx: &mut TestAppContext) -> App<'_> {
+        App::open_with(Store::nowhere(), cx)
+    }
+
+    fn open_with(store: Store, cx: &mut TestAppContext) -> App<'_> {
         cx.update(gpui_kit::init);
-        let (window, cx) =
-            cx.add_window_view(|window, cx| MainWindow::new(Store::nowhere(), window, cx));
+        let (window, cx) = cx.add_window_view(|window, cx| MainWindow::new(store, window, cx));
         let app = App {
             disk: crate::test_folder(),
             window,

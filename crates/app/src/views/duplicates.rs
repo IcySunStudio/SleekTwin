@@ -9,7 +9,7 @@ use gpui_kit::component::scroll::ScrollableElement;
 use gpui_kit::component::{Icon, v_virtual_list};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use sleektwin_core::BIN;
+use sleektwin_core::Destination;
 use sleektwin_core::text::{files, number, several, size};
 
 use super::details::{Location, title};
@@ -18,8 +18,9 @@ use super::rows::{always_ignore, chip, date, entry, file_icon, mark, pill, shape
 use crate::colors::{Colors, FOLDER, TREE};
 use crate::duplicates::{Kind, Place};
 use crate::preview::{Picture, Preview};
-use crate::results::{Item, Row, before, place};
+use crate::results::{Item, Results, Row, before, place};
 use crate::session::{Side, name};
+use crate::trash::Goal;
 use crate::window::{MainWindow, Mode};
 
 /// Between two blocks, and after the last one.
@@ -504,7 +505,7 @@ impl MainWindow {
                 .truncate()
                 .child(count)
                 .into_any_element(),
-            status(answer.map(|(tone, text)| pill(text, tone, colors))),
+            status(answer.map(|(tone, text)| pill(text, tone, colors)), results),
         ]
     }
 
@@ -545,6 +546,8 @@ impl MainWindow {
                 let copies = duplicates.copies(set, ground);
                 let leaving = copies.filter(|(.., file)| file.is_some_and(|f| goes.contains(&f)));
                 let leaving: Vec<String> = leaving.map(|(_, copy, _)| name(copy)).collect();
+                // Only used when they are all in the same folder.
+                let goal = Goal::of([results.destination(path)]);
                 let copies = duplicates.copies(set, ground);
                 let mut names: Vec<String> = Vec::new();
                 for (_, copy, _) in copies.take(COPIES) {
@@ -561,9 +564,9 @@ impl MainWindow {
                         _ if is_twice && !leaving.is_empty() => {
                             is_leaving = true;
                             match &leaving[..] {
-                                [one] => format!("{one} goes to the {BIN}"),
+                                [one] => goal.in_sentence(format!("{one} goes")),
                                 [one, more @ ..] => {
-                                    format!("{one} and {} more go to the {BIN}", more.len())
+                                    goal.in_sentence(format!("{one} and {} more go", more.len()))
                                 }
                                 [] => String::new(),
                             }
@@ -647,7 +650,7 @@ impl MainWindow {
                     .into_any_element(),
                 false => div().into_any_element(),
             },
-            status(Some(pill(answer, tone, colors))),
+            status(Some(pill(answer, tone, colors)), Some(results)),
         ]
     }
 
@@ -662,19 +665,20 @@ impl MainWindow {
         let results = self.results.as_ref()?;
         let (duplicates, ground) = (results.duplicates(), results.ground());
         // What happens to the files of a line, once the user has chosen.
-        let fate = |line: Item, side: Side, count: usize| -> Option<(String, Hsla)> {
+        let fate = |line: Item, side: Side, path: &Path, count| -> Option<(String, Hsla)> {
+            let goal = Goal::of([results.destination(path)]);
             let choice = results
                 .choice(line, false)
                 .filter(|_| side == Side::Cleanup);
             let (_, words) = choice?;
             Some(match results.ticked(line, false).files {
                 0 => (words, colors.muted),
-                n if n == count => (format!("Goes to the {BIN}"), colors.red_ink),
-                n => (format!("{} to the {BIN}", files(n)), colors.red_ink),
+                n if n == count => (goal.in_sentence("Goes"), colors.red_ink),
+                n => (goal.in_sentence(files(n)), colors.red_ink),
             })
         };
         let location = |index, side, path: &Path, note: String, line: Option<(Item, usize)>| {
-            let fate = line.and_then(|(line, count)| fate(line, side, count));
+            let fate = line.and_then(|(line, count)| fate(line, side, path, count));
             let (fate, note_color) = fate.unwrap_or((String::new(), colors.muted));
             let title = match side {
                 Side::Cleanup => "Cleanup",
@@ -837,10 +841,16 @@ fn no_tick() -> AnyElement {
     div().w(px(16.)).flex_shrink_0().into_any_element()
 }
 
-/// The last column.
-fn status(pill: Option<Div>) -> AnyElement {
+/// The last column. It has room for thousands of files, with the longest name that it can need.
+fn status(pill: Option<Div>, results: Option<&Results>) -> AnyElement {
+    let is_own = |(_, place): &(PathBuf, Destination)| matches!(place, Destination::OwnTrash(_));
+    let width = match results.is_some_and(|r| r.destinations().iter().any(is_own)) {
+        true => 190.,
+        false if cfg!(windows) => 165.,
+        false => 130.,
+    };
     div()
-        .w(px(130.))
+        .w(px(width))
         .flex_shrink_0()
         .flex()
         .children(pill)

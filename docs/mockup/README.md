@@ -31,12 +31,14 @@ when opened directly in a browser.
 | 22. Deleting missing files anyway | `DeleteAnyway.dc.html` |
 | 23. Duplicates, selecting automatically | `PickAuto.dc.html` |
 | 24. Duplicates, copies in the same folder | `PickSame.dc.html` |
+| 25. The same drive as board 21, afterwards | `DeleteLeft.dc.html` |
+| 26. Deleting in a synced folder | `DeleteSynced.dc.html` |
 
 `Main.dc.html` holds the whole interface, and the other boards show it in another state. As it is long, it
 is kept in three parts: `Main.layout.html` (layout), `Main.sample.js` (sample data and colors) and
 `Main.logic.js` (texts and behavior). `python build.py` joins them. `canvas.json` places the boards on the
 canvas.
 
-Drawn, and not in the app yet: board 21.
+Drawn, and not in the app yet: board 26.
 
-Not drawn: the warning for synced folders, keyboard shortcuts, and the settings page.
+Not drawn: files that go to two places at once, keyboard shortcuts, and the settings page.

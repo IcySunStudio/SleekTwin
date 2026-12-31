@@ -30,6 +30,7 @@ use crate::rules::Rules;
 use crate::session::{Effect, How, Place, Session, Side, name};
 use crate::store::{Settings, Store};
 use crate::time_left::Speed;
+use crate::trash::{Goal, Trashes};
 use crate::views;
 
 const TITLE: &str = "SleekTwin";
@@ -102,12 +103,14 @@ pub struct MainWindow {
     /// The folders opened without any filter, while there is one.
     opened: HashMap<usize, bool>,
     undo: Vec<Undo>,
-    /// What went to the Recycle Bin last, when it was more than one file.
-    gone: Option<String>,
+    /// What was deleted last, when it was more than one file.
+    gone: Option<Gone>,
+    /// What is left to delete by hand.
+    pub trashes: Trashes,
     pub putting_back: Option<Task<()>>,
     dark: Option<bool>,
     store: Store,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 /// What the checkboxes of the list say together.
@@ -119,6 +122,24 @@ pub struct Ticks {
     pub bytes: u64,
     /// How many of these files the filters hide.
     pub hidden: usize,
+    pub goal: Goal,
+}
+
+/// Files that were deleted together.
+struct Gone {
+    said: String,
+    /// The folder where they are, when they are not in the Recycle Bin.
+    trash: Option<PathBuf>,
+}
+
+/// How to come back on the last thing that was done.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Change {
+    CanUndo,
+    /// The files only come back from the Recycle Bin.
+    InBin,
+    /// The same, from this folder.
+    InTrash(PathBuf),
 }
 
 pub struct Scan {
@@ -231,6 +252,7 @@ impl MainWindow {
             dark,
             widths,
             copy_to,
+            trashes,
             session,
         } = store.load();
         colors::apply(dark, window, cx);
@@ -243,12 +265,19 @@ impl MainWindow {
             let may_close = this.update(cx, |this, cx| this.may_close(cx));
             may_close.unwrap_or(true)
         });
+        cx.defer_in(window, |this, _, cx| this.count_trash(cx));
         Self {
             _subscriptions: [
                 // Follow the system when it switches between light and dark while the app is open.
                 cx.observe_window_appearance(window, |this, window, cx| {
                     colors::apply(this.dark, window, cx);
                     cx.notify();
+                }),
+                // The user may have deleted something in the file explorer.
+                cx.observe_window_activation(window, |this, window, cx| {
+                    if window.is_window_active() {
+                        this.count_trash(cx);
+                    }
                 }),
                 cx.subscribe(&name, |this, name, event: &InputEvent, cx| {
                     if matches!(event, InputEvent::Change) {
@@ -292,6 +321,7 @@ impl MainWindow {
             opened: HashMap::new(),
             undo: Vec::new(),
             gone: None,
+            trashes: Trashes::new(trashes),
             putting_back: None,
             dark,
             store,
@@ -364,17 +394,20 @@ impl MainWindow {
         }
     }
 
-    /// The last thing that was done, for the top of the window, and whether `Undo` can bring it back.
-    pub fn last_change(&self) -> Option<(&str, bool)> {
-        let undo = self.undo.last().map(|undo| (&undo.said[..], true));
-        self.gone.as_deref().map(|gone| (gone, false)).or(undo)
+    /// The last thing that was done, for the top of the window.
+    pub fn last_change(&self) -> Option<(&str, Change)> {
+        let gone = self.gone.as_ref().map(|gone| {
+            let trash = gone.trash.clone();
+            (&gone.said[..], trash.map_or(Change::InBin, Change::InTrash))
+        });
+        gone.or_else(|| Some((&self.undo.last()?.said[..], Change::CanUndo)))
     }
 
-    /// Several files went to the Recycle Bin, and only come back from there. `Undo` would be about something
-    /// else, that the user has forgotten.
-    pub fn end_undo(&mut self, said: String) {
+    /// Several files were deleted, and only come back from the Recycle Bin, or from this folder. `Undo` would be
+    /// about something else, that the user has forgotten.
+    pub fn end_undo(&mut self, said: String, trash: Option<PathBuf>) {
         self.undo.clear();
-        self.gone = Some(said);
+        self.gone = Some(Gone { said, trash });
     }
 
     pub fn undo(&mut self, cx: &mut Context<Self>) {
@@ -882,6 +915,7 @@ impl MainWindow {
         }
         self.refresh(cx);
         self.show_selected();
+        self.count_trash(cx);
     }
 
     // The results.
@@ -926,6 +960,7 @@ impl MainWindow {
             files: results.goes(self.mode).len(),
             bytes: results.bytes_that_go(self.mode),
             hidden: results.hidden_by(self.mode, &self.view, &self.duplicates),
+            goal: results.goal(|| results.goes(self.mode).iter().copied().collect()),
         };
     }
 
@@ -1567,6 +1602,7 @@ impl MainWindow {
             dark: self.dark,
             widths: self.widths,
             copy_to: self.copy_to.clone(),
+            trashes: self.trashes.places.clone(),
             session: self.session.clone(),
         };
         if let Err(error) = self.store.save(&settings) {

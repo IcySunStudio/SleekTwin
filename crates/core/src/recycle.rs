@@ -1,10 +1,13 @@
 //! Moves files and folders to the Recycle Bin, and never deletes them for good.
 //!
 //! A drive without a bin refuses them: on such a drive, Windows would delete them for good without a word.
+//! They go to [`crate::own_trash`] instead.
 
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
+
+use crate::own_trash::{OWN_TRASH, remove_empty};
 
 /// What this system calls it.
 pub const BIN: &str = if cfg!(windows) {
@@ -21,21 +24,27 @@ pub fn has_recycle_bin(path: &Path) -> bool {
     windows_bin::accepts(path)
 }
 
-/// A file or a folder that is in the Recycle Bin.
+/// A file or a folder that is in the Recycle Bin, or in the folder that takes its place.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InBin {
     /// Where it was.
     pub path: PathBuf,
     /// Where it is now.
     pub(crate) place: PathBuf,
+    /// The folder of SleekTwin, when it is there.
+    pub(crate) own_trash: Option<PathBuf>,
 }
 
 impl InBin {
     /// Puts it back where it was. Nothing is replaced: if its name is taken, it stays in the bin.
     pub fn put_back(&self) -> io::Result<()> {
         if let Err(error) = fs::symlink_metadata(&self.place) {
+            let bin = match self.own_trash {
+                Some(_) => OWN_TRASH.to_string(),
+                None => format!("the {BIN}"),
+            };
             return Err(match error.kind() {
-                ErrorKind::NotFound => io::Error::other(format!("it is not in the {BIN} any more")),
+                ErrorKind::NotFound => io::Error::other(format!("it is not in {bin} any more")),
                 _ => error,
             });
         }
@@ -48,8 +57,12 @@ impl InBin {
             }
             _ => error,
         })?;
-        // It is back, whatever happens to its description.
-        if let Some(words) = description(&self.place) {
+        // It is back, whatever happens to what is left there.
+        if let Some(trash) = &self.own_trash {
+            if let Some(folder) = self.place.parent() {
+                remove_empty(folder, trash);
+            }
+        } else if let Some(words) = description(&self.place) {
             let _ = fs::remove_file(words);
         }
         Ok(())
@@ -73,7 +86,7 @@ fn description(place: &Path) -> Option<PathBuf> {
 }
 
 #[cfg(unix)]
-fn rename_without_replacing(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn rename_without_replacing(from: &Path, to: &Path) -> io::Result<()> {
     use rustix::fs::{CWD, RenameFlags, renameat_with};
     use rustix::io::Errno;
     match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
@@ -90,7 +103,7 @@ fn rename_without_replacing(from: &Path, to: &Path) -> io::Result<()> {
 
 #[cfg(windows)]
 #[allow(unsafe_code)] // The one of the standard library replaces what is there.
-fn rename_without_replacing(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn rename_without_replacing(from: &Path, to: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
     let wide = |path: &Path| -> Vec<u16> { path.as_os_str().encode_wide().chain([0]).collect() };
@@ -392,7 +405,7 @@ mod linux {
 }
 
 #[cfg(windows)]
-pub(crate) use windows_bin::Bin;
+pub(crate) use windows_bin::{Bin, is_same_drive};
 
 #[cfg(windows)]
 #[allow(unsafe_code)] // Only Windows can do this. Each block says what it relies on.
@@ -434,15 +447,23 @@ mod windows_bin {
     }
 
     /// USB sticks, memory cards and network drives have none.
-    // The buffer has the size that is given.
+    // The text ends with a zero.
     pub fn accepts(path: &Path) -> bool {
         const FIXED: u32 = 3;
+        root(path).is_some_and(|root| unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) } == FIXED)
+    }
+
+    pub fn is_same_drive(a: &Path, b: &Path) -> bool {
+        root(a).is_some_and(|a| root(b) == Some(a))
+    }
+
+    /// Where the drive of this path starts, with zeros at the end.
+    // The buffer has the size that is given.
+    fn root(path: &Path) -> Option<[u16; 1024]> {
         let mut root = [0_u16; 1024];
         let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-        unsafe {
-            GetVolumePathNameW(PCWSTR(path.as_ptr()), &mut root).is_ok()
-                && GetDriveTypeW(PCWSTR(root.as_ptr())) == FIXED
-        }
+        let found = unsafe { GetVolumePathNameW(PCWSTR(path.as_ptr()), &mut root) };
+        found.is_ok().then_some(root)
     }
 
     impl Bin {

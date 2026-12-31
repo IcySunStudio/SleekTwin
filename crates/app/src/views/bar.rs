@@ -4,13 +4,13 @@ use gpui_kit::component::Disableable;
 use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
-use sleektwin_core::BIN;
 use sleektwin_core::text::{files, number, several, size};
 
 use super::button;
 use super::folders::small;
 use crate::colors::Colors;
 use crate::delete::What;
+use crate::trash::Goal;
 use crate::window::{MainWindow, Mode};
 
 impl MainWindow {
@@ -120,10 +120,11 @@ impl MainWindow {
         let delete = (ticks.files > 0).then(|| {
             // The number is on the left too.
             let label = match is_wide {
-                true => format!("Move {} to {BIN}…", count(ticks.files)),
-                false => format!("Move to {BIN}…"),
+                true if ticks.goal == Goal::Both => format!("Move {}", files(ticks.files)),
+                true => ticks.goal.on_button(format!("Move {}", count(ticks.files))),
+                false => ticks.goal.on_button("Move"),
             };
-            button("delete-ticked", label)
+            button("delete-ticked", format!("{label}…"))
                 .primary()
                 .h(px(32.))
                 .px(px(14.))

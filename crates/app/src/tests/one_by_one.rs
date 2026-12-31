@@ -3,7 +3,7 @@
 use super::*;
 use crate::delete::{Lost, What};
 use crate::results::{Pick, Tick};
-use crate::window::Offer;
+use crate::window::{Change, Offer};
 
 impl App<'_> {
     fn go_to(&mut self, name: &str) {
@@ -41,7 +41,7 @@ impl App<'_> {
     fn top(&mut self) -> Option<(String, bool)> {
         let top = self.read(|w| {
             let last = w.last_change();
-            last.map(|(said, can_undo)| (said.to_string(), can_undo))
+            last.map(|(said, change)| (said.to_string(), change == Change::CanUndo))
         });
         let is = |undo| matches!(top, Some((_, can_undo)) if can_undo == undo);
         assert_eq!(self.shows("undo-last"), is(true));

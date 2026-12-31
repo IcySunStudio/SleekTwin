@@ -74,6 +74,21 @@ fn system_folders_are_not_listed() {
     assert!(matches!(&report.files[0].status, Status::Safe(copies) if copies.count_others() == 0));
 }
 
+/// What the user has deleted on a USB stick is still there, until its folder is deleted by hand.
+#[test]
+fn what_is_already_deleted_does_not_count() {
+    let disk = Disk::new(&[
+        ("cleanup/a.jpg", "photo"),
+        ("cleanup/SleekTwin Trash/Phone/a.jpg", "photo"),
+        ("cleanup/SleekTwin Trash/Phone/b.jpg", "only here"),
+        ("reference/SleekTwin Trash/a.jpg", "photo"),
+    ]);
+    let report = disk.check("cleanup");
+    let totals = report.totals();
+    assert_eq!((totals.files, totals.missing, totals.system), (1, 1, 1));
+    assert!(report.twins.concat().is_empty());
+}
+
 /// An update could delete it.
 #[test]
 fn a_copy_in_a_system_folder_does_not_count() {

@@ -15,11 +15,13 @@ use std::time::SystemTime;
 
 use sleektwin_core::text::{files as count_files, number, several, size};
 use sleektwin_core::{
-    Answer, Doubt, End, FileResult, NewCopy, News, Removed, Report, Rule, Status, Totals, Twins,
+    Answer, Destination, Doubt, End, FileResult, NewCopy, News, OWN_TRASH, Removed, Report, Rule,
+    Status, Totals, Twins,
 };
 
 use crate::duplicates::{self, Duplicates, Ground, Kind};
 use crate::session::{How, Place, Session, Side, name};
+use crate::trash::{Goal, destination};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Item {
@@ -153,6 +155,8 @@ pub struct Results {
     paused_at: Option<f32>,
     /// The folders of the system, and those of Reference that are in Cleanup. Nothing in them ever goes.
     protected: Vec<bool>,
+    /// Where the files of each Cleanup folder go when they are deleted.
+    destinations: Vec<(PathBuf, Destination)>,
     ticks: ticks::Both,
 }
 
@@ -162,6 +166,7 @@ pub struct Copy {
     not_scanned: Vec<PathBuf>,
     report: Report,
     paused_at: Option<f32>,
+    destinations: Vec<(PathBuf, Destination)>,
 }
 
 impl Copy {
@@ -204,7 +209,7 @@ impl Copy {
         Results {
             not_scanned: self.not_scanned,
             paused_at: self.paused_at,
-            ..Results::new(self.checked, self.report)
+            ..Results::with(self.checked, self.report, self.destinations)
         }
     }
 }
@@ -246,6 +251,17 @@ struct Ranks {
 impl Results {
     /// Slow with many files, so it is not for the thread of the window.
     pub fn new(checked: Session, report: Report) -> Results {
+        let cleanup = checked.folders(Side::Cleanup).iter();
+        let destinations = cleanup.map(|folder| (folder.real.clone(), destination(&folder.real)));
+        let destinations = destinations.collect();
+        Results::with(checked, report, destinations)
+    }
+
+    fn with(
+        checked: Session,
+        report: Report,
+        destinations: Vec<(PathBuf, Destination)>,
+    ) -> Results {
         let (folders, roots, holders) = tree(&report);
         let file_names: Vec<String> = report.files.iter().map(|f| lower_name(&f.path)).collect();
         let folder_names: Vec<String> = folders.iter().map(|f| lower_name(&f.path)).collect();
@@ -268,6 +284,7 @@ impl Results {
             first_ranks: None,
             paused_at: None,
             protected: Vec::new(),
+            destinations,
             ticks: ticks::Both::default(),
             checked,
             not_scanned: Vec::new(),
@@ -432,6 +449,29 @@ impl Results {
             not_scanned: self.not_scanned.clone(),
             report: self.report.clone(),
             paused_at: self.paused_at,
+            destinations: self.destinations.clone(),
+        }
+    }
+
+    /// Where the files of each Cleanup folder go.
+    pub fn destinations(&self) -> &[(PathBuf, Destination)] {
+        &self.destinations
+    }
+
+    pub fn destination(&self, path: &Path) -> &Destination {
+        let mut destinations = self.destinations.iter();
+        let found = destinations.find(|(folder, _)| path.starts_with(folder));
+        found.map_or(&Destination::RecycleBin, |(_, place)| place)
+    }
+
+    /// How to call the place where these files go. They are only looked for when it depends on them.
+    pub fn goal(&self, files: impl FnOnce() -> Vec<usize>) -> Goal {
+        match Goal::of(self.destinations.iter().map(|(_, place)| place)) {
+            Goal::Both => {
+                let files = files();
+                Goal::of(files.iter().map(|f| self.destination(&self.file(*f).path)))
+            }
+            goal => goal,
         }
     }
 
@@ -861,6 +901,11 @@ impl Results {
         matches!(item, Item::File(file) if matches!(self.report.files[file].status, Status::System(_)))
     }
 
+    /// The folder where SleekTwin puts the deleted files, on a drive without a Recycle Bin.
+    pub fn is_own_trash(&self, item: Item) -> bool {
+        self.is_system(item) && name(self.path(item)) == OWN_TRASH
+    }
+
     /// How many files of Cleanup this rule leaves out.
     pub fn count_covered(&self, rule: &Rule) -> usize {
         self.covered_by(&rule.resolved()).len()
@@ -1216,6 +1261,7 @@ impl Results {
             Status::Unread => (Tone::Unknown, "Not checked"),
             Status::Ignored(_) => (Tone::Partly, "Ignored by you"),
             Status::Leftover(_) => (Tone::Quiet, "System leftover"),
+            Status::System(_) if self.is_own_trash(item) => (Tone::Quiet, "To delete yourself"),
             Status::System(_) => (Tone::Quiet, "System folder"),
         };
         (tone, text.into())

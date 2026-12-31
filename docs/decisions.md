@@ -111,6 +111,7 @@ One scan answers both questions, and switching from one to the other does not sc
 | | `Safe, keep Photos` | The same, but `Photos` is in Reference, inside this folder |
 | | `System leftover` | Not checked, goes with its folder |
 | | `System folder` | Not checked, never deleted |
+| | `To delete yourself` | The folder `SleekTwin Trash`, see [below](#drives-without-a-recycle-bin) |
 | Duplicates | `Always kept` | In Reference |
 | | `Safe to delete`, `640 files safe` | There is a copy in Reference, compared in full |
 | | `Keep one` | All the copies are in Cleanup. Nothing says yet which one to keep |
@@ -195,7 +196,8 @@ nothing, but frees no space. Known limit: Duplicates counts it as space to free.
 
 ## Deletion
 
-Files go to the Recycle Bin, called `Trash` on Linux. SleekTwin never deletes anything for good.
+Files go to the Recycle Bin, called `Trash` on Linux, or to a folder of SleekTwin on the
+[drives that have none](#drives-without-a-recycle-bin). SleekTwin never deletes anything for good.
 
 ### What can be ticked
 
@@ -245,6 +247,7 @@ How it works:
 - The confirmation says how many files go, from which folders, and what stays there: missing files, ignored
   files, and those that could not be checked. It also counts the hidden files, and the system leftovers that go
   with their folder.
+- In these windows, a gray card is always the place where the files go. What goes is a simple list.
 - Just before each file goes, SleekTwin looks at it again, and at its copy: both must be there, with the size
   and the date they had during the scan. The copy must be another file, and must not be about to go too. If one
   of these is not true, the file stays, and the window says why.
@@ -298,22 +301,37 @@ How it works:
 - A file goes from the Recycle Bin back to where it was, and the results are those of before. It never replaces
   anything: if another file has its name now, the file stays in the Recycle Bin.
 - After a folder, or several files, the top of the window has `Open Recycle Bin` instead, to restore them from
-  there. The changes of before cannot be undone any more: `Undo` would be about something else than what was
+  there. When they are in `SleekTwin Trash`, it has `Show in folder`. The changes of before cannot be undone any more: `Undo` would be about something else than what was
   just done.
 - After a new scan or a copy, deleted files only come back from the Recycle Bin, because the results have
   changed.
 
 ### Drives without a Recycle Bin
 
-Most network drives and USB sticks have none. For now, their files stay where they are, and the confirmation says
-so.
+Most network drives and USB sticks have none. Their files are moved to a folder named `SleekTwin Trash`, on the same
+drive, that the user deletes later.
+
+- It is next to the chosen folder, so that the chosen folder can go too: `E:\Backup\Phone` goes to
+  `E:\Backup\SleekTwin Trash\Phone`. It is inside the chosen folder when this one is a whole drive, or when the
+  folder around it cannot be written.
+- It is never at the root of the drive. On Linux, a drive has no bin precisely when its root cannot be written, so
+  nothing could be made there.
+- The files keep their subfolders: moving them out of this folder puts them back. `Undo` does it for a single file.
+- When a folder is deleted after some of its files, it joins them. Nothing is replaced: a second `a.jpg` becomes
+  `a (2).jpg`.
+- Everything on screen names the place where the files really go: buttons, menus, statuses and messages. When some
+  go to the Recycle Bin and others to this folder, they name neither, and the confirmation shows both.
+- The space is only freed once this folder is deleted. Until then, a reminder stays on the left, above the button
+  that scans, with its size and where it is. It is still there after the app was closed.
+- The reminder is counted again after each deletion, after each scan, and when the user comes back to the window. It
+  leaves the screen when the folder is deleted, or when its drive is not there. In that case, it comes back with
+  the drive.
+- Scans never look in a folder with this name, on both sides. Nothing in it is deleted again.
+- On a drive where nothing can be written, the files stay where they are, and the confirmation says so.
 
 ### Agreed for later
 
-- On these drives, the files are moved to a folder `To delete (SleekTwin)`, on the same drive. The space is
-  only freed once it is deleted by hand, so a reminder stays on the left. The next scans do not count what is
-  in it.
-- If Cleanup is inside a synced folder, a warning says that deleting there also deletes online. This relies on
+- If Cleanup is inside a synced folder, a warning says that deleting there may also delete online. This relies on
   what Windows reports, so some services and Linux are not covered.
 
 ## Ignored folders and files
@@ -364,7 +382,8 @@ next one is shown, and `Undo` brings it back.
   window lists them all.
 - `System Volume Information` on Windows, and `lost+found` on Linux, are ignored on every drive. Only the
   system can read them, so without this a USB stick could never be safe to delete. The same goes for the
-  Recycle Bin of each drive, `$RECYCLE.BIN` or `.Trash-1000`: what is in it is already deleted.
+  Recycle Bin of each drive, `$RECYCLE.BIN` or `.Trash-1000`, and for `SleekTwin Trash`: what is in it is already
+  deleted.
 - They are not even listed, which makes the scan of a whole drive much faster. This is why the app says how
   many folders were skipped, and not how many files.
 
@@ -430,7 +449,7 @@ next one is shown, and `Undo` brings it back.
 - Known limit: memory cards and USB sticks (FAT and exFAT) only have the date that programs can put back.
   An edit that keeps the same size and the same date is not seen there. This is why their files are read
   again before a deletion.
-- SleekTwin writes nothing in the folders it scans, except when you copy files there.
+- SleekTwin writes nothing in the folders it scans, except when you copy files there, and for `SleekTwin Trash`.
 
 ## Interface
 
