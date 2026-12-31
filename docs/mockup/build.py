@@ -15,7 +15,7 @@ PROPS = (
     '"startTriage":{"editor":"boolean"},'
     '"startEmpty":{"editor":"boolean"},'
     '"startCopy":{"editor":"enum","options":["","ask","out","run","done"],"default":""},'
-    '"startDel":{"editor":"enum","options":["","run","done","stick","anyway"],"default":""},'
+    '"startDel":{"editor":"enum","options":["","run","done","stick","left","sync","anyway"],"default":""},'
     '"startPick":{"editor":"boolean"},'
     '"startSame":{"editor":"boolean"},'
     '"startFocus":{"editor":"text"},'
