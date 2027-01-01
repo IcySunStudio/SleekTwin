@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=SleekTwin
+GenericName=Folder comparison
+GenericName[fr]=Comparaison de dossiers
+Comment=See which files already exist elsewhere, before you delete a folder
+Comment[fr]=Voir quels fichiers existent déjà ailleurs, avant de supprimer un dossier
+Exec=sleektwin
+Icon=sleektwin
+Categories=Utility;FileTools;
+Keywords=duplicates;backup;compare;photos;doublons;sauvegarde;comparer;
+StartupNotify=true
+StartupWMClass=sleektwin

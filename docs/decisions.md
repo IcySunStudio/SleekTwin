@@ -453,7 +453,8 @@ next one is shown, and `Undo` brings it back.
 | Cache | `%LOCALAPPDATA%\SleekTwin` | `~/.cache/sleektwin` |
 
 - The cache holds the path, size, dates and fingerprint of each file. It never holds their content.
-- The text of the licenses is written next to it when you open it, and the report of the last problem.
+- The text of the licenses is written next to it when you open it, the report of the last problem, and the number of
+  the latest version.
 - The cache can be deleted at any time: files are simply read again. The settings show its size and
   offer to clear it.
 - Files that no longer exist are removed from the cache the next time their folder is checked.
@@ -463,6 +464,22 @@ next one is shown, and `Undo` brings it back.
   An edit that keeps the same size and the same date is not seen there. This is why their files are read
   again before a deletion.
 - SleekTwin writes nothing in the folders it scans, except when you copy files there, and for `SleekTwin Trash`.
+
+## Download and install
+
+- Each version has four files: a Windows installer, the Windows app alone in a `.zip`, a `.deb`, and a Linux archive.
+  The command line comes with the last three.
+- The installer is for one user, in `%LOCALAPPDATA%\Programs\SleekTwin`, so Windows does not ask for the password of an
+  administrator. The app is in the Start menu. The icon on the desktop is a choice, not ticked.
+- A new version installs over the old one and keeps the settings. If the app is open, the installer closes it. During a
+  copy or a deletion, the app finishes first.
+- When a user removes the app, Windows asks whether to delete its settings and its cache too. The answer is no unless
+  the user changes it. `SleekTwin Trash` folders are never touched: they have the user's files.
+- The `.deb` works from Ubuntu 22.04, Zorin 17 and Debian 12. Each pull request installs it on Ubuntu 22.04 and
+  Debian 12, opens the app and removes it, and does the same with the installer on Windows.
+- Without a graphics card, for example in a virtual machine, the processor draws the window. On X11, the Vulkan driver
+  of older systems then leaves it black, so the app starts again with OpenGL as soon as it opens.
+- Known limit: nothing is signed, so Windows shows a warning before the installer starts.
 
 ## Interface
 
@@ -541,12 +558,23 @@ The [mockup](mockup) is the model.
 - The logo at the top left and the `i` button at the top right open the same window. It has the version, the
   copyright, and what a user can need: new versions, how to report a problem, the last problem if there was
   one, and the licenses.
-- SleekTwin never connects to the internet, not even to look for a new version. The buttons open the browser, and
-  nothing is sent by itself.
+- The buttons open the browser, and nothing is sent by itself. The only time that SleekTwin connects to the internet
+  is to look for a new version: see below.
 - The licenses are those of everything that the app and the command line use. The list is made at each build from the
   components of this very build, so nothing can be forgotten. A component whose license is not known stops the build.
 - They are in a text file, that the usual text editor opens: it is long, and easier to search there. A page would not
   open in the browsers that cannot read hidden folders, as on Ubuntu.
+
+### New versions
+
+- When it opens, SleekTwin asks GitHub for the number of the latest version, once a day at most. It says nothing about
+  the user, the files, the system, or its own version.
+- If there is a newer one, there is a dot on the `i` button, and the window about the app has a button that opens the
+  page. There is no message: the user may be in the middle of something.
+- It downloads and installs nothing. The app would have to replace itself while it is open, and a `.deb` needs the
+  password of an administrator.
+- `Tell me about new versions` turns it off. SleekTwin never connects to the internet then.
+- Without an answer, for example offline, it says nothing, and the next start asks again.
 
 ### When the app itself fails
 

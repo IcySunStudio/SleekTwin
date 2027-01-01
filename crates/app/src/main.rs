@@ -11,6 +11,8 @@ mod export;
 mod kind;
 mod panels;
 mod preview;
+#[cfg(target_os = "linux")]
+mod processor;
 mod report;
 mod results;
 mod rules;
@@ -20,6 +22,7 @@ mod synced;
 mod thumbnail;
 mod time_left;
 mod trash;
+mod updates;
 mod views;
 mod window;
 

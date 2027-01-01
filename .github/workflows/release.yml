@@ -1,0 +1,64 @@
+# Prepares a new version, as a draft that nobody else sees. To publish it, read it on the page of the versions
+# and press the button there. The files are the ones that the checks of main have already made and tried.
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+jobs:
+  draft:
+    name: Prepare a draft
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Find the checks of this version
+        id: find
+        run: |
+          version=$(cargo metadata --no-deps --format-version=1 | jq -r '.packages[] | select(.name == "sleektwin") | .version')
+          if gh release view "v$version" > /dev/null 2>&1; then
+            echo "::error::Version $version exists already. Change the number in Cargo.toml first, or delete the draft."
+            exit 1
+          fi
+          run=$(gh run list --workflow=ci.yml --event=push --commit="$GITHUB_SHA" --status=success --limit=1 --json=databaseId --jq='.[].databaseId')
+          if [ -z "$run" ]; then
+            echo "::error::The checks of the last change of main have not passed, or are not finished."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+      # They are kept for 30 days. After that, run the checks of main again.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          run-id: ${{ steps.find.outputs.run }}
+          github-token: ${{ github.token }}
+          pattern: SleekTwin-*
+          path: packages
+          merge-multiple: true
+          skip-decompress: true
+      - name: Prepare the draft
+        env:
+          VERSION: ${{ steps.find.outputs.version }}
+        run: |
+          cd packages
+          ls -l
+          files=("SleekTwin-$VERSION-windows-setup.exe" "SleekTwin-$VERSION-windows.zip" "SleekTwin-$VERSION-linux.deb" "SleekTwin-$VERSION-linux.tar.gz")
+          sed "s/VERSION/$VERSION/g" ../packaging/notes.md > notes.md
+          # Fails if one of the four is not there.
+          gh release create "v$VERSION" --repo="$GITHUB_REPOSITORY" --draft --target="$GITHUB_SHA" --title="SleekTwin $VERSION" \
+            --notes-file=notes.md --generate-notes "${files[@]}"
+          echo "The draft is on https://github.com/$GITHUB_REPOSITORY/releases" >> "$GITHUB_STEP_SUMMARY"

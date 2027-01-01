@@ -163,15 +163,31 @@ impl MainWindow {
 
     fn title_bar(&self, left: f32, colors: &Colors, cx: &mut Context<Self>) -> impl IntoElement {
         let (icon, hint) = match cx.theme().is_dark() {
-            true => (IconName::Sun, "Light colors"),
-            false => (IconName::Moon, "Dark colors"),
+            true => (IconName::Sun, "Light colors".into()),
+            false => (IconName::Moon, "Dark colors".into()),
         };
-        let button_with = |id, icon, hint| {
+        let button_with = |id, icon, hint: SharedString| {
             let button = Button::new(id).ghost().icon(icon).small();
-            button.tooltip(hint).accessibility_label(hint)
+            button.tooltip(hint.clone()).accessibility_label(hint)
         };
-        let about = button_with("open-about", IconName::Info, "About SleekTwin")
+        let newer = self.updates.newer();
+        let about: SharedString = match &newer {
+            Some(version) => format!("SleekTwin {version} is available").into(),
+            None => "About SleekTwin".into(),
+        };
+        let about = button_with("open-about", IconName::Info, about)
             .on_click(cx.listener(|this, _, window, cx| this.open_about(window, cx)));
+        // Only a dot: the user may be in the middle of something.
+        let dot = div()
+            .id("new-version")
+            .test_support()
+            .absolute()
+            .top(px(2.))
+            .right(px(2.))
+            .size(px(7.))
+            .rounded_full()
+            .bg(colors.orange);
+        let about = div().relative().child(about).children(newer.map(|_| dot));
         let flip = button_with("colors", icon, hint)
             .on_click(cx.listener(|this, _, window, cx| this.flip_colors(window, cx)));
         TitleBar::new()

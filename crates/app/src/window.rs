@@ -33,6 +33,7 @@ use crate::session::{Effect, How, Place, Session, Side, name};
 use crate::store::{Settings, Store};
 use crate::time_left::Speed;
 use crate::trash::{Goal, Trashes};
+use crate::updates::Updates;
 use crate::views;
 
 const TITLE: &str = "SleekTwin";
@@ -89,6 +90,7 @@ pub struct MainWindow {
     /// The window about the app is open.
     pub is_about: bool,
     pub reported: Reported,
+    pub updates: Updates,
     /// The window for what is always ignored, when it is open.
     pub rules: Option<Rules>,
     /// The window for the copy of the missing files, when it is open.
@@ -259,6 +261,7 @@ impl MainWindow {
             widths,
             copy_to,
             trashes,
+            no_updates,
             session,
         } = store.load();
         colors::apply(dark, window, cx);
@@ -275,6 +278,7 @@ impl MainWindow {
         let (report, is_new) = store.cache.as_deref().and_then(crash::last).unzip();
         cx.defer_in(window, move |this, _, cx| {
             this.count_trash(cx);
+            this.look_for_update(cx);
             if is_new == Some(true) {
                 let text = "SleekTwin closed unexpectedly last time.";
                 this.show_toast(text, Offer::Report, false, cx);
@@ -328,6 +332,7 @@ impl MainWindow {
                 last: report,
                 ..Reported::default()
             },
+            updates: Updates::new(no_updates),
             rules: None,
             copying: None,
             deleting: None,
@@ -1646,6 +1651,7 @@ impl MainWindow {
             widths: self.widths,
             copy_to: self.copy_to.clone(),
             trashes: self.trashes.places.clone(),
+            no_updates: self.updates.is_off,
             session: self.session.clone(),
         };
         if let Err(error) = self.store.save(&settings) {
@@ -1721,6 +1727,8 @@ fn options(cx: &App) -> WindowOptions {
 pub fn open(cx: &mut App) {
     let options = options(cx);
     let window = gpui_kit::open_window(options, cx, |window, cx| {
+        #[cfg(target_os = "linux")]
+        crate::processor::draw_with_opengl(window, cx);
         cx.new(|cx| MainWindow::new(Store::of_the_user(), window, cx))
     });
     cx.spawn(async move |_| {

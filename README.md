@@ -16,12 +16,31 @@ photos, even if they are now spread over ten others.
 
 It also finds duplicates: files and folders that exist more than once.
 
-> [!NOTE]
-> SleekTwin is at the very beginning. It already says what is safe to delete, in its window and on the
-> [command line](#command-line), its window shows the duplicates, it can copy what is missing, and it can
-> move what is safe to the Recycle Bin. There is no release yet.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/missing-dark.png">
+  <img src="docs/images/missing-light.png" alt="Two folders of a phone. One of them has a photo that exists nowhere else.">
+</picture>
 
-## What the first version will do
+## Download
+
+From the [page of the versions](https://github.com/IcySunStudio/SleekTwin/releases):
+
+| Your system | File |
+|---|---|
+| Windows 10 or 11 | `…-windows-setup.exe` |
+| Ubuntu 22.04 or newer, Zorin, Mint, Debian 12 or newer | `…-linux.deb` |
+| Windows, without installing | `…-windows.zip`, with the [command line](#command-line) |
+| Other Linux systems | `…-linux.tar.gz`: open `bin/sleektwin` |
+
+**Windows says that it does not know this app**, because it is not signed. Choose *More info*, then *Run
+anyway*.
+
+To have the archive in the menu of your Linux system: `sudo cp -r bin share /usr/local/`
+
+SleekTwin asks GitHub once a day at most whether there is a newer version. It says nothing about you or
+your files, downloads nothing, and you can turn it off with the `i` button at the top right.
+
+## What it does
 
 - **Missing files**: tell you, for each folder and each file, what is safe to delete and what exists
   nowhere else.
@@ -36,6 +55,11 @@ It also finds duplicates: files and folders that exist more than once.
 - **CSV export**: the list on screen, for a spreadsheet.
 
 It runs on Windows and Linux.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/duplicates-dark.png">
+  <img src="docs/images/duplicates-light.png" alt="Duplicates: 166 identical files, and two identical folders. The copies in Reference are always kept.">
+</picture>
 
 ## Why another one?
 
@@ -79,7 +103,7 @@ reads everything again.
 ## Documentation
 
 - [Decisions](docs/decisions.md): how SleekTwin should behave, and why.
-- [Plan](docs/plan.md): the steps up to the first version, and how changes are made.
+- [Plan](docs/plan.md): the steps up to the first version, how changes are made, and how to publish a version.
 - [Mockup](docs/mockup): the design of the interface.
 
 ## Build from source
